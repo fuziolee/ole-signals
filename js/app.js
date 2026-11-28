@@ -2106,7 +2106,7 @@ function signalCardHtml(sig) {
   // tombol Langganan/Ikuti.
   if (locked) {
     return `<article class="sig ${dirCls}" data-sig="${esc(sig.id)}">
-    <div class="sig-top"><button class="avatar-btn" data-profile="${esc(sig.trader_id)}" aria-label="${esc(name)}">${avatarImg(name, sig.trader_id, tr.trader_avatar_url, 'avatar-sm')}</button><div class="who"><button class="name" data-profile="${esc(sig.trader_id)}">${esc(name)}${demoBadge(sig.trader_id)}</button><div class="mt">${esc(fmtRel(sig.created_at))}</div></div><div class="right"><span class="lvlbadge">Level ${level} · ${esc(levelName(level, getLang()))}</span>${verified} ${subBadgeHtml(sig.trader_id)}<span class="pill">${ICONS.lock} ${esc(t('locked'))}</span></div></div>
+    <div class="sig-top"><button class="avatar-btn" data-profile="${esc(sig.trader_id)}" aria-label="${esc(name)}">${avatarImg(name, sig.trader_id, tr.trader_avatar_url, 'avatar-sm')}</button><div class="who"><button class="name" data-profile="${esc(sig.trader_id)}">${esc(name)}${demoBadge(sig.trader_id)}</button><div class="mt">${esc(fmtRel(sig.created_at))}</div></div><div class="right"><span class="lvlbadge">${esc(levelName(level, getLang()))}</span>${verified} ${subBadgeHtml(sig.trader_id)}<span class="pill">${ICONS.lock} ${esc(t('locked'))}</span></div></div>
     <div class="locked-body"><span aria-hidden="true">${ICONS.lock}</span><div><div class="lt">${esc(t('lockedTitle'))}</div><div class="ld">${esc(lockedDescFor(sig.trader_id))}</div></div></div>
     ${dupHtml}
     <div class="sig-foot"><span class="facts">${esc(t('lockedTitle'))}</span>${subscribeBtnHtml(sig.trader_id)}${followBtnHtml(sig.trader_id)}</div>
@@ -2123,37 +2123,6 @@ function signalCardHtml(sig) {
       <div class="lv"><small>${esc(t('stopLoss'))}</small><b class="mono">${fmtNum(sig.stop_loss, d)}</b></div>
       <div class="lv"><small>${esc(t('takeProfit'))}</small><b class="mono">${fmtNum(sig.take_profit, d)}</b></div>
     </div>`;
-  }
-  // Fakta kaki kartu — satu span seperti prototipe (D36): "Lot 0.10 ·
-  // Risiko $X (N pips) · Target $X (N pips) · R:R 1:X.XX".
-  const rt = riskTargetUsd(sig);
-  const riskPips = Math.abs(Number(sig.entry) - Number(sig.stop_loss)) / pipSize(sig.pair);
-  const targetPips = Math.abs(Number(sig.take_profit) - Number(sig.entry)) / pipSize(sig.pair);
-  const factsHtml = `<div class="sig-facts"><span>${esc(t('lot'))} ${esc(ds(Number(sig.lot_size).toFixed(2)))} · ${esc(t('riskUsd'))} <b>${rt.riskUsd !== null ? esc(fmtUsd(rt.riskUsd)) : '—'}</b> (${Math.round(riskPips)} pips) · ${esc(t('sigTarget'))} <b>${rt.targetUsd !== null ? esc(fmtUsd(rt.targetUsd)) : '—'}</b> (${Math.round(targetPips)} pips) · R:R <b>1:${rt.rr !== null ? ds(rt.rr.toFixed(2)) : '—'}</b></span></div>`;
-  // Bilah progres untuk AKTIF (D30): floating "$X · ±pips" + ends
-  // "SL X · ke TP Np · ke SL Np · TP X".
-  let progHtml = '';
-  if (sig.status === 'AKTIF') {
-    const now = priceOf(sig.pair);
-    const fl = floatingUsd(sig);
-    const denom = Number(sig.take_profit) - Number(sig.stop_loss);
-    const pct = now !== null && denom !== 0
-      ? Math.min(100, Math.max(0, ((now - Number(sig.stop_loss)) / denom) * 100))
-      : 0;
-    const flPips = now !== null ? ((sig.direction === 'SELL' ? -1 : 1) * (now - Number(sig.entry))) / pipSize(sig.pair) : null;
-    const toTp = now !== null ? Math.abs(Number(sig.take_profit) - now) / pipSize(sig.pair) : null;
-    const toSl = now !== null ? Math.abs(now - Number(sig.stop_loss)) / pipSize(sig.pair) : null;
-    progHtml = `<div class="sig-prog"><div class="progress"><div class="track"><div class="fill" style="width:${pct.toFixed(0)}%"></div></div>`
-      + `<small>${esc(t('sigFloating'))}: <b>${fl !== null ? esc(fmtUsd(fl)) : '—'}</b>${flPips !== null ? ` · ${esc(fmtPipsSigned(flPips))}` : ''}${now !== null ? ` · ${esc(t('sigNow'))} ${esc(fmtNum(now, d))}` : ` · ${esc(t('sigNoPrice'))}`}</small></div>`
-      + `<div class="ends"><span>SL ${esc(fmtNum(sig.stop_loss, d))}</span><span>${toTp !== null ? `${esc(t('toTP'))} ${Math.round(toTp)}p · ` : ''}${toSl !== null ? `${esc(t('toSL'))} ${Math.round(toSl)}p · ` : ''}TP ${esc(fmtNum(sig.take_profit, d))}</span></div></div>`;
-  }
-  // Catatan PENDING (D50): sisa waktu kedaluwarsa.
-  let pendHtml = '';
-  if (sig.status === 'PENDING') {
-    const now = priceOf(sig.pair);
-    const nowTxt = now !== null ? fmtNum(now, d) : '—';
-    const dist = now !== null ? fmtNum(Math.abs(now - Number(sig.entry)), d) : '—';
-    pendHtml = `<div class="pend-note">${esc(t('pendDist', { price: nowTxt, dist }))} · ${esc(fmtExpiry(sig.expires_at))}</div>`;
   }
   // Angka hasil di kanan baris pair (sinyal tertutup saja, bertanda — D13).
   const resultHtml = (sig.status === 'WIN' || sig.status === 'LOSS') && sig.profit_usd !== null && sig.profit_usd !== undefined
@@ -2196,7 +2165,7 @@ function signalCardHtml(sig) {
   const editedBadge = (sig.version && Number(sig.version) > 1)
     ? ` <span class="pill edited">${esc(t('editedBadge'))}</span>` : '';
   return `<article class="sig ${dirCls}" data-sig="${esc(sig.id)}" tabindex="0" role="button">
-    <div class="sig-top"><button class="avatar-btn" data-profile="${esc(sig.trader_id)}" aria-label="${esc(name)}">${avatarImg(name, sig.trader_id, tr.trader_avatar_url, 'avatar-sm')}</button><div class="who"><button class="name" data-profile="${esc(sig.trader_id)}">${esc(name)}${demoBadge(sig.trader_id)}</button><div class="mt">${esc(fmtRel(sig.created_at))}</div></div><div class="right"><span class="lvlbadge">Level ${level} · ${esc(levelName(level, getLang()))}</span>${verified} ${subBadgeHtml(sig.trader_id)}${statusPill(sig.status)}${editedBadge}</div></div>
+    <div class="sig-top"><button class="avatar-btn" data-profile="${esc(sig.trader_id)}" aria-label="${esc(name)}">${avatarImg(name, sig.trader_id, tr.trader_avatar_url, 'avatar-sm')}</button><div class="who"><button class="name" data-profile="${esc(sig.trader_id)}">${esc(name)}${demoBadge(sig.trader_id)}</button><div class="mt">${esc(fmtRel(sig.created_at))}</div></div><div class="right"><span class="lvlbadge">${esc(levelName(level, getLang()))}</span>${verified} ${subBadgeHtml(sig.trader_id)}</div></div>
     ${dupHtml}
     <div class="sig-head">
       <span class="sig-pair sig-pair-lg">${pairHtml(sig.pair)}</span>
@@ -2206,9 +2175,7 @@ function signalCardHtml(sig) {
       ${resultHtml}
     </div>
     ${levelsHtml}
-    ${progHtml}
-    ${pendHtml}
-    ${factsHtml}
+    <div class="sig-pills">${statusPill(sig.status)}${editedBadge}</div>
     <div class="sig-actions">${actions.join('')}</div>
   </article>`;
 }
@@ -3130,7 +3097,7 @@ function openSignalDetail(id) {
   // judul terkunci + tombol Langganan (prototipe: subscribe + Tutup).
   if (locked) {
     openOverlay(`
-    <div class="sig-top"><button class="avatar-btn" data-profile="${esc(sig.trader_id)}" aria-label="${esc(name)}">${avatarImg(name, sig.trader_id, tr.trader_avatar_url, 'avatar-sm')}</button><div class="who"><button class="name" data-profile="${esc(sig.trader_id)}">${esc(name)}${demoBadge(sig.trader_id)}</button><div class="mt">${esc(fmtRel(sig.created_at))}</div></div><span class="spacer"></span><span class="pill">Level ${level} · ${esc(levelName(level, getLang()))}</span>${verified}<span class="pill">${ICONS.lock} ${esc(t('locked'))}</span></div>
+    <div class="sig-top"><button class="avatar-btn" data-profile="${esc(sig.trader_id)}" aria-label="${esc(name)}">${avatarImg(name, sig.trader_id, tr.trader_avatar_url, 'avatar-sm')}</button><div class="who"><button class="name" data-profile="${esc(sig.trader_id)}">${esc(name)}${demoBadge(sig.trader_id)}</button><div class="mt">${esc(fmtRel(sig.created_at))}</div></div><span class="spacer"></span><span class="pill">${esc(levelName(level, getLang()))}</span>${verified}<span class="pill">${ICONS.lock} ${esc(t('locked'))}</span></div>
     <div class="locked-body" style="margin-top:14px;"><span aria-hidden="true">${ICONS.lock}</span><div><div class="lt">${esc(t('lockedTitle'))}</div><div class="ld">${esc(lockedDescFor(sig.trader_id))}</div></div></div>
     ${dupHtml}
     <div class="detail-actions">${subscribeBtnHtml(sig.trader_id)}<button class="btn" id="ov-close2" type="button">${esc(t('close'))}</button></div>`);
@@ -3140,20 +3107,6 @@ function openSignalDetail(id) {
       b.addEventListener('click', () => { closeOverlay(); openTraderProfile(b.dataset.profile); });
     });
     return;
-  }
-  // Bilah progres AKTIF (D30): dirender SETELAH detail-rows; ends
-  // "SL X · Floating $Y · TP Z".
-  let progHtml = '';
-  if (sig.status === 'AKTIF') {
-    const now = priceOf(sig.pair);
-    const fl = floatingUsd(sig);
-    const denom = Number(sig.take_profit) - Number(sig.stop_loss);
-    const pct = now !== null && denom !== 0
-      ? Math.min(100, Math.max(0, ((now - Number(sig.stop_loss)) / denom) * 100))
-      : 0;
-    progHtml = `<div class="sig-prog"><div class="progress"><div class="track"><div class="fill" style="width:${pct.toFixed(0)}%"></div></div>`
-      + `<small>${esc(t('sigFloating'))}: <b>${fl !== null ? esc(fmtUsd(fl)) : '—'}</b>${now !== null ? ` · ${esc(t('sigNow'))} ${esc(fmtNum(now, d))}` : ` · ${esc(t('sigNoPrice'))}`}</small></div>`
-      + `<div class="ends"><span>SL ${esc(fmtNum(sig.stop_loss, d))}</span><span>${esc(t('sigFloating'))} ${fl !== null ? esc(fmtUsd(fl)) : '—'}</span><span>TP ${esc(fmtNum(sig.take_profit, d))}</span></div></div>`;
   }
   const rt = riskTargetUsd(sig);
   // Ronde 35: % risiko dihitung dari saldo acuan level pemilik sinyal.
@@ -3198,6 +3151,7 @@ function openSignalDetail(id) {
   // Ronde 84: baris lama ditahan disembunyikan untuk CANCELLED/EXPIRED.
   if (holdTxt !== null) rowsHtml += drow(t('detHold'), esc(holdTxt));
   rowsHtml += drow(t('detPosted'), `${esc(fmtRel(sig.created_at))} · ${esc(fmtDate(sig.created_at))}`);
+  if (sig.status === 'PENDING' && sig.expires_at) rowsHtml += drow(t('detExpiry'), esc(fmtExpiry(sig.expires_at))); // Ronde 85: kedaluwarsa pindah dari kartu ke Detail
   if (sig.activated_at) rowsHtml += drow(t('dtEntry'), esc(fmtDate(sig.activated_at)));
   if (sig.closed_at && done) rowsHtml += drow(sig.status === 'WIN' ? t('dtTP') : t('dtSL'), esc(fmtDate(sig.closed_at)));
   if (closedLbl && sig.closed_at) rowsHtml += drow(closedLbl, esc(fmtDate(sig.closed_at))); // Ronde 84 (Q3, koreksi 02:29 WIB): gabung baris waktu di bawah
@@ -3220,7 +3174,7 @@ function openSignalDetail(id) {
   // `done` sudah didefinisikan di atas (status WIN/LOSS). PENDING/AKTIF
   // tidak menampilkan tombol ini.
   if (mine && done) {
-    actions.push(`<button class="btn" id="ov-share" type="button" aria-label="${esc(t('sigShareDownload'))}">${ICONS.download} ${esc(t('sigShareDownload'))}</button>`);
+    actions.push(`<button class="btn" id="ov-share" type="button" aria-label="${esc(t('sigShare'))}">${ICONS.share} ${esc(t('sigShare'))}</button>`);
   }
   if (sig.status === 'PENDING') {
     actions.push(`<button class="btn primary" id="ov-copy" type="button">${ICONS.copy} ${esc(t('copySignal'))}</button>`);
@@ -3228,11 +3182,10 @@ function openSignalDetail(id) {
   actions.push(`<button class="btn" id="ov-trader" type="button">${esc(t('sigViewTrader'))}</button>`);
   actions.push(`<button class="btn" id="ov-close2" type="button">${esc(t('close'))}</button>`);
   openOverlay(`
-    <div class="sig-top"><button class="avatar-btn" data-profile="${esc(sig.trader_id)}" aria-label="${esc(name)}">${avatarImg(name, sig.trader_id, tr.trader_avatar_url, 'avatar-sm')}</button><div class="who"><button class="name" data-profile="${esc(sig.trader_id)}">${esc(name)}${demoBadge(sig.trader_id)}</button><div class="mt">${esc(fmtRel(sig.created_at))}</div></div><span class="spacer"></span><span class="pill">Level ${level} · ${esc(levelName(level, getLang()))}</span>${verified}${statusPill(sig.status)}${editedBadge}</div>
+    <div class="sig-top"><button class="avatar-btn" data-profile="${esc(sig.trader_id)}" aria-label="${esc(name)}">${avatarImg(name, sig.trader_id, tr.trader_avatar_url, 'avatar-sm')}</button><div class="who"><button class="name" data-profile="${esc(sig.trader_id)}">${esc(name)}${demoBadge(sig.trader_id)}</button><div class="mt">${esc(fmtRel(sig.created_at))}</div></div><span class="spacer"></span><span class="pill">${esc(levelName(level, getLang()))}</span>${verified}${statusPill(sig.status)}${editedBadge}</div>
     ${dupHtml}
     <div class="sig-main"><span class="sig-pair sig-pair-lg">${pairHtml(sig.pair)}</span><span class="dir ${dirCls}">${esc(sig.direction)}</span><span class="spacer"></span>${lockNote ? `<span class="det-lock-note">${lockNote}</span>` : ''}</div>
     ${rowsHtml}
-    ${progHtml}
     ${actions.length ? `<div class="detail-actions">${actions.join('')}</div>` : ''}`);
   const closeBtn2 = $('#ov-close2');
   if (closeBtn2) closeBtn2.onclick = closeOverlay;
@@ -3624,7 +3577,7 @@ function journalRowHtml(sig, opts = {}) {
   // berlapis bila pemanggil berubah.
   let extraBtns = '';
   if (opts.mine && (sig.status === 'WIN' || sig.status === 'LOSS')) {
-    extraBtns += `<button class="iconbtn" type="button" data-jshare="${esc(sig.id)}" aria-label="${esc(t('sigShareDownload'))}" style="width:34px;height:34px;font-size:14px;">${ICONS.download}</button>`;
+    extraBtns += `<button class="iconbtn" type="button" data-jshare="${esc(sig.id)}" aria-label="${esc(t('sigShareDownload'))}" style="width:34px;height:34px;font-size:14px;">${ICONS.share}</button>`;
   }
   if (opts.isCopy && opts.copyId) {
     if (sig.status === 'PENDING') {
