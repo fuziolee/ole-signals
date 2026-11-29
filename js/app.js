@@ -994,6 +994,14 @@ function applyI18n() {
   // dan beri tahu pengunjung bahwa pendaftaran dibuka lagi nanti.
   if (!REGISTRATION_OPEN) S.authMode = 'login';
   $('#auth-submit').textContent = S.authMode === 'login' ? t('login') : t('signup');
+  // R91 kecil: hapus aria-label "Memuat…" yang dipasang saat submit. Di
+  // jalur sukses finally tidak menghapusnya (R82), dan baris di atas
+  // mereset teks jadi "Masuk" tanpa menyentuh atributnya, sehingga sesudah
+  // logout tombol tampak "Masuk" tapi nama aksesibelnya tetap "Memuat…".
+  // applyI18n adalah tempat label diam ditetapkan, jadi penghapusan di
+  // sini menutup semua jalur kembali-ke-diam (showApp, showAuth, ganti
+  // bahasa/mode); removeAttribute pada atribut yang tak ada tidak apa-apa.
+  $('#auth-submit').removeAttribute('aria-label');
   $('#auth-toggle').hidden = !REGISTRATION_OPEN;
   $('#auth-toggle').textContent = S.authMode === 'login' ? t('noAccount') : t('haveAccount');
   if (!REGISTRATION_OPEN) {
