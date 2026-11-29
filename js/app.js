@@ -59,6 +59,9 @@ let __oleHomeNavDoneFor = null;
 let __bootLoadRunning = false;
 let __bootLoadSeq = 0;
 let __bootLoadUid = null;
+// Ronde 91: penjaga skeleton + stagger feed (sekali per muat halaman).
+let __homeLoading = false;
+let __feedEnterDone = false;
 function getBootLoadState() { return { running: __bootLoadRunning, seq: __bootLoadSeq, uid: __bootLoadUid }; }
 function invalidateBootLoad() { __bootLoadSeq += 1; __bootLoadRunning = false; __bootLoadUid = null; }
 function bootLoadStillCurrent(seq, uid) {
@@ -1132,9 +1135,15 @@ document.addEventListener('visibilitychange', () => {
 });
 
 // ----------------------------------------------------------------- auth ---
+// Ronde 91: splash memudar keluar (.25s, seperti preview V2), bukan hilang mendadak.
 function hideSplash() {
   const sp = $('#boot-splash');
-  if (sp) sp.hidden = true;
+  if (!sp || sp.hidden || sp.classList.contains('r91-fade-out')) return;
+  sp.classList.add('r91-fade-out');
+  setTimeout(() => {
+    sp.hidden = true;
+    sp.classList.remove('r91-fade-out');
+  }, 260);
 }
 function showAuth() {
   hideSplash();
@@ -1145,8 +1154,36 @@ function showAuth() {
 }
 function showApp() {
   hideSplash();
-  $('#auth-view').hidden = true;
-  $('#app').hidden = false;
+  const authView = $('#auth-view');
+  const app = $('#app');
+  // Ronde 91: login V2, layar masuk memudar keluar dulu (.25s), lalu
+  // aplikasi memudar masuk (.35s). #app baru dibuka sesudah 260ms karena
+  // kedua layar berada di alur dokumen biasa.
+  if (!authView.hidden) {
+    authView.classList.add('r91-fade-out');
+    setTimeout(() => {
+      authView.hidden = true;
+      authView.classList.remove('r91-fade-out');
+      app.hidden = false;
+      app.classList.add('r91-fade-in');
+      setTimeout(() => app.classList.remove('r91-fade-in'), 400);
+      // Ronde 91: bila kartu sudah sempat render saat #app masih
+      // tersembunyi, stagger belum dimainkan; render ulang sekali supaya
+      // stagger dimainkan saat aplikasi muncul.
+      if (S.view === 'home') renderHomeList();
+    }, 260);
+  } else {
+    const wasHidden = app.hidden;
+    authView.hidden = true;
+    app.hidden = false;
+    // Ronde 91: boot dengan sesi, aplikasi memudar masuk (.35s).
+    // SIGNED_IN ulang (tab kembali aktif) tidak menganimasikan apa-apa:
+    // #app sudah terlihat, jadi tidak ada kelas yang ditambah.
+    if (wasHidden) {
+      app.classList.add('r91-fade-in');
+      setTimeout(() => app.classList.remove('r91-fade-in'), 400);
+    }
+  }
   applyI18n();
 }
 
@@ -1199,7 +1236,10 @@ $('#auth-form').addEventListener('submit', async (e) => {
   const btn = $('#auth-submit');
   const btnLabel = btn.textContent;
   btn.disabled = true;
-  btn.textContent = t('loading') + '…';
+  // Ronde 91: login V2, tombol hanya spinner (tanpa teks "Memuat…").
+  // Tinggi tombol tetap 48px (min-height .btn.primary), tidak menciut.
+  btn.innerHTML = '<span class="r91-spinner" aria-hidden="true"></span>';
+  btn.setAttribute('aria-label', t('loading'));
   // R82: masuk BERHASIL = sesi sudah di tangan (data.session); tombol
   // JANGAN diaktifkan lagi di finally, rantai handleSession masih
   // berjalan dan form akan diganti showApp. Mengaktifkan lagi mengundang
@@ -1245,6 +1285,7 @@ $('#auth-form').addEventListener('submit', async (e) => {
     if (!authed) {
       btn.disabled = false;
       btn.textContent = btnLabel;
+      btn.removeAttribute('aria-label');
     }
   }
   // Ronde 63 (amandemen): kunci (bila ada) diterapkan SETELAH finally
@@ -3750,20 +3791,39 @@ function homeFilteredSignals() {
     .sort((a, b) => (rank(a.status) - rank(b.status))
       || (new Date(b.created_at) - new Date(a.created_at)));
 }
+// Ronde 91: kerangka feed Beranda (skeleton V2 preview). Judul + 3 chip
+// (pendiri filter) + dua kartu, batang abu-abu berkilau, tanpa teks/angka.
+function homeSkeletonHtml() {
+  const card = '<div class="skel-card" aria-hidden="true"><div class="skel skel-line w60"></div><div class="skel skel-line w35"></div><div class="skel-row"><div class="skel skel-box"></div><div class="skel skel-box"></div><div class="skel skel-box"></div></div></div>';
+  return '<div class="skel-wrap"><div class="skel skel-title"></div><div class="skel-chips"><span class="skel skel-chip"></span><span class="skel skel-chip"></span><span class="skel skel-chip"></span></div>' + card + card + '</div>';
+}
 function renderHomeList() {
   const list = $('#home-list');
   if (!list) return;
   const rows = homeFilteredSignals();
   if (rows.length === 0) {
-    list.innerHTML = `<div class="empty">${t('feedEmpty')}</div>`;
+    // Ronde 91: selama fetch awal berjalan tampilkan skeleton, bukan
+    // pesan kosong (menutup balapan repaintBootData sebelum fetch selesai).
+    list.innerHTML = __homeLoading ? homeSkeletonHtml() : `<div class="empty">${t('feedEmpty')}</div>`;
     return;
   }
   list.innerHTML = rows.map(signalCardHtml).join('');
+  // Ronde 91: stagger hanya saat kartu pertama kali muncul (masuk/boot).
+  // Flag dipakai sinkron supaya repaint berikutnya (boot group, refresh
+  // harga, klik filter) tidak menganimasikan ulang kartu.
+  if (!__feedEnterDone && !$('#app').hidden) {
+    __feedEnterDone = true;
+    list.querySelectorAll('.sig').forEach((el, i) => {
+      el.classList.add('sig-enter');
+      el.style.animationDelay = Math.min(i, 3) * 160 + 'ms';
+    });
+  }
   bindSignalCards(list);
 }
 async function renderHome(force = false) {
   const list = $('#home-list');
-  if (!force && S.homeSignals.length === 0) list.innerHTML = `<p class="sub">${esc(t('loading'))}</p>`;
+  if (!force && S.homeSignals.length === 0) list.innerHTML = homeSkeletonHtml();
+  __homeLoading = true;
   try {
     const [sigs, follows] = await Promise.all([
       api.listPublicSignals(),
@@ -3775,6 +3835,8 @@ async function renderHome(force = false) {
   } catch (e) {
     list.innerHTML = `<div class="empty"><strong>${esc(t('errNetwork'))}</strong></div>`;
     return;
+  } finally {
+    __homeLoading = false;
   }
   renderHomeFilters();
   renderHomeList();
