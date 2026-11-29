@@ -29,13 +29,12 @@
   <!-- R52/R61/R63/R64/R65: ?v=NN di-bump tiap ronde supaya CDN/browser tidak menyajikan
        bundle lama ≤5 menit setelah deploy (header live s-maxage=300).
        Bila lupa bump, kegagalan jinak: kembali ke jendela 5 menit. -->
-  <link rel="stylesheet" href="/css/style.css?v=85" />
+  <link rel="stylesheet" href="/css/style.css?v=86" />
 </head>
 <body>
   <div id="boot-splash" role="status" aria-live="polite">
     <div class="boot-box">
       <div class="logo">OLE <em>Signals</em></div>
-      <p class="boot-msg">Memuat OLE Signals&hellip;</p>
       <p class="boot-err" id="boot-error" hidden>Gagal memuat aplikasi &mdash; koneksi ke server mungkin bermasalah. Periksa koneksimu lalu coba lagi.</p>
       <button class="btn primary" id="boot-retry" type="button" hidden>Muat ulang</button>
     </div>
@@ -268,6 +267,6 @@
   <div id="toasts" aria-live="polite"></div>
 
   <script src="/js/qrcode.js"></script>
-  <script type="module" src="/js/app.js?v=85"></script>
+  <script type="module" src="/js/app.js?v=86"></script>
 </body>
 </html>
