@@ -346,7 +346,9 @@ h1 { font-size: 30px; font-weight: 800; letter-spacing: -.03em; margin: 2px 0 4p
 .sig { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); padding: 20px; margin-bottom: 12px; cursor: pointer; }
 /* Ronde 22b: garis kiri hijau/merah dihapus — kartu sudah berpinggiran
    biru muda; arah tetap terlihat dari pil BUY/SELL di samping pair. */
-.sig-head { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+/* Ronde 92: ruang 12px antara lencana level dan nama pair, sama seperti
+   ritme 12px blok lain di kartu (.sig-levels, .sig-pills, .locked-body). */
+.sig-head { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 12px; }
 .sig-pair { font-weight: 800; font-size: 17px; }
 .sig-pair-lg { font-size: 23px; }
 .dir { font-size: 12px; font-weight: 800; padding: 3px 9px; border-radius: 5px; }
