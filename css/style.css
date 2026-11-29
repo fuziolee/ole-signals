@@ -1118,6 +1118,24 @@ details.more .more-body p { margin: 8px 0 0; color: var(--muted); font-size: 13.
 .skel-title { height: 22px; width: 42%; margin-bottom: 12px; }
 .skel-chips { display: flex; gap: 8px; margin-bottom: 12px; }
 .skel-chip { height: 26px; width: 64px; border-radius: 999px; }
+/* Ronde 94: kerangka halaman lain (Cari, Profil, Office, /v/), bentuk
+   yang sama dengan skeleton Beranda, tanpa teks/angka. */
+.skel-circle { width: 40px; height: 40px; border-radius: 50%; flex: none; }
+.skel-line.w80 { width: 80%; }
+.skel-line.w45 { width: 45%; }
+.skel-line.w25 { width: 25%; }
+.skel-tcard, .skel-board { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); margin-bottom: 0; }
+.skel-tcard { padding: 18px; }
+.skel-board { padding: 20px; }
+.skel-tcard .skel-head, .skel-board .skel-head { display: flex; gap: 10px; align-items: center; margin-bottom: 12px; }
+.skel-tcard .skel-lines, .skel-board .skel-lines { flex: 1; min-width: 0; }
+.skel-tcard .skel-lines .skel-line, .skel-board .skel-lines .skel-line { margin-bottom: 8px; }
+.skel-tcard .skel-lines .skel-line:last-child, .skel-board .skel-lines .skel-line:last-child { margin-bottom: 0; }
+.skel-tcard .skel-mini { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+.skel-board .skel-mini { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+.feed-grid .skel-card { margin-bottom: 0; }
+.skel-verify { padding: 8px 0; }
+.skel-verify .skel-line { margin-left: auto; margin-right: auto; }
 /* Stagger kartu saat pertama muncul (masuk/boot). Fill backwards supaya
    :hover lift tetap jalan sesudah animasi selesai. */
 #home-list .sig.sig-enter { animation: r91-feed-in .35s ease backwards; }
