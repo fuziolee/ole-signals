@@ -147,7 +147,10 @@ function statsFromClosed(closed) {
 // Statistik lengkap satu trader dari SEMUA sinyalnya (terbuka + tertutup).
 // Sinyal terbuka (PENDING/AKTIF) hanya dihitung sebagai jumlah aktif.
 export function computeStats(allSignals) {
-  const list = (allSignals || []).slice().sort((a, b) =>
+  // Ronde 96: sinyal yang ditandai duplikat tidak dihitung ke statistik
+  // apa pun (level/R/profit/per-pair/per-bulan/leaderboard/chartPoints/
+  // hitungan "X SINYAL"). Daftar mentah tetap menampilkannya berlabel.
+  const list = (allSignals || []).filter((s) => !s.duplicate_flagged).slice().sort((a, b) =>
     new Date(a.closed_at || a.created_at) - new Date(b.closed_at || b.created_at));
   const closed = list.filter((s) => s.status === 'WIN' || s.status === 'LOSS');
   const active = list.filter((s) => s.status === 'PENDING' || s.status === 'AKTIF').length;

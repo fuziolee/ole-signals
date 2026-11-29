@@ -697,7 +697,8 @@ function topPairOf(traderId) {
   const counts = {};
   // Ronde 76: sinyal terkunci tidak dihitung, supaya filter topPair
   // tidak mengungkapkan pair yang diperdagangkan trader L5 berbayar.
-  for (const s of signalsOfTrader(traderId)) { if (isLockedOrHidden(s)) continue; counts[s.pair] = (counts[s.pair] || 0) + 1; }
+  // Ronde 96: sinyal tertandai duplikat juga tidak dihitung.
+  for (const s of signalsOfTrader(traderId)) { if (isLockedOrHidden(s)) continue; if (s.duplicate_flagged) continue; counts[s.pair] = (counts[s.pair] || 0) + 1; }
   let best = null;
   let bestN = 0;
   for (const [pair, n] of Object.entries(counts)) {
@@ -894,7 +895,7 @@ function rpcErrorMessage(res) {
     pairlimit: 'errPairlimit', notpending: 'errNotpending', conflict: 'errConflict',
     needusername: 'errNeedusername', rr: 'errRr', risk: 'errRisk', invalid: 'errInvalid',
     pair: 'errPair', taken: 'errTaken', shared: 'errShared', notclosed: 'errNotclosed',
-    distance: 'errDistance',
+    distance: 'errDistance', duplicate: 'errDuplicate',
   };
   if (res.code && map[res.code]) return t(map[res.code]);
   // Ronde 35: kode jeda reset — tampilkan pesan server (tanggal akhir jeda).
@@ -2152,8 +2153,10 @@ function signalCardHtml(sig) {
   // juga di kartu terkunci (tidak membocorkan pair/arah).
   let dupHtml = '';
   if (sig.duplicate_flagged && sig.duplicate_of) {
+    // Ronde 96: pakai duplicate_of_username dari view bila ada (asli bisa
+    // tidak ada di cache lokal); fallback lookup lama bila kolom kosong.
     const orig = findSignal(sig.duplicate_of);
-    const origName = orig ? traderHandle(traderOf(orig)) : '';
+    const origName = sig.duplicate_of_username ? '@' + sig.duplicate_of_username : (orig ? traderHandle(traderOf(orig)) : '');
     dupHtml = `<div class="dup-flag">${esc(t('dupFlag', { name: origName }))}</div>`;
   }
   // D02: kartu terkunci prototipe (lockedCardHTML) — pair, arah, entry,
@@ -2212,8 +2215,9 @@ function signalCardHtml(sig) {
   actions.push(`<button class="btn" type="button" data-act="detail" data-sig="${esc(sig.id)}">${esc(t('sigDetail'))}</button>`);
   // D29: Salin hanya bila PENDING; label berubah "Sudah disalin" bila sudah.
   // R83 Q1(c): tombol Salin disembunyikan sampai data salinan selesai dimuat.
+  // Ronde 96: sinyal tertandai duplikat tidak bisa disalin (tombol hilang).
   const copied = S.copiedIds.has(sig.id);
-  if (sig.status === 'PENDING' && S.copiesLoaded) {
+  if (sig.status === 'PENDING' && S.copiesLoaded && !sig.duplicate_flagged) {
     actions.push(`<button class="btn" type="button" data-act="copy" data-sig="${esc(sig.id)}">${copied ? ICONS.check + ' ' : ICONS.copy + ' '}${esc(copied ? t('copied') : t('copySignal'))}</button>`);
   }
   if (!mine) actions.push(followBtnHtml(sig.trader_id));
@@ -2298,6 +2302,8 @@ async function copySignalText(id) {
   if (sig.status !== 'PENDING') return false;
   // Paywall tetap berlaku (prototipe): sinyal terkunci tidak bisa disalin.
   if (isLockedOrHidden(sig)) { toast(lockedDescFor(sig.trader_id), true); return false; }
+  // Ronde 96: sinyal yang ditandai duplikat tidak bisa disalin.
+  if (sig.duplicate_flagged) { toast(t('errDuplicate'), true); return false; }
   const tr = traderOf(sig);
   const level = levelOfSignal(sig);
   const rt = riskTargetUsd(sig);
@@ -3144,8 +3150,10 @@ function openSignalDetail(id) {
     ? ` <span class="pill edited">${esc(t('editedBadge'))}</span>` : '';
   let dupHtml = '';
   if (sig.duplicate_flagged && sig.duplicate_of) {
+    // Ronde 96: pakai duplicate_of_username dari view bila ada (asli bisa
+    // tidak ada di cache lokal); fallback lookup lama bila kolom kosong.
     const orig = findSignal(sig.duplicate_of);
-    const origName = orig ? traderHandle(traderOf(orig)) : '';
+    const origName = sig.duplicate_of_username ? '@' + sig.duplicate_of_username : (orig ? traderHandle(traderOf(orig)) : '');
     dupHtml = `<div class="dup-flag">${esc(t('dupFlag', { name: origName }))}</div>`;
   }
   // D02: overlay terkunci — tanpa pair/arah/entry/SL/TP; hanya nama/meta +
@@ -3231,7 +3239,8 @@ function openSignalDetail(id) {
   if (mine && done) {
     actions.push(`<button class="btn" id="ov-share" type="button" aria-label="${esc(t('sigShare'))}">${ICONS.share} ${esc(t('sigShare'))}</button>`);
   }
-  if (sig.status === 'PENDING') {
+  // Ronde 96: sinyal tertandai duplikat tidak bisa disalin (tombol hilang).
+  if (sig.status === 'PENDING' && !sig.duplicate_flagged) {
     actions.push(`<button class="btn primary" id="ov-copy" type="button">${ICONS.copy} ${esc(t('copySignal'))}</button>`);
   }
   actions.push(`<button class="btn" id="ov-trader" type="button">${esc(t('sigViewTrader'))}</button>`);
@@ -3725,6 +3734,14 @@ function journalRowHtml(sig, opts = {}) {
       extraBtns += `<button class="iconbtn" type="button" disabled title="${esc(t('jrnlNoDeleteActive'))}" style="width:34px;height:34px;font-size:14px;">${ICONS.trash}</button>`;
     }
   }
+  // Ronde 96: label duplikat pada baris biasa (baris terkunci di atas
+  // tidak diberi label, locked-body sudah menjelaskan keadaannya).
+  let dupHtml = '';
+  if (sig.duplicate_flagged && sig.duplicate_of) {
+    const orig = findSignal(sig.duplicate_of);
+    const origName = sig.duplicate_of_username ? '@' + sig.duplicate_of_username : (orig ? traderHandle(traderOf(orig)) : '');
+    dupHtml = `<div class="dup-flag">${esc(t('dupFlag', { name: origName }))}</div>`;
+  }
   return `<div class="hist-row"><span class="p mono">${esc(sig.pair)}</span>`
     + `<span class="dir ${dirCls}" style="font-size:11px;padding:3px 9px">${esc(sig.direction)}</span>`
     + `<span style="color:var(--muted)">${traderName}${esc(postedTxt)}</span>`
@@ -3733,6 +3750,7 @@ function journalRowHtml(sig, opts = {}) {
     + `<button class="btn" type="button" data-jdetail="${esc(sig.id)}" style="min-height:34px;padding:6px 12px;font-size:12.5px;">${esc(t('sigDetail'))}</button>`
     + extraBtns
     + `<div class="hist-detail">${timeline}</div>`
+    + dupHtml
     + `</div>`;
 }
 function bindJournalRows(root) {
@@ -6519,7 +6537,16 @@ async function renderVerifyView() {
         + `<dt>${esc(t('level'))}</dt><dd>Level ${level} · ${esc(levelName(level, getLang()))}</dd></dl>`
         + `<p class="note">${t('riskNote')}</p>`;
     } else {
+      // Ronde 96: label duplikat di halaman verifikasi publik (cabang
+      // tidak terkunci saja; cabang terkunci tidak diberi label).
+      let dupHtml = '';
+      if (sig.duplicate_flagged && sig.duplicate_of) {
+        const orig = findSignal(sig.duplicate_of);
+        const origName = sig.duplicate_of_username ? '@' + sig.duplicate_of_username : (orig ? traderHandle(traderOf(orig)) : '');
+        dupHtml = `<div class="dup-flag">${esc(t('dupFlag', { name: origName }))}</div>`;
+      }
       body = `<p class="verify-ok">${ICONS.check} ${esc(t('verifyValid'))}</p>`
+      + dupHtml
       + `<dl class="kv"><dt>${esc(t('sigShareId'))}</dt><dd class="share-id">${esc(cardId)}</dd>`
       + `<dt>${esc(t('sigShareCode'))}</dt><dd class="share-id">${esc(verifyCode(sig))}</dd>`
       + `<dt>${esc(t('pair'))}</dt><dd><b>${esc(sig.pair)}</b> ${esc(sig.direction)} — ${esc(statusPillLabel(sig.status))}</dd>`

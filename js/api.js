@@ -277,7 +277,11 @@ export async function listAllSignals() {
     // bisa menampilkan deskripsi terkunci dengan harga yang benar.
     // Kolom ini sudah bisa dibaca anon lewat listTraders, jadi tidak
     // ada paparan baru.
-    .select('id, trader_id, pair, direction, entry, stop_loss, take_profit, lot_size, entry_type, status, version, shared_at, created_at, expires_at, activated_at, closed_at, close_price, profit_usd, profit_pips, r_value, holding_minutes, traders(username, trader_display_name, trader_avatar_url, subscription_price_usd, trader_progress(level, balance_usd))')
+    // Ronde 96: duplicate_of/duplicate_flagged/duplicate_of_username
+    // ditambahkan ke select eksplisit ini (signalSelect() memakai '*'
+    // sehingga jalur lain otomatis mendapatkannya; jalur ini tidak).
+    // Tanpa ketiganya, pengecualian statistik + label /v/ tidak jalan.
+    .select('id, trader_id, pair, direction, entry, stop_loss, take_profit, lot_size, entry_type, status, version, shared_at, created_at, expires_at, activated_at, closed_at, close_price, profit_usd, profit_pips, r_value, holding_minutes, duplicate_of, duplicate_flagged, duplicate_of_username, traders(username, trader_display_name, trader_avatar_url, subscription_price_usd, trader_progress(level, balance_usd))')
     .neq('status', 'CANCELLED')
     .neq('status', 'EXPIRED')
     .order('created_at', { ascending: false })
@@ -335,7 +339,9 @@ export async function listMyCopies(userId) {
   if (ids.length) {
     const { data: sigs, error: sigErr } = await supabase
       .from('signals_public')
-      .select('id, trader_id, pair, direction, entry, stop_loss, take_profit, lot_size, entry_type, status, created_at, expires_at, closed_at, close_price, profit_usd, profit_pips, r_value, traders(username, trader_display_name)')
+      // Ronde 96: duplicate_of/duplicate_flagged/duplicate_of_username
+      // untuk label duplikat di baris jurnal.
+      .select('id, trader_id, pair, direction, entry, stop_loss, take_profit, lot_size, entry_type, status, created_at, expires_at, closed_at, close_price, profit_usd, profit_pips, r_value, duplicate_of, duplicate_flagged, duplicate_of_username, traders(username, trader_display_name)')
       .in('id', ids);
     if (sigErr) throw sigErr;
     byId = Object.fromEntries((sigs || []).map((s) => [s.id, s]));
