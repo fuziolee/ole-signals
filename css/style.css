@@ -1034,6 +1034,9 @@ details.more .more-body p { margin: 8px 0 0; color: var(--muted); font-size: 13.
 .subbadge.free { background: var(--panel-2); color: var(--muted); }
 .dup-flag { font-size: 12.5px; color: var(--gold); background: var(--gold-bg); border-radius: 8px; padding: 6px 10px; margin-top: 8px; }
 .lvlbadge { display: inline-block; font-size: 11.5px; font-weight: 700; padding: 3px 9px; border-radius: 8px; background: var(--panel-2); color: var(--muted); border: 1px solid var(--line-2); white-space: nowrap; }
+/* Ronde 88: nama level di bawah username, pembungkus baris sendiri di
+   dalam .who, dengan napas kecil dari nama. */
+.sig-top .who .who-lvl { margin-top: 3px; }
 /* D10/D64: avatar + nama sebagai tombol profil */
 .avatar-btn { appearance: none; background: none; border: 0; padding: 0; cursor: pointer; border-radius: 50%; flex: none; display: inline-grid; place-items: center; }
 .sig-top button.avatar { cursor: pointer; border: 0; padding: 0; }
