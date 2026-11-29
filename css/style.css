@@ -20,6 +20,7 @@
   --muted-2: #94A3B8;
   --line: #1E2A44;
   --line-2: #2A3A5F;
+  --skel-shine: rgba(255, 255, 255, .09);
   --teal: #38BDF8;
   --teal-hover: #0EA5E9;
   --teal-ink: #07304A;
@@ -87,6 +88,7 @@ html[data-theme="light"] {
   --muted-2: #64748B;
   --line: #E7ECF2;
   --line-2: #CBD5E1;
+  --skel-shine: rgba(15, 23, 42, .07);
   --teal: #38BDF8;
   --teal-hover: #0EA5E9;
   --teal-ink: #07304A;
@@ -1092,6 +1094,31 @@ details.more .more-body p { margin: 8px 0 0; color: var(--muted); font-size: 13.
 .boot-box .logo em { font-style: normal; color: var(--teal); }
 .boot-msg { color: var(--muted); margin: 10px 0; }
 .boot-err { color: var(--sell-text); font-size: 14px; margin: 10px 0; }
+/* --- Ronde 91: animasi login V2 (spinner + fade) + memuat halaman V2 (skeleton).
+   Ikuti preview pratinjau-animasi-login-dan-memuat V2 (durasi dan gerakan sama). --- */
+.r91-spinner { width: 16px; height: 16px; border-radius: 50%; flex: none; border: 2px solid color-mix(in srgb, currentColor 30%, transparent); border-top-color: currentColor; animation: r91-spin .7s linear infinite; }
+@keyframes r91-spin { to { transform: rotate(360deg); } }
+.r91-fade-out { opacity: 0; transition: opacity .25s ease; }
+#app.r91-fade-in { animation: r91-app-in .35s ease both; }
+@keyframes r91-app-in { from { opacity: 0; } to { opacity: 1; } }
+/* Skeleton feed Beranda: batang abu-abu berkilau, tanpa teks/angka. */
+.skel { border-radius: 8px; background-color: var(--panel-2); background-image: linear-gradient(100deg, transparent 30%, var(--skel-shine) 50%, transparent 70%); background-size: 200% 100%; background-repeat: no-repeat; animation: r91-shimmer 1.1s ease-in-out infinite; }
+@keyframes r91-shimmer { from { background-position: 180% 0; } to { background-position: -80% 0; } }
+#home-list > .skel-wrap { grid-column: 1 / -1; }
+.skel-card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 16px; margin-bottom: 12px; }
+.skel-card:last-child { margin-bottom: 0; }
+.skel-line { height: 14px; margin-bottom: 10px; }
+.skel-line.w60 { width: 60%; }
+.skel-line.w35 { width: 35%; }
+.skel-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 12px; }
+.skel-box { height: 38px; border-radius: 14px; }
+.skel-title { height: 22px; width: 42%; margin-bottom: 12px; }
+.skel-chips { display: flex; gap: 8px; margin-bottom: 12px; }
+.skel-chip { height: 26px; width: 64px; border-radius: 999px; }
+/* Stagger kartu saat pertama muncul (masuk/boot). Fill backwards supaya
+   :hover lift tetap jalan sesudah animasi selesai. */
+#home-list .sig.sig-enter { animation: r91-feed-in .35s ease backwards; }
+@keyframes r91-feed-in { from { opacity: 0; transform: translateY(10px); } to { opacity: 1; transform: translateY(0); } }
 /* D03: halaman verifikasi kartu */
 .verify-card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); padding: 20px; }
 .verify-ok { color: var(--buy); font-weight: 800; font-size: 17px; }
@@ -1166,12 +1193,12 @@ details.more .more-body p { margin: 8px 0 0; color: var(--muted); font-size: 13.
   .btn, .tab, .subtab, .fchip, .chip, .seg button, .dir-toggle button,
   .bellbtn, .iconbtn, .menurow, .side-nav button,
   .bottom-nav button, .date-filter-btn, .df-preset, .df-day, .avatar-btn,
-  .sig, .tcard, .board-card, .board-pager .btn, .notif-item, .prow, .dd-btn, .dd-chev { transition: none; }
+  .sig, .tcard, .board-card, .board-pager .btn, .notif-item, .prow, .dd-btn, .dd-chev, .r91-fade-out { transition: none; }
   .view.active, .overlay.open, .overlay.open .sheet,
   .overlay.closing, .overlay.closing .sheet,
   .fchip[aria-pressed="true"], .chip[aria-pressed="true"],
   .tab[aria-selected="true"], .subtab[aria-selected="true"],
-  .seg button[aria-pressed="true"] { animation: none; }
+  .seg button[aria-pressed="true"], #app.r91-fade-in, #home-list .sig.sig-enter, .skel, .r91-spinner { animation: none; }
 }
 
 /* ============================================================
