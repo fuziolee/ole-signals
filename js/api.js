@@ -144,17 +144,37 @@ export async function listMySignals(userId) {
   return data || [];
 }
 
-export async function listTraderSignals(traderId, limit = 50) {
-  const { data, error } = await supabase
+// Ronde 95: ambil SEMUA baris tanpa batas. PostgREST membatasi tiap respons
+// ke max 1000 baris, jadi satu permintaan tidak pernah cukup untuk grafik
+// profil. Ambil halaman demi halaman dengan .range() sampai satu halaman
+// mengembalikan 0 baris (bukti tidak ada lagi). Batas aman 100 halaman
+// supaya loop tidak berjalan tanpa akhir bila server bertingkah. `build`
+// menerima (from, to) dan mengembalikan query builder untuk satu halaman.
+const ALL_PAGE = 1000;
+const ALL_MAX_PAGES = 100;
+async function fetchAllPages(build) {
+  const rows = [];
+  let from = 0;
+  for (let page = 0; page < ALL_MAX_PAGES; page++) {
+    const { data, error } = await build(from, from + ALL_PAGE - 1);
+    if (error) throw error;
+    const got = data || [];
+    rows.push(...got);
+    if (got.length === 0) break;
+    from += got.length;
+  }
+  return rows;
+}
+
+export async function listTraderSignals(traderId) {
+  return fetchAllPages((from, to) => supabase
     .from('signals_public')
     .select(signalSelect())
     .eq('trader_id', traderId)
     .neq('status', 'CANCELLED')
     .neq('status', 'EXPIRED')
     .order('created_at', { ascending: false })
-    .limit(limit);
-  if (error) throw error;
-  return data || [];
+    .range(from, to));
 }
 
 export async function createSignal({ pair, direction, entry, sl, tp, lot }) {
@@ -248,8 +268,8 @@ export async function countFollowers(traderId) {
 // ------------------------------------------------------- sinyal (statistik) ---
 // Semua sinyal (kolom ringan) untuk statistik client-side: filter/urutan
 // Cari, profil trader, statistik Ruang Kerja, dan peringkat komposit.
-export async function listAllSignals(limit = 500) {
-  const { data, error } = await supabase
+export async function listAllSignals() {
+  return fetchAllPages((from, to) => supabase
     .from('signals_public')
     // B4-01: join traders agar halaman verifikasi /v/ bisa menampilkan
     // @username + level trader (sebelumnya S.traders kosong di jalur /v/).
@@ -261,9 +281,7 @@ export async function listAllSignals(limit = 500) {
     .neq('status', 'CANCELLED')
     .neq('status', 'EXPIRED')
     .order('created_at', { ascending: false })
-    .limit(limit);
-  if (error) throw error;
-  return data || [];
+    .range(from, to));
 }
 
 // ------------------------------------------------------------- pengikut ---
