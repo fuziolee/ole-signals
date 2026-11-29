@@ -5170,7 +5170,7 @@ async function renderOfficeList() {
     const shown = sorted.filter((s) => withinHistRange(s.closed_at || s.created_at, range, S.officeCustom));
     list.innerHTML = `<div class="pfilters"><button class="chip" type="button" data-orng="ALL" aria-pressed="${range === 'ALL'}">${esc(t('rangeAll'))}</button>${dateFilterBarHtml('office')}</div>`
       + (shown.length
-        ? `<div class="hist journal-scroll tall" tabindex="0">` + shown.map((s) => journalRowHtml(s)).join('') + `</div>`
+        ? `<div class="hist journal-scroll tall" tabindex="0">` + shown.map((s) => journalRowHtml(s, { mine: true })).join('') + `</div>`
         : `<div class="empty"><strong>${esc(range === 'ALL' ? t('officeEmptyHistory') : t('histEmptyRange'))}</strong></div>`);
     $$('[data-orng]', list).forEach((b) => {
       b.addEventListener('click', () => {
