@@ -1729,7 +1729,9 @@ $('#forgot-form').addEventListener('submit', async (e) => {
   const btn = $('#forgot-submit');
   const btnLabel = btn.textContent;
   btn.disabled = true;
-  btn.textContent = t('loading') + '…';
+  // Ronde 94: tombol hanya spinner (tanpa teks "Memuat…"), pola Masuk R91.
+  btn.innerHTML = '<span class="r91-spinner" aria-hidden="true"></span>';
+  btn.setAttribute('aria-label', t('loading'));
   try {
     await api.requestPasswordReset(email);
     recordResend(email); // percobaan #1, kunci 60 detik
@@ -1750,6 +1752,7 @@ $('#forgot-form').addEventListener('submit', async (e) => {
   } finally {
     btn.disabled = false;
     btn.textContent = btnLabel;
+    btn.removeAttribute('aria-label');
   }
 });
 
@@ -1766,7 +1769,9 @@ $('#reset-form').addEventListener('submit', async (e) => {
   const btn = $('#reset-submit');
   const btnLabel = btn.textContent;
   btn.disabled = true;
-  btn.textContent = t('loading') + '…';
+  // Ronde 94: tombol hanya spinner (tanpa teks "Memuat…"), pola Masuk R91.
+  btn.innerHTML = '<span class="r91-spinner" aria-hidden="true"></span>';
+  btn.setAttribute('aria-label', t('loading'));
   try {
     await api.updatePassword(pw);
     showAuthScreen('resetDone');
@@ -1776,6 +1781,7 @@ $('#reset-form').addEventListener('submit', async (e) => {
   } finally {
     btn.disabled = false;
     btn.textContent = btnLabel;
+    btn.removeAttribute('aria-label');
   }
 });
 
@@ -3885,9 +3891,44 @@ function homeFilteredSignals() {
 }
 // Ronde 91: kerangka feed Beranda (skeleton V2 preview). Judul + 3 chip
 // (pendiri filter) + dua kartu, batang abu-abu berkilau, tanpa teks/angka.
+// Ronde 94: satu kartu sinyal diekstrak ke skelSignalCardHtml supaya
+// dipakai ulang permukaan lain; bentuk Beranda TIDAK berubah.
+function skelSignalCardHtml() {
+  return '<div class="skel-card" aria-hidden="true"><div class="skel skel-line w60"></div><div class="skel skel-line w35"></div><div class="skel-row"><div class="skel skel-box"></div><div class="skel skel-box"></div><div class="skel skel-box"></div></div></div>';
+}
+function skelSignalCardsHtml(n) {
+  let h = '';
+  for (let i = 0; i < (n || 2); i++) h += skelSignalCardHtml();
+  return h;
+}
+// Ronde 94: kerangka kartu trader Cari (head: avatar + 2 baris; mini: 3 sel).
+function skelTraderCardsHtml(n) {
+  const card = '<div class="skel-tcard" aria-hidden="true"><div class="skel-head"><div class="skel skel-circle"></div><div class="skel-lines"><div class="skel skel-line w60"></div><div class="skel skel-line w35"></div></div></div><div class="skel-mini"><div class="skel skel-box"></div><div class="skel skel-box"></div><div class="skel skel-box"></div></div></div>';
+  let h = '';
+  for (let i = 0; i < (n || 2); i++) h += card;
+  return h;
+}
+// Ronde 94: kerangka kartu Peringkat (head: avatar + 2 baris; stat: 4 sel).
+function skelBoardCardsHtml(n) {
+  const card = '<div class="skel-board" aria-hidden="true"><div class="skel-head"><div class="skel skel-circle"></div><div class="skel-lines"><div class="skel skel-line w60"></div><div class="skel skel-line w35"></div></div></div><div class="skel-mini"><div class="skel skel-box"></div><div class="skel skel-box"></div><div class="skel skel-box"></div><div class="skel skel-box"></div></div></div>';
+  let h = '';
+  for (let i = 0; i < (n || 2); i++) h += card;
+  return h;
+}
+// Ronde 94: kerangka badan Office (judul + 3 chip + 2 kartu sinyal).
+function skelOfficeBodyHtml() {
+  return '<div class="skel-wrap"><div class="skel skel-title"></div><div class="skel-chips"><span class="skel skel-chip"></span><span class="skel skel-chip"></span><span class="skel skel-chip"></span></div>' + skelSignalCardsHtml(2) + '</div>';
+}
+// Ronde 94: kerangka tab Profil di profil trader (judul + 3 sel + grafik).
+function skelProfileTabHtml() {
+  return '<div class="skel-wrap"><div class="skel skel-title"></div><div class="skel-row"><div class="skel skel-box"></div><div class="skel skel-box"></div><div class="skel skel-box"></div></div><div class="skel-card" aria-hidden="true" style="margin-top:12px;"><div class="skel skel-line w45"></div><div class="skel skel-line w80"></div></div></div>';
+}
+// Ronde 94: kerangka kartu verifikasi /v/ (3 baris tengah).
+function skelVerifyHtml() {
+  return '<div class="skel-verify" aria-hidden="true"><div class="skel skel-line w60"></div><div class="skel skel-line w80"></div><div class="skel skel-line w45"></div></div>';
+}
 function homeSkeletonHtml() {
-  const card = '<div class="skel-card" aria-hidden="true"><div class="skel skel-line w60"></div><div class="skel skel-line w35"></div><div class="skel-row"><div class="skel skel-box"></div><div class="skel skel-box"></div><div class="skel skel-box"></div></div></div>';
-  return '<div class="skel-wrap"><div class="skel skel-title"></div><div class="skel-chips"><span class="skel skel-chip"></span><span class="skel skel-chip"></span><span class="skel skel-chip"></span></div>' + card + card + '</div>';
+  return '<div class="skel-wrap"><div class="skel skel-title"></div><div class="skel-chips"><span class="skel skel-chip"></span><span class="skel skel-chip"></span><span class="skel skel-chip"></span></div>' + skelSignalCardsHtml(2) + '</div>';
 }
 function renderHomeList() {
   const list = $('#home-list');
@@ -4235,7 +4276,10 @@ async function renderSearch() {
   $$('#search-tabs [data-stab]').forEach((b) => {
     b.setAttribute('aria-selected', String(b.dataset.stab === S.searchTab));
   });
-  list.innerHTML = `<p class="sub">${esc(t('loading'))}</p>`;
+  // Ronde 94: skeleton tanpa teks "Memuat", bentuk mengikuti tab aktif.
+  list.innerHTML = S.searchTab === 'board'
+    ? `<div class="board-grid">${skelBoardCardsHtml(2)}</div>`
+    : `<div class="traders">${skelTraderCardsHtml(2)}</div>`;
   try {
     // Ronde 15 (#2) + Ronde 17: muat daftar ikutan dan langganan juga —
     // tab Diikuti / Langganan butuh S.myFollows / S.mySubs walau pengguna
@@ -4420,7 +4464,7 @@ async function renderTraderProfile() {
       <button class="subtab" role="tab" data-ptab="sinyal" aria-selected="${S.traderProfileTab === 'sinyal'}">${esc(t('profTabSignals'))}</button>
       <button class="subtab" role="tab" data-ptab="profil" aria-selected="${S.traderProfileTab === 'profil'}">${esc(t('profTabProfile'))}</button>
     </div>
-    <div id="trader-profile-body"><p class="sub">${esc(t('loading'))}</p></div>`;
+    <div id="trader-profile-body">${S.traderProfileTab === 'profil' ? skelProfileTabHtml() : skelSignalCardsHtml(2)}</div>`;
   $('#tp-back').addEventListener('click', () => {
     showView(['home', 'office-trader', 'office-follower', 'search'].includes(S.traderProfileFrom) ? S.traderProfileFrom : 'search');
   });
@@ -5129,6 +5173,9 @@ async function refreshTraders() {
 }
 
 async function renderOfficeTrader(box) {
+  // Ronde 94: tampilkan skeleton bila badan masih kosong (buka pertama;
+  // konten lama tetap tampil bila sudah ada, tanpa kedip).
+  if (!box.innerHTML.trim()) box.innerHTML = skelOfficeBodyHtml();
   try {
     const [mySigs] = await Promise.all([
       api.listMySignals(S.user.id),
@@ -5289,7 +5336,7 @@ function renderOfficeTraderTab(editing = null) {
   html += `<h2 style="font-size:16px; margin: 18px 0 10px;">${esc(t('officeMySignalsTitle'))}</h2>`;
   html += `<p class="sub">${esc(t('lastPostLabel'))}: ${esc(lastPostTxt)}${inactWarnHtml}</p>`;
   html += `<div class="pfilters">${chip('ALL', t('pfAll', { n: openCount }))}${chip('PENDING', t('pfPending'))}${chip('AKTIF', t('pfActive'))}<button class="chip hist-tab" type="button" data-olist="HISTORY" aria-pressed="${S.officeTab === 'HISTORY'}">${esc(t('tabHistory'))} (${doneCount})</button></div>`;
-  html += `<div id="office-list"><p class="sub">${esc(t('loading'))}</p></div>`;
+  html += `<div id="office-list"><div class="feed-grid">${skelSignalCardsHtml(2)}</div></div>`;
   box.innerHTML = html;
   bindSignalForm(ed);
   $$('#office-trader-body [data-olist]').forEach((b) => {
@@ -5354,6 +5401,9 @@ async function renderOfficeList() {
 
 // ---------------------------------------------------------- Follower ---
 async function renderOfficeFollower(box) {
+  // Ronde 94: tampilkan skeleton bila badan masih kosong (buka pertama;
+  // konten lama tetap tampil bila sudah ada, tanpa kedip).
+  if (!box.innerHTML.trim()) box.innerHTML = skelOfficeBodyHtml();
   try {
     const [follows, copies, subs] = await Promise.all([
       api.listMyFollows(S.user.id),
@@ -6434,7 +6484,8 @@ async function renderVerifyView() {
     return;
   }
   const cardId = m[1].toUpperCase();
-  box.innerHTML = head + `<div class="verify-card"><p class="sub">${esc(t('verifyLoading'))}</p></div>` + openBtn;
+  // Ronde 94: skeleton tanpa teks "Memeriksa…" selama kode dicek.
+  box.innerHTML = head + `<div class="verify-card">${skelVerifyHtml()}</div>` + openBtn;
   bindHome();
   let sig = null;
   let failed = false;
