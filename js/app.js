@@ -85,7 +85,7 @@ const S = {
   traderProfileCustom: { from: '', to: '' },
   monthYear: null, // R29: tahun terpilih tabel Profit Per Month (null = default: tahun terbaru berdata)
   chartYear: null, // R51: tahun terpilih grafik Akumulasi profit (null = default: tahun terbaru berdata)
-  chartPoint: null, // R51: indeks titik terpilih di grafik tahun berjalan (null = titik terakhir)
+  chartPoint: null, // R51/R93: indeks trade terpilih di grafik tahun berjalan (null = trade terakhir)
   officeRange: 'ALL',
   officeCustom: { from: '', to: '' },
   walletTab: 'tx',
@@ -3314,6 +3314,13 @@ function resolveChartYear(points) {
   if (S.chartYear === null || !years.includes(S.chartYear)) S.chartYear = years[years.length - 1];
   return { years, year: S.chartYear };
 }
+// R93: isi tooltip grafik (tanggal + nomor trade + profit trade + kumulatif).
+// Dipakai render awal accumChartSVG dan tiap geser (updateChartSelection).
+function chartTipInner(points, selIdx) {
+  let cum = 0;
+  for (let j = 0; j <= selIdx; j++) cum += points[j].profit;
+  return `<div>${esc(fmtDateShort(points[selIdx].date))} · ${esc(t('stChartTradeOf', { n: selIdx + 1, total: points.length }))}</div><div>${esc(t('stChartTradeProfit'))} <b class="mono">${esc(fmtUsd(points[selIdx].profit))}</b> · ${esc(t('stChartCum'))} <b class="mono">${esc(fmtUsd(cum))}</b></div>`;
+}
 function accumChartSVG(points, selIdx) {
   const n = points.length;
   const cum = [0];
@@ -3352,22 +3359,21 @@ function accumChartSVG(points, selIdx) {
     const pct = Math.max(3, Math.min(97, (mid / PLOT_W) * 100));
     return `<div style="position:absolute;left:${pct.toFixed(2)}%;bottom:0;transform:translateX(-50%);font-size:11px;color:var(--muted);white-space:nowrap">${esc(g.label)}</div>`;
   }).join('');
-  // Titik per trade: tombol asli (bisa diklik + keyboard) di atas plot.
-  const dots = points.map((p, j) => {
-    const cx = (px(j + 1) / PLOT_W) * 100;
-    const cy = (py(cum[j + 1]) / PLOT_H) * 100;
-    const sel = j === selIdx;
-    return `<button type="button" class="chart-dot${sel ? ' sel' : ''}" data-chart-idx="${j}" style="left:${cx.toFixed(2)}%;top:${cy.toFixed(2)}%;background:${color}" aria-label="${esc(fmtDateShort(p.date))} · ${esc(fmtUsd(p.profit))}"></button>`;
-  }).join('');
+  // R93: tanpa titik - satu garis pandu + tooltip mengikuti trade terpilih.
+  // Posisi memakai persen (seperti titik lama) supaya tahan lebar apa pun;
+  // jepitan tepi tooltip dikerjakan clampChartTip saat bind.
+  const selPct = ((px(selIdx + 1) / PLOT_W) * 100).toFixed(2);
+  const guide = `<div class="chart-guide" data-chart-guide style="left:${selPct}%"></div>`;
+  const tip = `<div class="chart-tip" data-chart-tip style="left:${selPct}%">${chartTipInner(points, selIdx)}</div>`;
   // Label nilai akhir di dekat titik terakhir (di bawah bila terlalu dekat
   // ke atas, di atas bila tidak).
   const endY = py(cum[n]);
   const endTop = Math.max(3, Math.min(97, ((endY < 24 ? endY + 16 : endY - 16) / PLOT_H) * 100));
   const endLabel = `<div style="position:absolute;right:0;top:${endTop.toFixed(2)}%;transform:translateY(-50%);font-size:12px;font-weight:700;color:${color}" class="mono">${esc(fmtUsd(cum[n]))}</div>`;
-  return `<div class="chart-plot" style="position:relative;height:150px;margin-top:10px">`
-    + `<div style="position:absolute;left:68px;right:12px;top:14px;bottom:22px">`
+  return `<div class="chart-plot" data-chart-plot data-chart-n="${n}" tabindex="0" role="slider" aria-label="${esc(t('stChartTitle'))}" aria-valuemin="1" aria-valuemax="${n}" aria-valuenow="${selIdx + 1}" aria-valuetext="${esc(t('stChartTradeOf', { n: selIdx + 1, total: n }))} · ${esc(fmtDateShort(points[selIdx].date))}" style="position:relative;height:150px;margin-top:10px">`
+    + `<div data-chart-area style="position:absolute;left:68px;right:12px;top:14px;bottom:22px">`
     + `<svg width="100%" height="100%" viewBox="0 0 ${PLOT_W} ${PLOT_H}" preserveAspectRatio="none" aria-hidden="true">${grid}<polygon points="${area}" fill="${color}" opacity="0.12"/><polyline points="${line}" fill="none" stroke="${color}" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"/></svg>`
-    + dots + endLabel
+    + guide + tip + endLabel
     + `</div>`
     + `<div style="position:absolute;left:0;width:62px;top:14px;bottom:22px">${yLabels}</div>`
     + `<div style="position:absolute;left:68px;right:12px;bottom:0;height:18px">${xLabels}</div>`
@@ -3379,11 +3385,66 @@ function chartDetailHtml(points, selIdx) {
   for (let j = 0; j <= selIdx; j++) cum += points[j].profit;
   const cls = (v) => (v > 0 ? 'pips-pos' : v < 0 ? 'pips-neg' : '');
   const cell = (label, val, c) => `<div class="stat-cell"><div class="num mono ${c}">${val}</div><div class="lbl">${esc(label)}</div></div>`;
-  return `<div class="pstats" style="margin-top:12px">`
+  return `<div style="margin-top:12px;font-size:12px;color:var(--muted)">${esc(t('stChartTradeOf', { n: selIdx + 1, total: points.length }))}</div>`
+  + `<div class="pstats" style="margin-top:6px">`
     + cell(t('stChartDate'), esc(fmtDateShort(p.date)), '')
     + cell(t('stChartTradeProfit'), esc(fmtUsd(p.profit)), cls(p.profit))
     + cell(t('stChartCum'), esc(fmtUsd(cum)), cls(cum))
     + `</div>`;
+}
+// R93: posisi pointer (clientX) -> indeks trade terdekat. Kebalikan dari
+// px(j+1) = (j+1)/n * lebar plot di accumChartSVG.
+function chartIdxFromX(area, clientX, n) {
+  const r = area.getBoundingClientRect();
+  if (!r.width || !n) return 0;
+  const x = (clientX - r.left) / r.width;
+  return Math.max(0, Math.min(n - 1, Math.round(x * n) - 1));
+}
+// R93: jepit tooltip ke dalam area plot (tepi kiri/kanan) supaya tidak keluar
+// kartu. Dipanggil sekali saat bind dan tiap seleksi berubah.
+function clampChartTip(area) {
+  const tip = area.querySelector('[data-chart-tip]');
+  const guide = area.querySelector('[data-chart-guide]');
+  if (!tip || !guide) return;
+  const w = area.clientWidth;
+  const tw = tip.offsetWidth;
+  if (!w || !tw) return;
+  const gx = parseFloat(guide.style.left) / 100 * w;
+  const left = Math.max(4, Math.min(w - tw - 4, gx - tw / 2));
+  tip.style.left = left + 'px';
+  tip.style.transform = 'none';
+}
+// R93: pilih trade di grafik tanpa render ulang penuh (drag + keyboard harus
+// menjaga fokus dan pointer capture). Memindahkan garis pandu + tooltip,
+// menulis ulang baris detail, mencatat S.chartPoint.
+function updateChartSelection(card, points, idx) {
+  const n = points.length;
+  if (!n) return;
+  const sel = Math.max(0, Math.min(n - 1, idx));
+  S.chartPoint = sel;
+  const plot = card.querySelector('[data-chart-plot]');
+  const area = plot ? plot.querySelector('[data-chart-area]') : null;
+  if (!plot || !area) return;
+  const pct = (((sel + 1) / n) * 100).toFixed(2);
+  const guide = area.querySelector('[data-chart-guide]');
+  if (guide) guide.style.left = pct + '%';
+  const tip = area.querySelector('[data-chart-tip]');
+  if (tip) {
+    tip.innerHTML = chartTipInner(points, sel);
+    tip.style.left = pct + '%';
+    tip.style.transform = '';
+  }
+  plot.setAttribute('aria-valuenow', String(sel + 1));
+  plot.setAttribute('aria-valuetext', `${t('stChartTradeOf', { n: sel + 1, total: n })} · ${fmtDateShort(points[sel].date)}`);
+  const detail = card.querySelector('[data-chart-detail]');
+  if (detail) detail.innerHTML = chartDetailHtml(points, sel);
+  clampChartTip(area);
+}
+// R93: trade tahun berjalan yang digambar chartCardHtml (dipakai bindChartYear
+// untuk geser/klik/keyboard tanpa membaca ulang DOM).
+function chartYearPoints(s) {
+  const { year } = resolveChartYear(s.chartPoints || []);
+  return (s.chartPoints || []).filter((p) => chartYearOf(p.date) === year);
 }
 function chartCardHtml(s, surface) {
   const points = s.chartPoints || [];
@@ -3400,14 +3461,15 @@ function chartCardHtml(s, surface) {
     inner = `<div class="empty" style="padding:24px 12px;"><strong>${esc(t('stChartEmpty'))}</strong></div>`;
   } else {
     const sel = Math.max(0, Math.min(S.chartPoint ?? yearPts.length - 1, yearPts.length - 1));
-    inner = accumChartSVG(yearPts, sel) + chartDetailHtml(yearPts, sel);
+    inner = accumChartSVG(yearPts, sel) + `<div data-chart-detail>${chartDetailHtml(yearPts, sel)}</div>`;
   }
   return `<div class="chart-card" id="chart-card-${surface}"><h3>${esc(t('stChartTitle'))}</h3><div class="sub">${esc(t('stChartSub'))}</div>${yearField}${totalLine}${inner}</div>`;
 }
-// R51: ikat dropdown tahun grafik + klik/keyboard titik; ganti tahun →
-// render ulang permukaan (akumulasi mulai dari 0 di tahun baru, titik
-// terpilih direset ke titik terakhir).
-function bindChartYear(surface, rerender) {
+// R93: ikat dropdown tahun grafik + geser/klik/keyboard pada plot (tanpa
+// titik); ganti tahun -> render ulang permukaan (akumulasi mulai dari 0 di
+// tahun baru, trade terpilih direset ke trade terakhir). points = trade tahun
+// berjalan (yang sama dengan yang digambar chartCardHtml).
+function bindChartYear(surface, rerender, points = []) {
   bindDropdown('chart-year-' + surface);
   const hidden = document.getElementById('chart-year-' + surface);
   if (hidden) hidden.addEventListener('change', () => {
@@ -3416,22 +3478,44 @@ function bindChartYear(surface, rerender) {
     rerender();
   });
   const card = document.getElementById('chart-card-' + surface);
-  if (card) {
-    card.addEventListener('click', (e) => {
-      const dot = e.target.closest('[data-chart-idx]');
-      if (!dot) return;
-      S.chartPoint = Number(dot.dataset.chartIdx);
-      rerender();
-    });
-    card.addEventListener('keydown', (e) => {
-      if (e.key !== 'Enter' && e.key !== ' ') return;
-      const dot = e.target.closest('[data-chart-idx]');
-      if (!dot) return;
-      e.preventDefault();
-      S.chartPoint = Number(dot.dataset.chartIdx);
-      rerender();
-    });
+  if (!card) return;
+  const plot = card.querySelector('[data-chart-plot]');
+  const area = plot ? plot.querySelector('[data-chart-area]') : null;
+  if (!plot || !area || points.length < 2) return;
+  const n = points.length;
+  clampChartTip(area);
+  // R93 (parent): jaga tooltip tetap sejajar pandu bila lebar plot berubah
+  // (rotasi HP, ubah ukuran jendela). clampChartTip menulis left dalam px,
+  // jadi tanpa ini tooltip tertinggal di posisi lama setelah resize.
+  if (typeof ResizeObserver !== 'undefined') {
+    const ro = new ResizeObserver(() => clampChartTip(area));
+    ro.observe(area);
   }
+  let dragging = false;
+  plot.addEventListener('pointerdown', (e) => {
+    dragging = true;
+    try { plot.setPointerCapture(e.pointerId); } catch (err) {}
+    plot.focus();
+    updateChartSelection(card, points, chartIdxFromX(area, e.clientX, n));
+  });
+  plot.addEventListener('pointermove', (e) => {
+    if (!dragging) return;
+    updateChartSelection(card, points, chartIdxFromX(area, e.clientX, n));
+  });
+  const endDrag = () => { dragging = false; };
+  plot.addEventListener('pointerup', endDrag);
+  plot.addEventListener('pointercancel', endDrag);
+  plot.addEventListener('keydown', (e) => {
+    const cur = Math.max(0, Math.min(n - 1, S.chartPoint ?? n - 1));
+    let next = null;
+    if (e.key === 'ArrowLeft') next = Math.max(0, cur - 1);
+    else if (e.key === 'ArrowRight') next = Math.min(n - 1, cur + 1);
+    else if (e.key === 'Home') next = 0;
+    else if (e.key === 'End') next = n - 1;
+    if (next === null) return;
+    e.preventDefault();
+    updateChartSelection(card, points, next);
+  });
 }
 // R29: tahun terpilih untuk tabel Profit Per Month (state global S.monthYear).
 // Daftar tahun = tahun-tahun yang ada di s.months (urut naik). Default =
@@ -4381,7 +4465,7 @@ function renderTraderProfileBody(traderId) {
       + monthTableHtml(st.months, 'profile')
       + pairTableHtml(st, 'stPairSubAbove');
     bindMonthYear('profile', () => renderTraderProfileBody(traderId));
-    bindChartYear('profile', () => renderTraderProfileBody(traderId));
+    bindChartYear('profile', () => renderTraderProfileBody(traderId), chartYearPoints(st));
     updateBoardScrollHints(box);
     return;
   }
@@ -5181,7 +5265,7 @@ function renderOfficeTraderTab(editing = null) {
     const balGuide = $('#bal-guide-link');
     if (balGuide) balGuide.addEventListener('click', () => openGuideSection('level'));
     bindMonthYear('office', () => renderOfficeTraderTab());
-    bindChartYear('office', () => renderOfficeTraderTab());
+    bindChartYear('office', () => renderOfficeTraderTab(), chartYearPoints(st));
     updateBoardScrollHints(box);
     return;
   }
