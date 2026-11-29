@@ -1262,6 +1262,11 @@ details.more .more-body p { margin: 8px 0 0; color: var(--muted); font-size: 13.
 .sig-top .who { min-width: 0; }
 .sig-top .who .mt { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .sig-top .who button.name { display: block; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* Ronde 90 butir 2: tombol nama setinggi teks (min-height 0), bukan 40px
+   dari aturan global button 2.5rem (baris 209). Tanpa ini .who setinggi
+   69px dan badge menjuntai 21px di bawah avatar, sementara nama hanya
+   10px di atasnya. Sesudahnya blok teks simetris terhadap avatar. */
+.sig-top .who button.name { min-height: 0; }
 
 /* --- Chip pair bercentang + pop (preview) --- */
 .fchip, .chip { display: inline-flex; align-items: center; gap: 7px; }
@@ -1287,6 +1292,20 @@ details.more .more-body p { margin: 8px 0 0; color: var(--muted); font-size: 13.
 .seg { background: var(--panel-2); border-radius: 999px; padding: 4px; gap: 2px; }
 .seg button { border: 0; background: transparent; color: var(--muted); box-shadow: none; }
 .seg button[aria-pressed="true"] { background: var(--panel); color: var(--ink); box-shadow: 0 2px 8px rgba(20, 20, 30, .10); }
+/* Ronde 90 butir 1: filter status Beranda satu baris di HP. Di 390px
+   keempat tombol butuh 371px sementara konten 356px, jadi "Selesai"
+   jatuh ke baris 2 di dalam wadah 999px. Solusi: wadah tidak membungkus
+   (geser horizontal seperti strip pair) + padding tombol 8px 12px
+   supaya keempatnya muat sebaris di 390px dan 360px; scroll hanya
+   jaring pengaman di bawah itu. Blok ini diletakkan sesudah aturan dasar
+   .feed-filters .seg button (baris 1280) supaya padding 12px menang
+   atas padding 18px di cascade. Hanya .feed-filters .seg (Beranda);
+   .seg Pengaturan dan desktop tidak berubah. */
+@media (max-width: 560px) {
+  .feed-filters .seg { flex-wrap: nowrap; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; min-width: 0; }
+  .feed-filters .seg::-webkit-scrollbar { display: none; }
+  .feed-filters .seg button { flex: none; padding: 8px 12px; }
+}
 
 /* --- Ripple saat ditekan (preview: pointerdown, span .ripple) --- */
 .btn, .tab, .subtab, .fchip, .chip, .seg button, .dir-toggle button,
