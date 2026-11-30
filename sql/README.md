@@ -19,14 +19,15 @@ TIDAK BOLEH diterapkan ulang setelah 28). File tes scratch (bukan
 migrasi) tinggal di `sql/tests/` — jangan jalankan di live apa adanya.
 File bertanda **SUPERSEDED** arsip saja, jangan diterapkan.
 
-File acuan per fungsi (per Ronde 61, diperbarui Ronde 77, 78, 79, dan 80): `create_signal` →
-**36** (Ronde 78; 36 menggantikan create_signal dari 28); `update_signal` → **38**
-(Ronde 79; 38 menggantikan update_signal dari 34); `cancel_signal` → **39**
+File acuan per fungsi (per Ronde 61, diperbarui Ronde 77, 78, 79, 80, 96, 98, dan 99): `create_signal` →
+**43** (Ronde 99; 43 menggantikan create_signal dari 41); `update_signal` → **43**
+(Ronde 99; 43 menggantikan update_signal dari 41); `cancel_signal` → **39**
 (Ronde 80; 39 menggantikan cancel_signal dari 03); `mark_signal_shared` → **15**;
 `setup_trader_identity` → **13**; `settle_signals` + `recalc_trader_progress`
-→ **18**; `reset_trader_stats` → **23**; `signal_locked_for` +
+→ **43** (Ronde 99; settle_signals crypto menggantikan versi forex dari 18; recalc TIDAK berubah);
+`reset_trader_stats` → **23**; `signal_locked_for` +
 `signal_owned_by` + `guard_copy_locked` → **30**; view `signals_public` →
-**37** (Ronde 77; 37 menggantikan definisi view dari 30); `guard_follow_requires_username` → **32**; `copy_signal` → **35** (Ronde 73).
+**43** (Ronde 99; 43 menggantikan definisi view dari 41); `guard_follow_requires_username` → **32**; `copy_signal` → **43** (Ronde 99; 43 menggantikan copy_signal dari 41); `find_duplicate_original` → **43** (Ronde 99, aturan crypto Q13); `is_allowed_pair` → **43** (Ronde 99, registry crypto_pairs).
 
 | File | Isi |
 |---|---|
@@ -82,6 +83,10 @@ File acuan per fungsi (per Ronde 61, diperbarui Ronde 77, 78, 79, dan 80): `crea
 | `tests/41_r96_duplicate_tests.sql` | **Ronde 96 (tes saja, bukan migrasi):** D-A1..D-A4, D-B1..D-B6, D-E1..D-E3, D-C1..D-C4, D-S1, D-V1, D-N1..D-N2, D-G1 + regresi tes 35 + tes 40 (pola sql/03, tabel temp `test_results`, UUID uji e96). |
 | `42_r98_binance_prices.sql` | **Ronde 98 (feed Binance TESTNET + registry crypto):** tabel baru `binance_prices` (mark/last per pair) + `crypto_pairs` (registry 10 pair: precisions, tick/step, minNotional dari exchangeInfo testnet live 2026-11-30; `max_leverage` NULL - leverageBracket butuh API key, JANGAN tebak angka; pita sanity tripwire) + helper `crypto_price(p_pair)` (fail-closed basi > 120 detik, Q14) + pg_cron `fetch-binance-1min` (guard DO: ekstensi tidak ada di Postgres lokal -> job dilewati + NOTICE). RLS aktif, TANPA grant anon/authenticated (server-only di R98). TIDAK menyentuh tabel `prices` forex / fungsi apa pun / view apa pun. Edge Function `fetch-binance-prices` membaca registry dari DB tiap putaran. **42 tidak menggantikan fungsi apa pun.** |
 | `tests/42_r98_tests.sql` | **Ronde 98 (tes saja, bukan migrasi):** T-01..T-14 (tabel + CHECK + seed 10 baris cocok exchangeInfo + max_leverage NULL + pita sanity vs harga live + crypto_price segar/basi/tidak dikenal + grant 0 + guard cron + upsert idempotent + seed tidak menimpa max_leverage) + regresi tes 35 + tes 40 + tes 41. |
+| `43_r99_crypto_signals.sql` | **Ronde 99 (migrasi Q1, form posting + settlement crypto):** kolom baru `signals.notional_usdt`/`leverage`/`margin_usd` + `copies.notional_usdt`/`leverage`; `lot_size` jadi NULLABLE (NULL untuk semua sinyal crypto); helper crypto baru `crypto_point_size`/`crypto_pending_distance_points`/`crypto_risk_usd`/`crypto_liquidation_estimate`; `is_allowed_pair` registry-driven (`crypto_pairs` aktif); `signal_to_jsonb` + 3 kolom crypto; `find_duplicate_original` aturan crypto Q13 (lapis A ±0,02% + USDT sama; lapis B jarak SL/TP ±2% + RR ±0,2 + entry ±0,5%); view `signals_public` 29 kolom (redaksi paywall sama, + notional/leverage/margin); `create_signal`/`update_signal` crypto (Stop/Limit eksplisit, notional + leverage integer, risiko maks 1% ref(L), RR min 1:1, min notional Binance per pair, guard leverage < 1/jarak SL, jenis entry vs sisi, jarak min 20 poin); `copy_signal` crypto (notional NULL = notional sumber; leverage disalin dari sumber); trigger `guard_copy_delete_active` (Q9(1): salinan AKTIF tidak bisa dihapus); `settle_signals` crypto (mark price `binance_prices`, basi > 120 detik dilewati per pair, profit poin ke `profit_pips`); grant baca `binance_prices`/`crypto_pairs` untuk anon + authenticated; cron forex `fetch-prices-15min` + `fetch-gold-1min` dijadwalkan ulang (guard DO). **43 menggantikan create_signal/update_signal/copy_signal/find_duplicate_original/view/is_allowed_pair/signal_to_jsonb/settle_signals dari 41/18. JANGAN terapkan ulang sql/03, 22, 23, 26, 28, 30, 34, 35, 36, 37, 38, 39, 40, 41 sesudah 43. File 71 KB - terapkan di SQL Editor dalam beberapa potong di batas pernyataan (batas ~40 KB per kueri).** |
+| `tests/43_r99_tests.sql` | **Ronde 99 (tes saja, bukan migrasi):** R99-S01.. (skema + kolom crypto) + R99-C01.. (validasi create/update: kode pair/invalid/invalid-order/rr/risk/minnotional/leverage/entrytype/distance) + R99-D01.. (duplikat crypto Q13) + R99-T01.. (settlement crypto: aktivasi/penutupan mark, basi dilewati, profit/R/poin) + R99-G01.. (grant baca) + R99-Q01.. (Q9 batal) + regresi tes 35 + tes 40 + tes 41 + tes 42. |
+| `44_r99_migrate_forex_to_crypto.sql` | **Ronde 99 (migrasi data Q1, SEKALI jalan di live setelah 43):** fungsi `migrate_forex_to_crypto()` atomik + idempotent - tutup semua sinyal forex terbuka jadi CANCELLED (notifikasi generik ke penyalin), konversi SEMUA baris forex ke crypto (profit_usd + r_value dipertahankan persis; entry = mark live pair target, SL/TP dari jarak % lama; notional diturunkan dari profit/R/jarak SL); `trader_progress` dan `copies` tidak disentuh. Verifikasi di dalam fungsi (gagal = rollback total): 0 pair forex tersisa, urutan SL/entry/TP utuh sesudah pembulatan, semua baris crypto punya notional. **Jalankan HANYA sesudah 43 + 1 tick cron fetch-binance-1min (harga segar wajib ada).** |
+| `tests/44_r99_migration_tests.sql` | **Ronde 99 (tes saja, bukan migrasi):** R99-M01.. (profit/R persis, penutupan sinyal terbuka, pemetaan pair, idempotensi, fail-closed harga basi, progress tidak berubah). |
 
 ## Cara pakai (Supabase SQL Editor)
 
