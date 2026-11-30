@@ -1,9 +1,9 @@
-// OLE Signals - Edge Function fetch-binance-prices (Ronde 98).
+// OLE Signals - Edge Function fetch-binance-prices (Ronde 98, diubah R99).
 // Dipanggil pg_cron tiap 1 menit (anon key). Mengambil mark price +
 // last price 10 pair crypto dari Binance Futures TESTNET (endpoint
-// publik, tanpa API key), menulis ke tabel binance_prices.
-// TIDAK memanggil settlement: belum ada settlement crypto (itu R99);
-// memanggil settle-signals forex akan salah alamat.
+// publik, tanpa API key), menulis ke tabel binance_prices, lalu memanggil
+// settle-signals (R99: settlement crypto memakai mark price yang baru
+// ditulis; gagal = dicatat, bukan digagalkan, cermin fetch-prices).
 //
 // SUMBER (terverifikasi live 2026-11-30): testnet.binancefuture.com.
 // Mainnet (fapi.binance.com) mengembalikan HTTP 451 "restricted
@@ -15,6 +15,11 @@
 //    daftar pair aktif + pita kewajaran dibaca dari DB tiap putaran.
 //    Bila registry tidak bisa dibaca, TIDAK ADA fetch (tanpa pita,
 //    tidak ada validasi).
+//  * R99 (Q12): pair yang didelisting (active = false) TETAP di-fetch
+//    selama masih ada sinyal PENDING/AKTIF di pair itu, supaya sinyal
+//    itu bisa mencapai TP/SL. Posting baru di pair itu tetap ditolak
+//    server (is_allowed_pair). Bila baca sinyal terbuka gagal, feed
+//    jalan dengan pair aktif saja + galat dicatat di source_errors.
 //  * Satu pair gagal TIDAK menggagalkan pair lain; satu sumber gagal
 //    TIDAK menggagalkan sumber lain. Mark tanpa last tetap ditulis
 //    (last NULL); last tanpa mark TIDAK ditulis (mark itu wajib).
@@ -57,6 +62,7 @@ type RegistryRow = {
   symbol: string;
   sanity_min: number | string;
   sanity_max: number | string;
+  active: boolean;
 };
 
 Deno.serve(async (req) => {
@@ -84,8 +90,7 @@ Deno.serve(async (req) => {
   // (1) Registry: pair aktif + pita kewajaran (satu sumber kebenaran).
   const { data: registry, error: regError } = await supabase
     .from("crypto_pairs")
-    .select("symbol, sanity_min, sanity_max")
-    .eq("active", true);
+    .select("symbol, sanity_min, sanity_max, active");
   if (regError || !registry) {
     return json(
       {
@@ -97,17 +102,39 @@ Deno.serve(async (req) => {
       500,
     );
   }
-  const bands = new Map<string, [number, number]>(
-    (registry as RegistryRow[]).map((r) => [
-      r.symbol,
-      [Number(r.sanity_min), Number(r.sanity_max)],
-    ]),
-  );
-  const activePairs = [...bands.keys()].sort();
-
   const written: Record<string, { mark: number; last: number | null }> = {};
   const skipped: Array<{ pair: string; reason: string }> = [];
   const sourceErrors: string[] = [];
+
+  // (1b) R99 (Q12): pair nonaktif tetap di-feed selama ada sinyal
+  // terbuka di pair itu. Bila baca ini gagal, feed jalan dengan pair
+  // aktif saja + galat dicatat (settlement fail-closed akan melewati
+  // pair yang harganya basi).
+  const openPairs = new Set<string>();
+  const { data: openSigs, error: openError } = await supabase
+    .from("signals")
+    .select("pair")
+    .in("status", ["PENDING", "AKTIF"]);
+  if (openError) {
+    sourceErrors.push(`sinyal terbuka: ${openError.message}`);
+  } else {
+    for (const r of (openSigs ?? []) as Array<{ pair: string }>) {
+      if (typeof r.pair === "string") openPairs.add(r.pair);
+    }
+  }
+  const bands = new Map<string, [number, number]>(
+    ((registry as RegistryRow[]) ?? [])
+      .filter((r) => r.active || openPairs.has(r.symbol))
+      .map((r) => [
+        r.symbol,
+        [Number(r.sanity_min), Number(r.sanity_max)],
+      ]),
+  );
+  const activePairs = [...bands.keys()].sort();
+  const delistedWithOpen = ((registry as RegistryRow[]) ?? [])
+    .filter((r) => !r.active && openPairs.has(r.symbol))
+    .map((r) => r.symbol)
+    .sort();
 
   // (2) Fetch kedua sumber bulk secara paralel (2 request per menit).
   let marks: Record<string, number> = {};
@@ -191,6 +218,29 @@ Deno.serve(async (req) => {
     }
   }
 
+  // (5) R99: panggil settle-signals (awaited; gagal = dicatat, bukan
+  // digagalkan; cermin fetch-prices). Settlement memakai mark price
+  // yang baru ditulis.
+  let settle: Record<string, unknown> = { invoked: false };
+  try {
+    const res = await fetch(`${supabaseUrl}/functions/v1/settle-signals`, {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${serviceRoleKey}`,
+        "Content-Type": "application/json",
+      },
+      body: "{}",
+      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+    });
+    const body = await res.json().catch(() => ({}));
+    settle = { invoked: true, http_status: res.status, result: body };
+  } catch (e) {
+    settle = {
+      invoked: false,
+      error: e instanceof Error ? e.message : String(e),
+    };
+  }
+
   return json({
     ok: true,
     source: "binance-futures-testnet",
@@ -198,6 +248,8 @@ Deno.serve(async (req) => {
     written,
     skipped,
     missing_pairs: activePairs.filter((p) => !(p in written)),
+    delisted_with_open_signals: delistedWithOpen,
     source_errors: sourceErrors,
+    settle,
   });
 });
