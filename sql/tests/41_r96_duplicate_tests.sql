@@ -14,24 +14,28 @@
 -- (FK SET NULL + guard_notification_update, temuan R84). File ini
 -- re-runnable berurutan di DB yang sama maupun sesudah suite 35/40.
 --
--- Prasyarat: rantai migrasi kanonis + sql/41 sudah diterapkan (urutan
+-- Prasyarat: rantai migrasi kanonis + sql/43 sudah diterapkan (urutan
 -- scratch: bootstrap auth, 01, 02, 09, 12, 13, 14, 15, 16, 17, 21, 22,
--- 03, 18, 23, 25, 26, 28, 30, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41).
--- Harga: EURUSD 1.1000, XAUUSD 4000.00, GBPUSD 1.2650, AUDUSD 1.1000,
--- USDJPY 149.50 (semua trader L1, ref $10.000, risiko maks $100/trade;
--- semua level uji memakai risiko $25-$80 supaya tidak menyentuh batas).
+-- 03, 18, 23, 25, 26, 28, 30, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41,
+-- 42, 43). Ronde 99: deteksi duplikat memakai aturan crypto Q13
+-- (lapis A ±0,02% + USDT sama; lapis B jarak SL/TP ±2% + RR ±0,2 +
+-- entry ±0,5%) dan RPC crypto (notional USDT + leverage + jenis entry
+-- eksplisit). Harga mark (binance_prices): BTCUSDT 59300, ETHUSDT 1641,
+-- XAUUSDT 3640, SOLUSDT 150, BNBUSDT 600 (semua trader L1, ref $10.000,
+-- risiko maks $100/trade; semua level uji memakai risiko $0,27-$18,90
+-- supaya tidak menyentuh batas).
 --
 -- Yang diuji (R96-D):
 --   D-A1: identik + lot sama -> flagged lapis A, duplicate_of = asli,
 --      notifikasi asli terkirim (generik).
---   D-A2: geser 2 pips + lot sama -> flagged lapis A.
---   D-A3: level identik + lot beda + jarak TP beda (RR 1,5 vs 2) ->
+--   D-A2: geser $5 (+0,0084%) + notional sama -> flagged lapis A.
+--   D-A3: level identik + notional beda + jarak TP beda (RR 1,5 vs 2) ->
 --      TIDAK flagged.
---   D-A4: level identik + lot beda + jarak/RR sama -> flagged lapis B.
---   D-B1: geser 8 pips XAUUSD + lot beda -> flagged lapis B.
---   D-B2: geser 8 pips + jarak TP beda (RR 1 vs 2) -> TIDAK flagged.
+--   D-A4: level identik + notional beda + jarak/RR sama -> flagged lapis B.
+--   D-B1: geser $8 XAUUSDT (0,22%) + notional beda -> flagged lapis B.
+--   D-B2: geser $8 + jarak TP beda (RR 1 vs 2) -> TIDAK flagged.
 --   D-B3: asli > 24 jam (backdate) -> TIDAK flagged.
---   D-B4: beda arah (SELL cermin) + beda pair (AUDUSD) -> TIDAK flagged.
+--   D-B4: beda arah (SELL cermin) + beda pair (BNBUSDT) -> TIDAK flagged.
 --   D-B5: duplikat diri sendiri -> flagged, TANPA notifikasi ke diri.
 --   D-B6: asli CANCELLED -> TIDAK flagged.
 --   D-E1: edit menciptakan kemiripan -> flagged + salinan lama DICABUT +
@@ -95,7 +99,8 @@ $func$;
 
 -- Post sinyal sebagai user uji; kembalikan jsonb RPC apa adanya.
 create or replace function pg_temp.post(p_uid uuid, p_pair text, p_dir text,
-  p_entry numeric, p_sl numeric, p_tp numeric, p_lot numeric)
+  p_entry numeric, p_sl numeric, p_tp numeric, p_notional numeric,
+  p_leverage numeric, p_entry_type text)
 returns jsonb
 language plpgsql
 as $func$
@@ -103,7 +108,7 @@ declare
   v_res jsonb;
 begin
   perform pg_temp.as_user(p_uid);
-  v_res := public.create_signal(p_pair, p_dir, p_entry, p_sl, p_tp, p_lot, gen_random_uuid()::text);
+  v_res := public.create_signal(p_pair, p_dir, p_entry, p_sl, p_tp, p_notional, p_leverage, p_entry_type, gen_random_uuid()::text);
   perform pg_temp.clear_user();
   return v_res;
 end;
@@ -133,8 +138,8 @@ $func$;
 
 -- ---------------------------------------------------------------------------
 -- SETUP: 9 user uji (O/P/Q/R/S/T/U trader L1, B follower saja, W trader L1
--- untuk D-S1). Harga: EURUSD 1.1000, XAUUSD 4000, GBPUSD 1.2650,
--- AUDUSD 1.1000, USDJPY 149.50.
+-- untuk D-S1). Harga mark Binance: BTCUSDT 59300, ETHUSDT 1641,
+-- XAUUSDT 3640, SOLUSDT 150, BNBUSDT 600.
 -- ---------------------------------------------------------------------------
 do $$
 declare
@@ -214,14 +219,14 @@ begin
     trades_since_level = excluded.trades_since_level, peak_balance_usd = excluded.peak_balance_usd,
     max_drawdown_usd = excluded.max_drawdown_usd, max_drawdown_pct = excluded.max_drawdown_pct;
 
-  insert into public.prices (pair, price, fetched_at)
+  insert into public.binance_prices (pair, mark_price, last_price, fetched_at)
   values
-    ('EURUSD', 1.1000, now()),
-    ('XAUUSD', 4000.00, now()),
-    ('GBPUSD', 1.2650, now()),
-    ('AUDUSD', 1.1000, now()),
-    ('USDJPY', 149.50, now())
-  on conflict (pair) do update set price = excluded.price, fetched_at = excluded.fetched_at;
+    ('BTCUSDT', 59300, 59300, now()),
+    ('ETHUSDT', 1641, 1641, now()),
+    ('XAUUSDT', 3640, 3640, now()),
+    ('SOLUSDT', 150, 150, now()),
+    ('BNBUSDT', 600, 600, now())
+  on conflict (pair) do update set mark_price = excluded.mark_price, last_price = excluded.last_price, fetched_at = excluded.fetched_at;
 
   perform pg_temp.check('SETUP', true, '9 user + 8 trader L1 + 5 harga');
 exception when others then
@@ -229,7 +234,7 @@ exception when others then
 end $$;
 
 -- ---------------------------------------------------------------------------
--- D-A1: O posting asli EURUSD BUY 1.1030/1.0930/1.1230 lot 0.05 (bersih),
+-- D-A1: O posting asli BTCUSDT BUY 59260/58700/60380 notional 1000 (bersih),
 -- lalu P posting IDENTIK + lot sama -> flagged lapis A, duplicate_of =
 -- asli, notifikasi asli terkirim.
 -- ---------------------------------------------------------------------------
@@ -242,7 +247,7 @@ declare
   v_of uuid;
   v_n int;
 begin
-  v_res := pg_temp.post('d9600000-0000-0000-0000-000000000001', 'EURUSD', 'BUY', 1.1030, 1.0930, 1.1230, 0.05);
+  v_res := pg_temp.post('d9600000-0000-0000-0000-000000000001', 'BTCUSDT', 'BUY', 59260, 58700, 60380, 1000, 10, 'limit');
   v_orig := pg_temp.sig_id(v_res);
   perform pg_temp.put('orig_eurusd', v_orig::text);
   -- Backdate 1 menit: semua posting dalam satu blok DO berbagi satu
@@ -255,7 +260,7 @@ begin
   perform pg_temp.check('R96-D-A1b', coalesce(v_flag, true) = false,
     format('asli flagged=%s (harap false)', v_flag));
 
-  v_res := pg_temp.post('d9600000-0000-0000-0000-000000000002', 'EURUSD', 'BUY', 1.1030, 1.0930, 1.1230, 0.05);
+  v_res := pg_temp.post('d9600000-0000-0000-0000-000000000002', 'BTCUSDT', 'BUY', 59260, 58700, 60380, 1000, 10, 'limit');
   v_copy := pg_temp.sig_id(v_res);
   perform pg_temp.put('copy_a1', v_copy::text);
   select duplicate_flagged, duplicate_of into v_flag, v_of from public.signals where id = v_copy;
@@ -274,7 +279,7 @@ exception when others then
 end $$;
 
 -- ---------------------------------------------------------------------------
--- D-A2: Q geser 2 pips + lot sama -> flagged lapis A (asli = O).
+-- D-A2: Q geser $5 + notional sama -> flagged lapis A (asli = O).
 -- ---------------------------------------------------------------------------
 do $$
 declare
@@ -283,7 +288,7 @@ declare
   v_flag boolean;
   v_of uuid;
 begin
-  v_res := pg_temp.post('d9600000-0000-0000-0000-000000000003', 'EURUSD', 'BUY', 1.1032, 1.0932, 1.1232, 0.05);
+  v_res := pg_temp.post('d9600000-0000-0000-0000-000000000003', 'BTCUSDT', 'BUY', 59265, 58705, 60385, 1000, 10, 'limit');
   v_id := pg_temp.sig_id(v_res);
   perform pg_temp.put('copy_a2', v_id::text);
   select duplicate_flagged, duplicate_of into v_flag, v_of from public.signals where id = v_id;
@@ -295,7 +300,7 @@ exception when others then
 end $$;
 
 -- ---------------------------------------------------------------------------
--- D-A3: R level identik + lot beda (0.08) + jarak TP beda (150 vs 200 pips,
+-- D-A3: R level identik + notional beda (2000) + jarak TP beda (840 vs 1120,
 -- RR 1,5 vs 2) -> TIDAK flagged.
 -- ---------------------------------------------------------------------------
 do $$
@@ -305,7 +310,7 @@ declare
   v_flag boolean;
   v_of uuid;
 begin
-  v_res := pg_temp.post('d9600000-0000-0000-0000-000000000004', 'EURUSD', 'BUY', 1.1030, 1.0930, 1.1180, 0.08);
+  v_res := pg_temp.post('d9600000-0000-0000-0000-000000000004', 'BTCUSDT', 'BUY', 59260, 58700, 60100, 2000, 10, 'limit');
   v_id := pg_temp.sig_id(v_res);
   perform pg_temp.put('clean_a3', v_id::text);
   select duplicate_flagged, duplicate_of into v_flag, v_of from public.signals where id = v_id;
@@ -316,7 +321,7 @@ exception when others then
 end $$;
 
 -- ---------------------------------------------------------------------------
--- D-A4: S level identik + lot beda (0.08) + jarak/RR sama -> flagged
+-- D-A4: S level identik + notional beda (2000) + jarak/RR sama -> flagged
 -- lapis B (asli = O).
 -- ---------------------------------------------------------------------------
 do $$
@@ -326,7 +331,7 @@ declare
   v_flag boolean;
   v_of uuid;
 begin
-  v_res := pg_temp.post('d9600000-0000-0000-0000-000000000005', 'EURUSD', 'BUY', 1.1030, 1.0930, 1.1230, 0.08);
+  v_res := pg_temp.post('d9600000-0000-0000-0000-000000000005', 'BTCUSDT', 'BUY', 59260, 58700, 60380, 2000, 10, 'limit');
   v_id := pg_temp.sig_id(v_res);
   perform pg_temp.put('copy_a4', v_id::text);
   select duplicate_flagged, duplicate_of into v_flag, v_of from public.signals where id = v_id;
@@ -338,8 +343,9 @@ exception when others then
 end $$;
 
 -- ---------------------------------------------------------------------------
--- D-B1: O asli XAUUSD BUY 4020/4010/4040 lot 0.05; T geser $8 + lot beda
--- (4028/4018/4048 lot 0.08) -> lapis A lolos ($8 > $1), lapis B kena.
+-- D-B1: O asli XAUUSDT BUY 3636/3626/3656 notional 100; T geser $8 +
+-- notional beda (3644/3634/3664 notional 100, stop) -> lapis A lolos
+-- (0,22% > 0,02%), lapis B kena.
 -- ---------------------------------------------------------------------------
 do $$
 declare
@@ -349,7 +355,7 @@ declare
   v_flag boolean;
   v_of uuid;
 begin
-  v_res := pg_temp.post('d9600000-0000-0000-0000-000000000001', 'XAUUSD', 'BUY', 4020, 4010, 4040, 0.05);
+  v_res := pg_temp.post('d9600000-0000-0000-0000-000000000001', 'XAUUSDT', 'BUY', 3636, 3626, 3656, 100, 10, 'limit');
   v_orig := pg_temp.sig_id(v_res);
   perform pg_temp.put('orig_xau', v_orig::text);
   update public.signals set created_at = created_at - interval '1 minute' where id = v_orig;
@@ -357,7 +363,7 @@ begin
   perform pg_temp.check('R96-D-B1a', (v_res->>'ok') = 'true' and coalesce(v_flag, true) = false,
     format('asli XAU flagged=%s (harap false)', v_flag));
 
-  v_res := pg_temp.post('d9600000-0000-0000-0000-000000000006', 'XAUUSD', 'BUY', 4028, 4018, 4048, 0.08);
+  v_res := pg_temp.post('d9600000-0000-0000-0000-000000000006', 'XAUUSDT', 'BUY', 3644, 3634, 3664, 100, 10, 'stop');
   v_id := pg_temp.sig_id(v_res);
   perform pg_temp.put('copy_b1', v_id::text);
   select duplicate_flagged, duplicate_of into v_flag, v_of from public.signals where id = v_id;
@@ -377,7 +383,7 @@ declare
   v_flag boolean;
   v_of uuid;
 begin
-  v_res := pg_temp.post('d9600000-0000-0000-0000-000000000007', 'XAUUSD', 'BUY', 4028, 4018, 4038, 0.08);
+  v_res := pg_temp.post('d9600000-0000-0000-0000-000000000007', 'XAUUSDT', 'BUY', 3644, 3634, 3654, 100, 10, 'stop');
   v_id := pg_temp.sig_id(v_res);
   perform pg_temp.put('clean_b2', v_id::text);
   select duplicate_flagged, duplicate_of into v_flag, v_of from public.signals where id = v_id;
@@ -388,7 +394,7 @@ exception when others then
 end $$;
 
 -- ---------------------------------------------------------------------------
--- D-B3: O asli GBPUSD, lalu created_at di-backdate 25 jam; Q posting
+-- D-B3: O asli ETHUSDT, lalu created_at di-backdate 25 jam; Q posting
 -- identik -> TIDAK flagged (di luar jendela 24 jam).
 -- ---------------------------------------------------------------------------
 do $$
@@ -399,10 +405,10 @@ declare
   v_flag boolean;
   v_of uuid;
 begin
-  v_res := pg_temp.post('d9600000-0000-0000-0000-000000000001', 'GBPUSD', 'BUY', 1.2700, 1.2600, 1.2900, 0.05);
+  v_res := pg_temp.post('d9600000-0000-0000-0000-000000000001', 'ETHUSDT', 'BUY', 1640, 1630, 1660, 100, 10, 'limit');
   v_orig := pg_temp.sig_id(v_res);
   update public.signals set created_at = now() - interval '25 hours' where id = v_orig;
-  v_res := pg_temp.post('d9600000-0000-0000-0000-000000000003', 'GBPUSD', 'BUY', 1.2700, 1.2600, 1.2900, 0.05);
+  v_res := pg_temp.post('d9600000-0000-0000-0000-000000000003', 'ETHUSDT', 'BUY', 1640, 1630, 1660, 100, 10, 'limit');
   v_id := pg_temp.sig_id(v_res);
   perform pg_temp.put('clean_b3', v_id::text);
   select duplicate_flagged, duplicate_of into v_flag, v_of from public.signals where id = v_id;
@@ -413,8 +419,8 @@ exception when others then
 end $$;
 
 -- ---------------------------------------------------------------------------
--- D-B4: (a) P EURUSD SELL cermin 1.1030/1.1130/1.0830 -> TIDAK flagged
--- (beda arah). (b) R AUDUSD BUY level sama seperti asli EURUSD ->
+-- D-B4: (a) P BTCUSDT SELL cermin 59260/59820/58520 -> TIDAK flagged
+-- (beda arah). (b) R BNBUSDT BUY level sama seperti asli BTCUSDT ->
 -- TIDAK flagged (beda pair).
 -- ---------------------------------------------------------------------------
 do $$
@@ -424,13 +430,13 @@ declare
   v_flag boolean;
   v_of uuid;
 begin
-  v_res := pg_temp.post('d9600000-0000-0000-0000-000000000002', 'EURUSD', 'SELL', 1.1030, 1.1130, 1.0830, 0.05);
+  v_res := pg_temp.post('d9600000-0000-0000-0000-000000000002', 'BTCUSDT', 'SELL', 59260, 59820, 58520, 1000, 10, 'stop');
   v_id := pg_temp.sig_id(v_res);
   select duplicate_flagged, duplicate_of into v_flag, v_of from public.signals where id = v_id;
   perform pg_temp.check('R96-D-B4a', (v_res->>'ok') = 'true' and coalesce(v_flag, true) = false and v_of is null,
     format('SELL cermin flagged=%s duplicate_of=%s (harap false + null)', v_flag, v_of));
 
-  v_res := pg_temp.post('d9600000-0000-0000-0000-000000000004', 'AUDUSD', 'BUY', 1.1030, 1.0930, 1.1230, 0.05);
+  v_res := pg_temp.post('d9600000-0000-0000-0000-000000000004', 'BNBUSDT', 'BUY', 596, 590, 608, 100, 10, 'limit');
   v_id := pg_temp.sig_id(v_res);
   select duplicate_flagged, duplicate_of into v_flag, v_of from public.signals where id = v_id;
   perform pg_temp.check('R96-D-B4b', (v_res->>'ok') = 'true' and coalesce(v_flag, true) = false and v_of is null,
@@ -455,7 +461,7 @@ declare
 begin
   select count(*) into v_before from public.notifications
     where user_id = 'd9600000-0000-0000-0000-000000000001' and type = 'dupflag';
-  v_res := pg_temp.post('d9600000-0000-0000-0000-000000000001', 'EURUSD', 'BUY', 1.1030, 1.0930, 1.1230, 0.05);
+  v_res := pg_temp.post('d9600000-0000-0000-0000-000000000001', 'BTCUSDT', 'BUY', 59260, 58700, 60380, 1000, 10, 'limit');
   v_id := pg_temp.sig_id(v_res);
   perform pg_temp.put('self_b5', v_id::text);
   select duplicate_flagged, duplicate_of into v_flag, v_of from public.signals where id = v_id;
@@ -469,7 +475,7 @@ exception when others then
 end $$;
 
 -- ---------------------------------------------------------------------------
--- D-B6: Q posting asli 1.1060/1.1010/1.1110 lalu dibatalkan; R posting
+-- D-B6: Q posting asli 59250/59200/59350 lalu dibatalkan; R posting
 -- identik -> TIDAK flagged (asli sudah CANCELLED).
 -- ---------------------------------------------------------------------------
 do $$
@@ -480,7 +486,7 @@ declare
   v_flag boolean;
   v_of uuid;
 begin
-  v_res := pg_temp.post('d9600000-0000-0000-0000-000000000003', 'EURUSD', 'BUY', 1.1060, 1.1010, 1.1110, 0.05);
+  v_res := pg_temp.post('d9600000-0000-0000-0000-000000000003', 'BTCUSDT', 'BUY', 59250, 59200, 59350, 1000, 10, 'limit');
   v_orig := pg_temp.sig_id(v_res);
   perform pg_temp.as_user('d9600000-0000-0000-0000-000000000003');
   v_res := public.cancel_signal(v_orig);
@@ -488,7 +494,7 @@ begin
   perform pg_temp.check('R96-D-B6a', (v_res->>'ok') = 'true',
     format('cancel asli res=%s (harap ok)', v_res));
 
-  v_res := pg_temp.post('d9600000-0000-0000-0000-000000000004', 'EURUSD', 'BUY', 1.1060, 1.1010, 1.1110, 0.05);
+  v_res := pg_temp.post('d9600000-0000-0000-0000-000000000004', 'BTCUSDT', 'BUY', 59250, 59200, 59350, 1000, 10, 'limit');
   v_id := pg_temp.sig_id(v_res);
   perform pg_temp.put('clean_b6', v_id::text);
   select duplicate_flagged, duplicate_of into v_flag, v_of from public.signals where id = v_id;
@@ -499,7 +505,7 @@ exception when others then
 end $$;
 
 -- ---------------------------------------------------------------------------
--- D-G1: dua kandidat -> asli PALING DULU. O asli USDJPY, P salinan identik
+-- D-G1: dua kandidat -> asli PALING DULU. O asli SOLUSDT, P salinan identik
 -- (flagged, asli = O), Q salinan identik -> duplicate_of tetap O.
 -- ---------------------------------------------------------------------------
 do $$
@@ -511,17 +517,17 @@ declare
   v_flag boolean;
   v_of uuid;
 begin
-  v_res := pg_temp.post('d9600000-0000-0000-0000-000000000001', 'USDJPY', 'BUY', 150.00, 149.00, 152.00, 0.05);
+  v_res := pg_temp.post('d9600000-0000-0000-0000-000000000001', 'SOLUSDT', 'BUY', 149.5, 149.0, 150.5, 100, 10, 'limit');
   v_orig := pg_temp.sig_id(v_res);
   perform pg_temp.put('orig_jpy', v_orig::text);
   update public.signals set created_at = created_at - interval '1 minute' where id = v_orig;
-  v_res := pg_temp.post('d9600000-0000-0000-0000-000000000002', 'USDJPY', 'BUY', 150.00, 149.00, 152.00, 0.05);
+  v_res := pg_temp.post('d9600000-0000-0000-0000-000000000002', 'SOLUSDT', 'BUY', 149.5, 149.0, 150.5, 100, 10, 'limit');
   v_p := pg_temp.sig_id(v_res);
   select duplicate_flagged, duplicate_of into v_flag, v_of from public.signals where id = v_p;
   perform pg_temp.check('R96-D-G1a', (v_res->>'ok') = 'true' and coalesce(v_flag, false) = true and v_of = v_orig,
     format('salinan ke-1 flagged=%s duplicate_of=%s (harap true + asli O)', v_flag, v_of));
 
-  v_res := pg_temp.post('d9600000-0000-0000-0000-000000000003', 'USDJPY', 'BUY', 150.00, 149.00, 152.00, 0.05);
+  v_res := pg_temp.post('d9600000-0000-0000-0000-000000000003', 'SOLUSDT', 'BUY', 149.5, 149.0, 150.5, 100, 10, 'limit');
   v_q := pg_temp.sig_id(v_res);
   select duplicate_flagged, duplicate_of into v_flag, v_of from public.signals where id = v_q;
   perform pg_temp.check('R96-D-G1b', (v_res->>'ok') = 'true' and coalesce(v_flag, false) = true and v_of = v_orig,
@@ -531,8 +537,8 @@ exception when others then
 end $$;
 
 -- ---------------------------------------------------------------------------
--- D-E1: S posting bersih 1.1080/1.1030/1.1180 (bentuk 50/100 RR 2, tidak
--- cocok dengan apa pun); B menyalin; S edit ke 1.1030/1.0930/1.1230
+-- D-E1: S posting bersih 59265/59165/59465 (bentuk 100/200 RR 2, tidak
+-- cocok dengan apa pun); B menyalin; S edit ke 59260/58700/60380
 -- (identik asli O) -> flagged + salinan B DICABUT + B DIBERI TAHU +
 -- O DIBERI TAHU + B TIDAK dapat notifikasi signal_edited.
 -- ---------------------------------------------------------------------------
@@ -547,7 +553,7 @@ declare
   v_orig_notif int;
   v_edit_notif int;
 begin
-  v_res := pg_temp.post('d9600000-0000-0000-0000-000000000005', 'EURUSD', 'BUY', 1.1080, 1.1030, 1.1180, 0.05);
+  v_res := pg_temp.post('d9600000-0000-0000-0000-000000000005', 'BTCUSDT', 'BUY', 59265, 59165, 59465, 1000, 10, 'limit');
   v_sig := pg_temp.sig_id(v_res);
   perform pg_temp.put('sig_e1', v_sig::text);
   select duplicate_flagged into v_flag from public.signals where id = v_sig;
@@ -561,7 +567,7 @@ begin
     format('B menyalin res=%s (harap ok)', v_res));
 
   perform pg_temp.as_user('d9600000-0000-0000-0000-000000000005');
-  v_res := public.update_signal(v_sig, 'EURUSD', 'BUY', 1.1030, 1.0930, 1.1230, 0.05, 1);
+  v_res := public.update_signal(v_sig, 'BTCUSDT', 'BUY', 59260, 58700, 60380, 1000, 10, 'limit', 1);
   perform pg_temp.clear_user();
   select duplicate_flagged, duplicate_of into v_flag, v_of from public.signals where id = v_sig;
   perform pg_temp.check('R96-D-E1c', (v_res->>'ok') = 'true' and coalesce(v_flag, false) = true
@@ -598,7 +604,7 @@ exception when others then
 end $$;
 
 -- ---------------------------------------------------------------------------
--- D-E2: P edit salinan flagged D-A1 ke 1.1090/1.1040/1.1190 (bentuk 50/100
+-- D-E2: P edit salinan flagged D-A1 ke 59265/59165/59465 (bentuk 100/200
 -- RR 2, tidak cocok dengan apa pun) -> flag CLEAR.
 -- ---------------------------------------------------------------------------
 do $$
@@ -610,7 +616,7 @@ declare
 begin
   v_id := pg_temp.get('copy_a1')::uuid;
   perform pg_temp.as_user('d9600000-0000-0000-0000-000000000002');
-  v_res := public.update_signal(v_id, 'EURUSD', 'BUY', 1.1090, 1.1040, 1.1190, 0.05, 1);
+  v_res := public.update_signal(v_id, 'BTCUSDT', 'BUY', 59265, 59165, 59465, 1000, 10, 'limit', 1);
   perform pg_temp.clear_user();
   select duplicate_flagged, duplicate_of into v_flag, v_of from public.signals where id = v_id;
   perform pg_temp.check('R96-D-E2', (v_res->>'ok') = 'true' and coalesce(v_flag, true) = false and v_of is null,
@@ -620,7 +626,7 @@ exception when others then
 end $$;
 
 -- ---------------------------------------------------------------------------
--- D-E3: R edit sinyal bersih D-A3 ke 1.1040/1.0940/1.1190 -> tetap bersih,
+-- D-E3: R edit sinyal bersih D-A3 ke 59255/59155/59355 -> tetap bersih,
 -- 0 notifikasi dupflag BARU dari edit ini.
 -- ---------------------------------------------------------------------------
 do $$
@@ -635,7 +641,7 @@ begin
   select count(*) into v_before from public.notifications where type = 'dupflag';
   v_id := pg_temp.get('clean_a3')::uuid;
   perform pg_temp.as_user('d9600000-0000-0000-0000-000000000004');
-  v_res := public.update_signal(v_id, 'EURUSD', 'BUY', 1.1040, 1.0940, 1.1190, 0.08, 1);
+  v_res := public.update_signal(v_id, 'BTCUSDT', 'BUY', 59255, 59155, 59355, 2000, 10, 'limit', 1);
   perform pg_temp.clear_user();
   select duplicate_flagged, duplicate_of into v_flag, v_of from public.signals where id = v_id;
   select count(*) into v_after from public.notifications where type = 'dupflag';
@@ -696,8 +702,8 @@ declare
   v_msg text := '';
 begin
   begin
-    insert into public.copies (follower_id, signal_id, lot_size)
-    values ('d9600000-0000-0000-0000-000000000008', pg_temp.get('sig_e1')::uuid, 0.05);
+    insert into public.copies (follower_id, signal_id, notional_usdt)
+    values ('d9600000-0000-0000-0000-000000000008', pg_temp.get('sig_e1')::uuid, 1000);
   exception when others then
     v_msg := sqlerrm;
     v_ok := sqlstate = '42501' and v_msg like '%duplikat%';
@@ -734,8 +740,8 @@ declare
   v_sig_c uuid;
   v_res jsonb;
 begin
-  insert into public.signals (id, trader_id, pair, direction, entry, stop_loss, take_profit, lot_size, entry_type, status, profit_usd, profit_pips, r_value, created_at, expires_at, closed_at, version, duplicate_of, duplicate_flagged)
-  values ('a9600000-0000-0000-0000-000000000001', 'd9600000-0000-0000-0000-000000000009', 'EURUSD', 'BUY', 1.1030, 1.0930, 1.1230, 0.05, 'limit', 'WIN', 100.00, 200.00, 2.0000, now(), now() + interval '3 days', now(), 1, pg_temp.get('orig_eurusd')::uuid, true)
+  insert into public.signals (id, trader_id, pair, direction, entry, stop_loss, take_profit, notional_usdt, leverage, entry_type, status, profit_usd, profit_pips, r_value, created_at, expires_at, closed_at, version, duplicate_of, duplicate_flagged)
+  values ('a9600000-0000-0000-0000-000000000001', 'd9600000-0000-0000-0000-000000000009', 'BTCUSDT', 'BUY', 59260, 58700, 60380, 1000, 10, 'limit', 'WIN', 100.00, 687.30, 2.0000, now(), now() + interval '3 days', now(), 1, pg_temp.get('orig_eurusd')::uuid, true)
   returning id into v_sig_f;
   v_res := public.recalc_trader_progress('d9600000-0000-0000-0000-000000000009', v_sig_f);
   perform pg_temp.check('R96-D-S1a', (v_res->>'ok') = 'true'
@@ -745,8 +751,8 @@ begin
     and (v_res->>'trades_since_level')::int = 0,
     format('recalc WIN flagged res=%s (harap skip + saldo 10000 R 0 trade 0)', v_res));
 
-  insert into public.signals (id, trader_id, pair, direction, entry, stop_loss, take_profit, lot_size, entry_type, status, profit_usd, profit_pips, r_value, created_at, expires_at, closed_at, version, duplicate_flagged)
-  values ('a9600000-0000-0000-0000-000000000002', 'd9600000-0000-0000-0000-000000000009', 'EURUSD', 'BUY', 1.1040, 1.0940, 1.1240, 0.05, 'limit', 'WIN', 100.00, 200.00, 2.0000, now(), now() + interval '3 days', now(), 1, false)
+  insert into public.signals (id, trader_id, pair, direction, entry, stop_loss, take_profit, notional_usdt, leverage, entry_type, status, profit_usd, profit_pips, r_value, created_at, expires_at, closed_at, version, duplicate_flagged)
+  values ('a9600000-0000-0000-0000-000000000002', 'd9600000-0000-0000-0000-000000000009', 'BTCUSDT', 'BUY', 59270, 59220, 59370, 1000, 10, 'limit', 'WIN', 100.00, 61.35, 2.0000, now(), now() + interval '3 days', now(), 1, false)
   returning id into v_sig_c;
   v_res := public.recalc_trader_progress('d9600000-0000-0000-0000-000000000009', v_sig_c);
   perform pg_temp.check('R96-D-S1b', (v_res->>'ok') = 'true'
@@ -786,8 +792,8 @@ begin
   select count(*) into v_cols from information_schema.columns
     where table_schema = 'public' and table_name = 'signals_public';
   perform pg_temp.check('R96-D-V1', coalesce(v_flag, false) = true
-    and v_of = v_orig and v_name = 'r96_0001' and v_cols = 26,
-    format('view flagged=%s of=%s username=%s cols=%s (harap true + asli + r96_0001 + 26)', v_flag, v_of, v_name, v_cols));
+    and v_of = v_orig and v_name = 'r96_0001' and v_cols = 29,
+    format('view flagged=%s of=%s username=%s cols=%s (harap true + asli + r96_0001 + 29)', v_flag, v_of, v_name, v_cols));
 exception when others then
   reset role;
   perform pg_temp.clear_user();
@@ -806,10 +812,10 @@ declare
 begin
   select count(*) into v_leak from public.notifications
     where type = 'dupflag'
-      and (message like '%EURUSD%' or message like '%XAUUSD%' or message like '%GBPUSD%'
-        or message like '%USDJPY%' or message like '%AUDUSD%'
+      and (message like '%BTCUSDT%' or message like '%ETHUSDT%' or message like '%XAUUSDT%'
+        or message like '%SOLUSDT%' or message like '%BNBUSDT%'
         or message like '%BUY%' or message like '%SELL%'
-        or title like '%EURUSD%' or title like '%XAUUSD%' or title like '%BUY%');
+        or title like '%BTCUSDT%' or title like '%XAUUSDT%' or title like '%BUY%');
   perform pg_temp.check('R96-D-N1', v_leak = 0,
     format('notif dupflag bocor pair/arah=%s (harap 0)', v_leak));
 

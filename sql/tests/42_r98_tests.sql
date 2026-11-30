@@ -8,10 +8,10 @@
 -- test_results, satu tes gagal TIDAK menghentikan tes lain). Jalankan
 -- ulang file ini untuk rerun - SETUP menghapus sisa run sebelumnya.
 --
--- Prasyarat: rantai migrasi kanonis + sql/42 sudah diterapkan (urutan
+-- Prasyarat: rantai migrasi kanonis + sql/43 sudah diterapkan (urutan
 -- scratch: bootstrap auth, 01, 02, 09, 12, 13, 14, 15, 16, 17, 21, 22,
 -- 03, 18, 23, 25, 26, 28, 30, 32, 33, 34, 35, 36, 37, 38, 39, 40, 41,
--- 42). sql/20 + sql/31 (cron) TIDAK masuk rantai scratch (pg_cron /
+-- 42, 43). sql/20 + sql/31 (cron) TIDAK masuk rantai scratch (pg_cron /
 -- pg_net tidak ada di Postgres lokal); blok cron sql/42 dibungkus guard
 -- DO sehingga file tetap bisa diterapkan di scratch (T-12).
 --
@@ -29,8 +29,9 @@
 --   T-09: crypto_price pair basi (3 menit) -> mark NULL + is_fresh
 --      false (fail-closed Q14).
 --   T-10: crypto_price pair tidak dikenal -> 0 baris.
---   T-11: tidak ada grant anon/authenticated di kedua tabel + tidak
---      ada grant EXECUTE crypto_price untuk anon/authenticated.
+--   T-11 (R99): SELECT anon/authenticated ADA di kedua tabel (baca
+--      klien, sql/43) + tidak ada grant EXECUTE crypto_price untuk
+--      anon/authenticated.
 --   T-12: skema cron TIDAK ada di scratch (guard DO bekerja - job
 --      tidak dibuat; verifikasi job dilakukan di live, lihat sql/42).
 --   T-13: upsert idempotent (tulis 2x, tetap 1 baris/pair).
@@ -218,17 +219,19 @@ select pg_temp.check('T-10',
   (select count(*) from public.crypto_price('NOPEUSDT')) = 0,
   '0 baris untuk pair tidak dikenal');
 
--- T-11: tidak ada grant anon/authenticated di kedua tabel + tidak ada
--- grant EXECUTE crypto_price untuk anon/authenticated.
+-- T-11 (R99): klien BOLEH membaca kedua tabel (SELECT anon/authenticated,
+-- sql/43 §11) tetapi crypto_price tetap tertutup (EXECUTE 0) - harga mark
+-- lewat REST dibaca dari binance_prices langsung, bukan lewat helper.
 select pg_temp.check('T-11',
   (select count(*) from information_schema.role_table_grants
     where table_schema = 'public'
       and table_name in ('binance_prices', 'crypto_pairs')
-      and grantee in ('anon', 'authenticated')) = 0
+      and grantee in ('anon', 'authenticated')
+      and privilege_type = 'SELECT') = 4
   and (select count(*) from information_schema.role_routine_grants
     where routine_schema = 'public' and routine_name = 'crypto_price'
       and grantee in ('anon', 'authenticated', 'PUBLIC')) = 0,
-  'grant anon/authenticated/PUBLIC = 0 di tabel + fungsi');
+  'SELECT anon/authenticated = 4 (2 tabel x 2 peran) + EXECUTE crypto_price = 0');
 
 -- T-12: skema cron TIDAK ada di scratch (guard DO bekerja).
 select pg_temp.check('T-12',
