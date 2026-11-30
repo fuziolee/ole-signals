@@ -110,8 +110,9 @@ export async function setupTraderIdentity(username, displayName) {
 
 // ---------------------------------------------------------------- sinyal ---
 // R61 (T-2): SEMUA daftar sinyal dibaca dari VIEW signals_public, BUKAN
-// tabel signals — view me-NULL-kan entry/SL/TP/lot/entry_type untuk sinyal
-// terkunci L5+ (baca tabel mentah dicabut untuk anon/authenticated).
+// tabel signals - view me-NULL-kan entry/SL/TP/notional/leverage/margin/
+// entry_type untuk sinyal terkunci L5+ (baca tabel mentah dicabut untuk
+// anon/authenticated). Ronde 99: lot_size diganti kolom crypto.
 // Kolom view memirror tabel persis, jadi select + embed traders(...) ini
 // tidak berubah.
 function signalSelect() {
@@ -177,21 +178,23 @@ export async function listTraderSignals(traderId) {
     .range(from, to));
 }
 
-export async function createSignal({ pair, direction, entry, sl, tp, lot }) {
+export async function createSignal({ pair, direction, entry, sl, tp, notional, leverage, entryType }) {
   const { data, error } = await supabase.rpc('create_signal', {
     p_pair: pair,
     p_direction: direction,
     p_entry: entry,
     p_stop_loss: sl,
     p_take_profit: tp,
-    p_lot: lot,
+    p_notional_usdt: notional,
+    p_leverage: leverage,
+    p_entry_type: entryType,
     p_idempotency_key: crypto.randomUUID(),
   });
   if (error) throw error;
   return data;
 }
 
-export async function updateSignal({ id, pair, direction, entry, sl, tp, lot, version }) {
+export async function updateSignal({ id, pair, direction, entry, sl, tp, notional, leverage, entryType, version }) {
   const { data, error } = await supabase.rpc('update_signal', {
     p_signal_id: id,
     p_pair: pair,
@@ -199,7 +202,9 @@ export async function updateSignal({ id, pair, direction, entry, sl, tp, lot, ve
     p_entry: entry,
     p_stop_loss: sl,
     p_take_profit: tp,
-    p_lot: lot,
+    p_notional_usdt: notional,
+    p_leverage: leverage,
+    p_entry_type: entryType,
     p_version: version,
   });
   if (error) throw error;
@@ -281,7 +286,7 @@ export async function listAllSignals() {
     // ditambahkan ke select eksplisit ini (signalSelect() memakai '*'
     // sehingga jalur lain otomatis mendapatkannya; jalur ini tidak).
     // Tanpa ketiganya, pengecualian statistik + label /v/ tidak jalan.
-    .select('id, trader_id, pair, direction, entry, stop_loss, take_profit, lot_size, entry_type, status, version, shared_at, created_at, expires_at, activated_at, closed_at, close_price, profit_usd, profit_pips, r_value, holding_minutes, duplicate_of, duplicate_flagged, duplicate_of_username, traders(username, trader_display_name, trader_avatar_url, subscription_price_usd, trader_progress(level, balance_usd))')
+    .select('id, trader_id, pair, direction, entry, stop_loss, take_profit, notional_usdt, leverage, margin_usd, entry_type, status, version, shared_at, created_at, expires_at, activated_at, closed_at, close_price, profit_usd, profit_pips, r_value, holding_minutes, duplicate_of, duplicate_flagged, duplicate_of_username, traders(username, trader_display_name, trader_avatar_url, subscription_price_usd, trader_progress(level, balance_usd))')
     .neq('status', 'CANCELLED')
     .neq('status', 'EXPIRED')
     .order('created_at', { ascending: false })
@@ -329,7 +334,7 @@ export async function listMyCopies(userId) {
   // null) supaya semua pemanggil tidak berubah.
   const { data, error } = await supabase
     .from('copies')
-    .select('id, signal_id, lot_size, status, created_at, signal_snapshot')
+    .select('id, signal_id, notional_usdt, leverage, status, created_at, signal_snapshot')
     .eq('follower_id', userId)
     .order('created_at', { ascending: false });
   if (error) throw error;
@@ -341,7 +346,7 @@ export async function listMyCopies(userId) {
       .from('signals_public')
       // Ronde 96: duplicate_of/duplicate_flagged/duplicate_of_username
       // untuk label duplikat di baris jurnal.
-      .select('id, trader_id, pair, direction, entry, stop_loss, take_profit, lot_size, entry_type, status, created_at, expires_at, closed_at, close_price, profit_usd, profit_pips, r_value, duplicate_of, duplicate_flagged, duplicate_of_username, traders(username, trader_display_name)')
+      .select('id, trader_id, pair, direction, entry, stop_loss, take_profit, notional_usdt, leverage, margin_usd, entry_type, status, created_at, expires_at, closed_at, close_price, profit_usd, profit_pips, r_value, duplicate_of, duplicate_flagged, duplicate_of_username, traders(username, trader_display_name)')
       .in('id', ids);
     if (sigErr) throw sigErr;
     byId = Object.fromEntries((sigs || []).map((s) => [s.id, s]));
@@ -517,20 +522,32 @@ export async function uncopy(copyId) {
 // di sini hanya dipertahankan supaya tanda tangan pemanggil tidak berubah.
 // Jawaban RPC: {ok, code, duplicate, copy, message}. Kembalikan objek copy
 // bentuk {id, ...} seperti sebelumnya + teruskan ok/code/duplicate/message.
-export async function copySignal(userId, signalId, lotSize) {
-  const { data, error } = await supabase.rpc('copy_signal', { p_signal_id: signalId, p_lot: lotSize });
+export async function copySignal(userId, signalId, notionalUsdt) {
+  const { data, error } = await supabase.rpc('copy_signal', { p_signal_id: signalId, p_notional_usdt: notionalUsdt ?? null });
   if (error) throw error;
   const res = data || {};
   return { ...(res.copy || {}), ok: res.ok, code: res.code, duplicate: !!res.duplicate, message: res.message };
 }
 
 // ----------------------------------------------------------------- harga ---
-// Tabel prices dibaca publik (cache harga live, diisi cron Fase 3 tiap
-// 15 menit). Dipakai kalkulasi risiko client + ticker Beranda (R37).
-export async function getPrices() {
-  const { data, error } = await supabase.from('prices').select('pair, price');
+// Ronde 99: harga crypto = MARK price Binance dari tabel binance_prices
+// (diisi Edge Function fetch-binance-prices tiap 1 menit, R98). Dipakai
+// kalkulasi risiko client + ticker Beranda (R37). Registry pair dari
+// tabel crypto_pairs (decimals, tick size, min notional, R98).
+export async function getCryptoPrices() {
+  const { data, error } = await supabase.from('binance_prices').select('pair, mark_price');
   if (error) throw error;
   const map = new Map();
-  for (const row of data || []) map.set(row.pair, Number(row.price));
+  for (const row of data || []) map.set(row.pair, Number(row.mark_price));
   return map;
+}
+
+export async function getCryptoPairs() {
+  const { data, error } = await supabase
+    .from('crypto_pairs')
+    .select('symbol, price_precision, tick_size, step_size, min_notional, max_leverage, active')
+    .eq('active', true)
+    .order('pair', { ascending: true });
+  if (error) throw error;
+  return data || [];
 }

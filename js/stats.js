@@ -6,35 +6,26 @@
 // (dirender "—" oleh pemanggil), bukan angka contoh.
 // R satu trade: menang = rasio TP:SL, kalah selalu -1R (aturan §5).
 // Drawdown: penurunan kumulatif dari puncak saldo (awal $10.000).
+// Ronde 99 (migrasi Q1): pips DIGANTI poin - 1 poin = 0,00275% harga pair
+// (keputusan user 2026-12-01 00:13 WIB). Kolom profit_pips di database
+// tetap bernama itu, tapi isinya kini POIN untuk semua baris pasca-migrasi.
 
 import { START_BALANCE_USD } from './levels.js';
+import { cryptoPointSize } from './risk.js';
 
-export function pipSize(pair) {
-  if (pair === 'XAUUSD') return 0.1;
-  if (pair && pair.endsWith('JPY')) return 0.01;
-  return 0.0001;
+// Ukuran 1 poin dari harga acuan (entry sinyal). Alias penanda: jarak
+// SL/TP selalu diukur terhadap entry sinyal itu sendiri.
+export function pointSize(price) {
+  return cryptoPointSize(price);
 }
 
-export function pipsPnl(pair, dir, entry, exit) {
+export function pointsPnl(dir, entry, exit) {
   if (entry == null || exit == null) return null;
+  const ps = cryptoPointSize(Number(entry));
+  if (ps === null) return null;
   const diff = Number(exit) - Number(entry);
   const signed = dir === 'SELL' ? -diff : diff;
-  return signed / pipSize(pair);
-}
-
-function contractSize(pair) {
-  return pair === 'XAUUSD' ? 100 : 100000;
-}
-
-// Profit USD dari harga tutup (cadangan bila profit_usd belum diisi
-// settlement Fase 3). Hanya pair ber-quote USD (konversi = 1) yang bisa
-// dihitung tanpa tabel harga; pair lain mengembalikan null.
-export function usdPnl(pair, dir, entry, exit, lot) {
-  if (entry == null || exit == null || lot == null) return null;
-  if (!String(pair).endsWith('USD')) return null;
-  const diff = Number(exit) - Number(entry);
-  const signed = dir === 'SELL' ? -diff : diff;
-  return signed * Number(lot) * contractSize(pair);
+  return signed / ps;
 }
 
 export function rOfSignal(sig) {
@@ -52,15 +43,21 @@ export function rOfSignal(sig) {
 function profitOf(sig) {
   if (sig.profit_usd !== null && sig.profit_usd !== undefined) return Number(sig.profit_usd);
   if (sig.status === 'WIN' || sig.status === 'LOSS') {
-    return usdPnl(sig.pair, sig.direction, sig.entry, sig.close_price, sig.lot_size);
+    // Cadangan bila profit_usd belum diisi settlement: profit crypto =
+    // jarak tutup dari entry / entry x notional (cermin sql/43).
+    if (sig.close_price == null || sig.notional_usdt == null) return null;
+    const diff = Number(sig.close_price) - Number(sig.entry);
+    const signed = sig.direction === 'SELL' ? -diff : diff;
+    return signed / Number(sig.entry) * Number(sig.notional_usdt);
   }
   return null;
 }
 
-function pipsOf(sig) {
+// profit_pips menyimpan POIN pasca-migrasi R99 (nama kolom tidak berubah).
+function pointsOf(sig) {
   if (sig.profit_pips !== null && sig.profit_pips !== undefined) return Number(sig.profit_pips);
   if (sig.status === 'WIN' || sig.status === 'LOSS') {
-    return pipsPnl(sig.pair, sig.direction, sig.entry, sig.close_price);
+    return pointsPnl(sig.direction, sig.entry, sig.close_price);
   }
   return null;
 }
@@ -70,7 +67,7 @@ function statsFromClosed(closed) {
   const wins = closed.filter((s) => s.status === 'WIN').length;
   const losses = closed.filter((s) => s.status === 'LOSS').length;
   let totalUSD = 0;
-  let totalPips = 0;
+  let totalPoints = 0;
   let totalR = 0;
   let grossWin = 0;
   let grossLoss = 0;
@@ -101,12 +98,12 @@ function statsFromClosed(closed) {
         maxDdPct = peak > 0 ? (dd / peak) * 100 : 0;
       }
     }
-    const pp = pipsOf(s);
-    if (pp !== null && Number.isFinite(pp)) totalPips += pp;
+    const pp = pointsOf(s);
+    if (pp !== null && Number.isFinite(pp)) totalPoints += pp;
     const r = rOfSignal(s);
     if (r !== null && Number.isFinite(r)) totalR += r;
-    const slD = Math.abs(Number(s.entry) - Number(s.stop_loss)) / pipSize(s.pair);
-    const tpD = Math.abs(Number(s.take_profit) - Number(s.entry)) / pipSize(s.pair);
+    const slD = Math.abs(Number(s.entry) - Number(s.stop_loss)) / pointSize(Number(s.entry));
+    const tpD = Math.abs(Number(s.take_profit) - Number(s.entry)) / pointSize(Number(s.entry));
     if (Number.isFinite(slD)) { slSum += slD; slN++; }
     if (Number.isFinite(tpD)) { tpSum += tpD; tpN++; }
     if (s.status === 'WIN') { runWin++; runLose = 0; longestWin = Math.max(longestWin, runWin); }
@@ -128,7 +125,7 @@ function statsFromClosed(closed) {
     losses,
     wr: closed.length ? (wins / closed.length) * 100 : null,
     totalUSD,
-    totalPips,
+    totalPoints,
     totalR,
     avgR: closed.length ? totalR / closed.length : null,
     pf,
@@ -175,7 +172,7 @@ export function computeStats(allSignals) {
   const months = Object.keys(byMonth).sort().map((key) => {
     const [year, month] = key.split('-').map(Number);
     const st = statsFromClosed(byMonth[key]);
-    return { year, month: month - 1, trades: st.closed, profit: st.totalUSD, pips: st.totalPips, wr: st.wr };
+    return { year, month: month - 1, trades: st.closed, profit: st.totalUSD, points: st.totalPoints, wr: st.wr };
   });
   // Titik grafik akumulasi (profit + tanggal tutup tiap trade tertutup,
   // kronologis) — R51: grafik butuh tanggal, bukan angka saja. Trade tanpa

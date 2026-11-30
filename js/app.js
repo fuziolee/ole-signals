@@ -7,8 +7,8 @@ import { supabase } from './supabase.js';
 import { SUPABASE_URL } from './config.js';
 import { t, setLang, getLang } from './i18n.js';
 import { levelName, levelRef, nextLevelRef, downLevelRef, PAY_GATE_LEVEL, START_BALANCE_USD } from './levels.js';
-import { PAIRS, calcRr, calcRisk, inferEntryType, quoteToUsd, contractSize, validateSignal, decimalsForPair } from './risk.js';
-import { computeStats, rankedTraders, pipSize, pipsPnl } from './stats.js';
+import { CRYPTO_PAIRS, calcRr, calcCryptoRisk, calcCryptoMargin, calcLiquidationEstimate, cryptoPendingDistancePoints, validateCryptoSignal, decimalsForPair, CRYPTO_MIN_NOTIONAL } from './risk.js';
+import { computeStats, rankedTraders, pointSize, pointsPnl } from './stats.js';
 import * as api from './api.js';
 
 // Pendaftaran DITUTUP (keputusan user 24 Nov 2026): jangan terima
@@ -73,6 +73,7 @@ const S = {
   profile: null,
   trader: null, // baris traders + trader_progress (null bila belum ada)
   prices: new Map(),
+  cryptoPairs: [], // R99: registry pair Binance (crypto_pairs), dimuat sekali saat boot
   prevPrices: new Map(), // R37b: harga SEBELUM gerakan terakhir per pair (sticky; pembanding panah ticker; kosong = tanpa panah)
   view: 'home',
   officeTab: 'ALL',
@@ -227,10 +228,10 @@ const IDR_PER_USD = 16000;
 function fmtIdrUsd(usd) {
   return fmtIdr(Number(usd) * IDR_PER_USD);
 }
-// Pips bertanda seperti prototipe: +428 pips, -31 pips.
-function fmtPipsSigned(n) {
+// Poin bertanda seperti prototipe: +428 poin, -31 poin (R99: pips -> poin).
+function fmtPointsSigned(n) {
   const v = Math.round(Number(n) || 0);
-  return (v > 0 ? '+' : v < 0 ? '-' : '') + Math.abs(v) + ' pips';
+  return (v > 0 ? '+' : v < 0 ? '-' : '') + Math.abs(v) + ' ' + t('pointsUnit');
 }
 // ---- filter tanggal (Riwayat): preset + rentang kustom -----------------
 function withinHistRange(ts, key, custom) {
@@ -896,6 +897,7 @@ function rpcErrorMessage(res) {
     needusername: 'errNeedusername', rr: 'errRr', risk: 'errRisk', invalid: 'errInvalid',
     pair: 'errPair', taken: 'errTaken', shared: 'errShared', notclosed: 'errNotclosed',
     distance: 'errDistance', duplicate: 'errDuplicate',
+    minnotional: 'errMinNotional', leverage: 'errLeverage', entrytype: 'errEntryType',
   };
   if (res.code && map[res.code]) return t(map[res.code]);
   // Ronde 35: kode jeda reset — tampilkan pesan server (tanggal akhir jeda).
@@ -1864,10 +1866,13 @@ async function bootLoadGroup1(seq, uid) {
   const prices = (async () => {
     try { await refreshPrices(); } catch (e) { /* refreshPrices tidak pernah throw */ }
   })();
+  const registry = (async () => {
+    try { S.cryptoPairs = await api.getCryptoPairs(); } catch (e) { /* registry lama dipertahankan */ }
+  })();
   const notifs = (async () => {
     try { await loadNotifications(); } catch (e) { /* loadNotifications tidak pernah throw */ }
   })();
-  await Promise.all([identity, prices, notifs]);
+  await Promise.all([identity, prices, registry, notifs]);
 }
 
 // R83 kelompok 2: trader + langganan, lalu hitungan pengikut.
@@ -2041,12 +2046,16 @@ function priceOf(pair) {
   const v = S.prices.get(pair);
   return typeof v === 'number' && v > 0 ? v : null;
 }
+// R99: baris registry pair Binance (decimals dll); null bila belum dimuat.
+function registryRow(pair) {
+  return (S.cryptoPairs || []).find((r) => r.symbol === pair) || null;
+}
 // ------------------------------------------------------- harga live (R37) ---
 // D-R37-1: harga HANYA dimuat sekali saat boot (handleSession) — "Harga
 // sekarang" + floating di kartu sinyal beku selama halaman terbuka. Perbaikan:
-// polling tiap 1 menit (emas berubah tiap 1 menit via cron fetch-gold
-// Ronde 65; forex tetap tiap 15 menit via cron Fase 3; 1 menit menangkap
-// tiap update emas tanpa membanjiri) + repaint murah
+// polling tiap 1 menit (mark price Binance berubah tiap 1 menit via cron
+// fetch-binance-prices Ronde 98; 1 menit menangkap tiap update tanpa
+// membanjiri) + repaint murah
 // dari cache. Satu timer saja (guard __priceTimer), dihentikan saat keluar.
 const PRICE_POLL_MS = 1 * 60 * 1000;
 let __priceTimer = null;
@@ -2057,7 +2066,7 @@ function paintTicker() {
   const track = $('#ticker-track');
   if (!box || !track) return;
   // Hanya pair yang punya harga live — tidak pernah diisi angka karangan.
-  const pairs = PAIRS.filter((p) => priceOf(p) !== null);
+  const pairs = CRYPTO_PAIRS.filter((p) => priceOf(p) !== null);
   if (pairs.length === 0) { box.hidden = true; track.innerHTML = ''; return; }
   box.hidden = false;
   const half = pairs.map((p) => {
@@ -2067,7 +2076,7 @@ function paintTicker() {
       ? (now > prev ? 'up' : (now < prev ? 'down' : 'same')) : 'none';
     const arrow = dir === 'up' ? '<span class="tk-arrow up" aria-hidden="true">▲</span>'
       : dir === 'down' ? '<span class="tk-arrow down" aria-hidden="true">▼</span>' : '';
-    return `<span class="tk-item" data-pair="${esc(p)}"><b class="tk-pair">${esc(p)}</b><span class="tk-price mono">${fmtNum(now, decimalsForPair(p))}</span>${arrow}</span>`;
+    return `<span class="tk-item" data-pair="${esc(p)}"><b class="tk-pair">${esc(p)}</b><span class="tk-price mono">${fmtNum(now, decimalsForPair(p, registryRow(p)))}</span>${arrow}</span>`;
   }).join('');
   // Track digandakan (paruh kedua aria-hidden): animasi translateX(-50%)
   // berputar mulus tanpa lompat. Mengganti isi track TIDAK me-restart
@@ -2095,7 +2104,7 @@ async function refreshPrices() {
   if (!S.user || __priceRefreshing) return;
   __priceRefreshing = true;
   try {
-    const next = await api.getPrices();
+    const next = await api.getCryptoPrices();
     if (applyPrices(next)) repaintVisibleSignalLists();
   } catch (e) { /* gagal: nilai lama dipertahankan, bukan 0 (pola R26) */ }
   finally { __priceRefreshing = false; }
@@ -2122,22 +2131,23 @@ function stopPricePolling() {
 function floatingUsd(sig) {
   const now = priceOf(sig.pair);
   if (now === null) return null;
-  const conv = quoteToUsd(sig.pair, S.prices);
-  if (conv === null || conv === undefined) return null;
-  const diff = now - Number(sig.entry);
+  const entry = Number(sig.entry);
+  const notional = Number(sig.notional_usdt);
+  if (!(entry > 0) || !(notional > 0)) return null;
+  const diff = now - entry;
   const signed = sig.direction === 'SELL' ? -diff : diff;
-  return signed * Number(sig.lot_size) * contractSize(sig.pair) * conv;
+  return signed * notional / entry;
 }
 function riskTargetUsd(sig) {
   const rr = calcRr(Number(sig.entry), Number(sig.stop_loss), Number(sig.take_profit));
-  const risk = calcRisk({ pair: sig.pair, entry: Number(sig.entry), sl: Number(sig.stop_loss), lot: Number(sig.lot_size), refBalanceUsd: 0, prices: S.prices });
-  if (risk.error || rr === null) return { riskUsd: null, targetUsd: null, rr };
+  const risk = calcCryptoRisk({ entry: Number(sig.entry), sl: Number(sig.stop_loss), notional: Number(sig.notional_usdt), refBalanceUsd: 0 });
+  if (rr === null || !Number.isFinite(risk.riskUsd)) return { riskUsd: null, targetUsd: null, rr };
   return { riskUsd: risk.riskUsd, targetUsd: risk.riskUsd * rr, rr };
 }
 
 function pairHtml(pair) {
-  // D58: XAUUSD memakai tag emas seperti prototipe.
-  return pair === 'XAUUSD' ? `<span class="goldtag">${esc(pair)}</span>` : esc(pair);
+  // D58: XAUUSDT memakai tag emas seperti prototipe.
+  return pair === 'XAUUSDT' ? `<span class="goldtag">${esc(pair)}</span>` : esc(pair);
 }
 function signalCardHtml(sig) {
   const tr = traderOf(sig);
@@ -2147,7 +2157,7 @@ function signalCardHtml(sig) {
     ? ` <span class="pill gold">${ICONS.check} ${esc(t('verified'))}</span>` : '';
   const mine = S.user && sig.trader_id === S.user.id;
   const locked = isLockedOrHidden(sig);
-  const d = decimalsForPair(sig.pair);
+  const d = decimalsForPair(sig.pair, registryRow(sig.pair));
   const dirCls = sig.direction === 'BUY' ? 'buy' : 'sell';
   // D10: flag duplikat — dihitung sebelum cabang terkunci supaya tampil
   // juga di kartu terkunci (tidak membocorkan pair/arah).
@@ -2184,7 +2194,7 @@ function signalCardHtml(sig) {
   }
   // Angka hasil di kanan baris pair (sinyal tertutup saja, bertanda — D13).
   const resultHtml = (sig.status === 'WIN' || sig.status === 'LOSS') && sig.profit_usd !== null && sig.profit_usd !== undefined
-    ? `<span class="sig-result ${sig.status === 'WIN' ? 'win' : 'loss'}">${esc(fmtUsd0(sig.profit_usd))} <span>(${sig.profit_pips !== null && sig.profit_pips !== undefined ? `${fmtPipsSigned(sig.profit_pips)} · ` : ''}${sig.r_value !== null && sig.r_value !== undefined ? esc(fmtRShort(sig.r_value)) : ''})</span></span>`
+    ? `<span class="sig-result ${sig.status === 'WIN' ? 'win' : 'loss'}">${esc(fmtUsd0(sig.profit_usd))} <span>(${sig.profit_pips !== null && sig.profit_pips !== undefined ? `${fmtPointsSigned(sig.profit_pips)} · ` : ''}${sig.r_value !== null && sig.r_value !== undefined ? esc(fmtRShort(sig.r_value)) : ''})</span></span>`
     : '';
   // B1-06: urutan aksi prototipe — Ubah → Batalkan → [ikon bagikan] →
   // Detail → Salin (PENDING) → Ikuti.
@@ -2292,7 +2302,7 @@ function bindSignalCards(root) {
 }
 
 // Salin sinyal (B2-01 + B4-07): salin teks lengkap (format prototipe) ke
-// clipboard DAN catat salinan ke tabel copies (lot = lot sinyal sumber).
+// clipboard DAN catat salinan ke tabel copies (notional = notional sinyal sumber).
 // Salinan ganda tidak dicatat dua kali (unique DB) — toast membedakan
 // "baru tercatat" vs "sudah ada di Jurnal". Mengembalikan true bila
 // berhasil (pemanggil memperbarui tombolnya).
@@ -2307,17 +2317,17 @@ async function copySignalText(id) {
   const tr = traderOf(sig);
   const level = levelOfSignal(sig);
   const rt = riskTargetUsd(sig);
-  const d = decimalsForPair(sig.pair);
-  const riskPips = Math.abs(Number(sig.entry) - Number(sig.stop_loss)) / pipSize(sig.pair);
-  const targetPips = Math.abs(Number(sig.take_profit) - Number(sig.entry)) / pipSize(sig.pair);
+  const d = decimalsForPair(sig.pair, registryRow(sig.pair));
+  const riskPoints = Math.abs(Number(sig.entry) - Number(sig.stop_loss)) / pointSize(Number(sig.entry));
+  const targetPoints = Math.abs(Number(sig.take_profit) - Number(sig.entry)) / pointSize(Number(sig.entry));
   const rr = calcRr(Number(sig.entry), Number(sig.stop_loss), Number(sig.take_profit));
   const text = t('copyTextHead', { pair: sig.pair, dir: sig.direction, status: sig.status }) + '\n'
     + t('copyTraderLine', { handle: traderHandle(tr), lvl: `Level ${level} · ${levelName(level, getLang())}` }) + '\n'
     + `Entry: ${fmtNum(sig.entry, d)}\n`
     + `Stop Loss: ${fmtNum(sig.stop_loss, d)}\n`
     + `Take Profit: ${fmtNum(sig.take_profit, d)}\n`
-    + t('copyRiskLine', { lot: ds(Number(sig.lot_size).toFixed(2)), risk: rt.riskUsd !== null ? fmtUsd(rt.riskUsd) : '—', target: rt.targetUsd !== null ? fmtUsd(rt.targetUsd) : '—' }) + '\n'
-    + t('copyDistLine', { sl: Math.round(riskPips), tp: Math.round(targetPips) }) + '\n'
+    + t('copyRiskLine', { notional: fmtUsd(Number(sig.notional_usdt)), risk: rt.riskUsd !== null ? fmtUsd(rt.riskUsd) : '-', target: rt.targetUsd !== null ? fmtUsd(rt.targetUsd) : '-' }) + '\n'
+    + t('copyDistLine', { sl: Math.round(riskPoints), tp: Math.round(targetPoints) }) + '\n'
     + `R:R 1:${rr !== null ? ds(rr.toFixed(2)) : '—'}\n`
     + t('copyRLine', { r: t('copyNotDone') });
   try { await navigator.clipboard.writeText(text); } catch (e) { /* clipboard tidak tersedia — salinan tetap dicatat */ }
@@ -2326,7 +2336,7 @@ async function copySignalText(id) {
   let already = S.copiedIds.has(id);
   if (!already) {
     try {
-      const res = await api.copySignal(S.user.id, id, Number(sig.lot_size));
+      const res = await api.copySignal(S.user.id, id, Number(sig.notional_usdt));
       if (!res.ok) {
         if (res.code === 'locked') { toast(lockedDescFor(sig.trader_id), true); return false; }
         toast(rpcErrorMessage(res), true);
@@ -2336,7 +2346,7 @@ async function copySignalText(id) {
         already = true;
         S.copiedIds.add(id);
       } else {
-        S.myCopies.unshift({ id: res.id, signal_id: id, lot_size: Number(sig.lot_size), status: 'copied', created_at: new Date().toISOString(), signals: sig });
+        S.myCopies.unshift({ id: res.id, signal_id: id, notional_usdt: Number(sig.notional_usdt), leverage: Number(sig.leverage), status: 'copied', created_at: new Date().toISOString(), signals: sig });
         S.copiedIds.add(id);
       }
     } catch (e) {
@@ -2391,7 +2401,7 @@ function shareCardText(sig) {
   const name = traderHandle(tr); // publik: hanya @username (ronde 5)
   return `OLE Signals — ${sig.pair} ${sig.direction}\n`
     + `Trader: ${name} (Level ${levelOfSignal(sig)} · ${levelName(levelOfSignal(sig), getLang())})\n`
-    + `Entry ${sig.entry} | SL ${sig.stop_loss} | TP ${sig.take_profit} | ${sig.lot_size} lot\n`
+    + `Entry ${sig.entry} | SL ${sig.stop_loss} | TP ${sig.take_profit} | ${ds(Number(sig.notional_usdt).toFixed(2))} USDT · ${sig.leverage}x\n`
     + `${t('sigShareId')}: ${shareCardId(sig)} | ${t('sigShareCode')}: ${verifyCode(sig)}\n`
     + `${shareVerifyUrl(sig)}`;
 }
@@ -2618,7 +2628,7 @@ function cardSpark(ctx, sig, x, y, w, h, levels) {
     ctx.font = '700 24px Inter, sans-serif';
     ctx.textAlign = 'right';
     ctx.textBaseline = 'alphabetic';
-    ctx.fillText(fmtNum(cur, decimalsForPair(sig.pair)), X[n - 1] - 12, Y[n - 1] + 8);
+    ctx.fillText(fmtNum(cur, decimalsForPair(sig.pair, registryRow(sig.pair))), X[n - 1] - 12, Y[n - 1] + 8);
     ctx.textAlign = 'left';
   }
 }
@@ -2627,13 +2637,13 @@ function cardHero(ctx, sig, y) {
   ctx.textAlign = 'left';
   const open = sig.status === 'PENDING' || sig.status === 'AKTIF';
   const subY = open ? y + 82 : y + 72;
-  const d = decimalsForPair(sig.pair);
+  const d = decimalsForPair(sig.pair, registryRow(sig.pair));
   if (sig.status === 'WIN' || sig.status === 'LOSS') {
     const uv = Number(sig.profit_usd) || 0;
     ctx.fillStyle = sig.status === 'WIN' ? '#00E676' : '#FF1744';
     ctx.font = '800 150px Inter, sans-serif';
     ctx.fillText(fmtUsd0(uv), 72, y);
-    const sub = fmtPipsSigned(sig.profit_pips) + '  ·  ' + fmtRShort(sig.r_value);
+    const sub = fmtPointsSigned(sig.profit_pips) + '  ·  ' + fmtRShort(sig.r_value);
     ctx.fillStyle = '#94A3B8';
     ctx.font = '500 42px Inter, sans-serif';
     ctx.fillText(sub, 72, subY);
@@ -2643,7 +2653,7 @@ function cardHero(ctx, sig, y) {
   if (sig.status === 'AKTIF') {
     const cur = priceOf(sig.pair);
     const fuv = floatingUsd(sig);
-    const fpips = cur !== null ? ((sig.direction === 'SELL' ? -1 : 1) * (cur - Number(sig.entry))) / pipSize(sig.pair) : null;
+    const fpoints = cur !== null ? pointsPnl(sig.direction, sig.entry, cur) : null;
     const rt = riskTargetUsd(sig);
     const frv = (fuv !== null && rt.riskUsd) ? fuv / rt.riskUsd : 0;
     ctx.fillStyle = '#94A3B8';
@@ -2655,7 +2665,7 @@ function cardHero(ctx, sig, y) {
     ctx.font = '800 150px Inter, sans-serif';
     ctx.fillText(fuv !== null ? fmtUsd0(fuv) : '—', 72, y);
     const subA = fuv !== null
-      ? fmtPipsSigned(fpips) + '  ·  ' + fmtRShort(frv)
+      ? fmtPointsSigned(fpoints) + '  ·  ' + fmtRShort(frv)
       : t('sigNoPrice');
     ctx.fillStyle = '#94A3B8';
     ctx.font = '500 42px Inter, sans-serif';
@@ -2665,7 +2675,7 @@ function cardHero(ctx, sig, y) {
   }
   // PENDING: jarak harga sekarang ke entry + harga sekarang.
   const curP = priceOf(sig.pair);
-  const dist = curP !== null ? Math.abs(curP - Number(sig.entry)) / pipSize(sig.pair) : null;
+  const dist = curP !== null ? cryptoPendingDistancePoints(Number(sig.entry), curP) : null;
   ctx.fillStyle = '#94A3B8';
   ctx.font = '600 24px Inter, sans-serif';
   try { ctx.letterSpacing = '3px'; } catch (e) { /* abaikan */ }
@@ -2673,7 +2683,7 @@ function cardHero(ctx, sig, y) {
   try { ctx.letterSpacing = '0px'; } catch (e) { /* abaikan */ }
   ctx.fillStyle = '#FFC400';
   ctx.font = '800 150px Inter, sans-serif';
-  ctx.fillText(dist !== null ? `${Math.round(dist)} pips` : '—', 72, y);
+  ctx.fillText(dist !== null ? `${Math.round(dist)} ${t('pointsUnit')}` : '-', 72, y);
   const subP = curP !== null
     ? t('cardNowPrice') + fmtNum(curP, d)
     : t('sigNoPrice');
@@ -2769,7 +2779,7 @@ async function drawShareCard(sig) {
   const tr = traderOf(sig);
   const name = traderHandle(tr); // publik: hanya @username (ronde 5)
   const level = levelOfSignal(sig);
-  const d = decimalsForPair(sig.pair);
+  const d = decimalsForPair(sig.pair, registryRow(sig.pair));
   const open = sig.status === 'PENDING' || sig.status === 'AKTIF';
   cardBg(ctx);
   // Brand emas (nama live tetap "OLE SIGNALS", gaya prototipe).
@@ -3144,7 +3154,7 @@ function openSignalDetail(id) {
     ? ` <span class="pill gold">${ICONS.check} ${esc(t('verified'))}</span>` : '';
   const mine = S.user && sig.trader_id === S.user.id;
   const locked = isLockedOrHidden(sig) || isHistoryLockedForMe(sig); // Ronde 84: baris riwayat terkunci juga membuka overlay terkunci
-  const d = decimalsForPair(sig.pair);
+  const d = decimalsForPair(sig.pair, registryRow(sig.pair));
   const dirCls = sig.direction === 'BUY' ? 'buy' : 'sell';
   const editedBadge = (sig.version && Number(sig.version) > 1)
     ? ` <span class="pill edited">${esc(t('editedBadge'))}</span>` : '';
@@ -3176,8 +3186,8 @@ function openSignalDetail(id) {
   const ownerProg = progressOf(tr);
   const ownerRef = ownerProg && Number(ownerProg.level_ref_balance) > 0 ? Number(ownerProg.level_ref_balance) : START_BALANCE_USD;
   const riskPct = rt.riskUsd !== null && ownerRef > 0 ? (rt.riskUsd / ownerRef) * 100 : null;
-  const riskPips = Math.abs(Number(sig.entry) - Number(sig.stop_loss)) / pipSize(sig.pair);
-  const targetPips = Math.abs(Number(sig.take_profit) - Number(sig.entry)) / pipSize(sig.pair);
+  const riskPoints = Math.abs(Number(sig.entry) - Number(sig.stop_loss)) / pointSize(Number(sig.entry));
+  const targetPoints = Math.abs(Number(sig.take_profit) - Number(sig.entry)) / pointSize(Number(sig.entry));
   const now = priceOf(sig.pair);
   const done = sig.status === 'WIN' || sig.status === 'LOSS';
   const histClosed = sig.status === 'CANCELLED' || sig.status === 'EXPIRED'; // Ronde 84
@@ -3203,14 +3213,16 @@ function openSignalDetail(id) {
     + drow(done ? t('sigExit') : t('sigNow'), done
       ? ((sig.close_price !== null && sig.close_price !== undefined) ? esc(fmtNum(sig.close_price, d)) : '—')
       : (now !== null ? esc(fmtNum(now, d)) : '—'));
-  rowsHtml += drow(t('lot'), esc(fmtNum(sig.lot_size, 2)));
+  rowsHtml += drow(t('notional'), sig.notional_usdt !== null && sig.notional_usdt !== undefined ? esc(fmtUsd(Number(sig.notional_usdt))) : '-')
+    + drow(t('leverage'), sig.leverage !== null && sig.leverage !== undefined ? esc(String(sig.leverage) + 'x') : '-')
+    + drow(t('margin'), sig.margin_usd !== null && sig.margin_usd !== undefined ? esc(fmtUsd(Number(sig.margin_usd))) : '-');
   // Ronde 35: jenis entry sinyal (Stop/Limit; sinyal lama = Limit).
   rowsHtml += drow(t('detEntryType'), esc(t(sig.entry_type === 'stop' ? 'entryStop' : 'entryLimit')));
   rowsHtml += drow(t('riskUsd'), rt.riskUsd !== null ? esc(fmtUsd(rt.riskUsd)) : '—')
     + drow(t('detRiskBal'), riskPct !== null ? esc(t('detRiskBalVal', { pct: riskPct.toFixed(2), bal: fmtUsd(ownerRef) })) : '—')
     + drow(t('detFullTP'), rt.targetUsd !== null ? esc(fmtUsd(rt.targetUsd)) : '—')
     + drow(t('riskReward'), '1:' + (rt.rr !== null ? ds(rt.rr.toFixed(2)) : '—'))
-    + drow(t('detDist'), `${Math.round(riskPips)} pips / ${Math.round(targetPips)} pips`);
+    + drow(t('detDist'), `${Math.round(riskPoints)} ${t('pointsUnit')} / ${Math.round(targetPoints)} ${t('pointsUnit')}`);
   // Ronde 84: baris lama ditahan disembunyikan untuk CANCELLED/EXPIRED.
   if (holdTxt !== null) rowsHtml += drow(t('detHold'), esc(holdTxt));
   rowsHtml += drow(t('detPosted'), `${esc(fmtRel(sig.created_at))} · ${esc(fmtDate(sig.created_at))}`);
@@ -3221,7 +3233,7 @@ function openSignalDetail(id) {
   if (done) {
     // D49: hasil akhir datar "$X · +Np · +R" (bukan "$X (Np · R)").
     const finalParts = [];
-    if (sig.profit_pips !== null && sig.profit_pips !== undefined) finalParts.push(fmtPipsSigned(sig.profit_pips));
+    if (sig.profit_pips !== null && sig.profit_pips !== undefined) finalParts.push(fmtPointsSigned(sig.profit_pips));
     if (sig.r_value !== null && sig.r_value !== undefined) finalParts.push(fmtRShort(sig.r_value));
     rowsHtml += drow(t('detFinal'), esc(fmtUsd0(sig.profit_usd)) + (finalParts.length ? ` · ${esc(finalParts.join(' · '))}` : ''));
   }
@@ -3283,14 +3295,14 @@ function statsGridHtml(s) {
   // R26: definisi "ada trade tertutup" sama dengan statistik Trader
   // (has = st.closed > 0). Tanpa trade tertutup, Total
   // Profit + Total R menampilkan "—" netral, bukan 0 hijau.
-  // R34 (audit B-2): sufiks jumlah pips ("+20 pips" / "0 pips") hanya
-  // tampil bila ada trade tertutup — di bawah sel "—", "0 pips" adalah
-  // angka yang mengada-ada; labelnya saja yang tersisa.
+  // R99 (keputusan user 2026-12-01 00:13 WIB): sufiks poin pada Total
+  // Profit DIHAPUS - total profit tampil USD saja; total poin tetap
+  // tercatat di statistik per pair / per bulan.
   const has = (s.closed || 0) > 0;
   return `<div class="pstats">`
     + `<div class="stat-cell"><div class="num mono">${wr}</div><div class="lbl">${esc(t('stWinRate'))}</div></div>`
     + `<div class="stat-cell"><div class="num mono">${s.totalSignals}</div><div class="lbl">${esc(t('stTotalSignalsOpen', { n: s.active }))}</div></div>`
-    + `<div class="stat-cell"><div class="num mono ${has && s.totalUSD > 0 ? 'pips-pos' : has && s.totalUSD < 0 ? 'pips-neg' : ''}">${has ? esc(fmtUsd(s.totalUSD, true)) : '—'}</div><div class="lbl">${esc(t('stTotalProfit'))}${has ? ' ' + esc(fmtPipsSigned(s.totalPips)) : ''}</div></div>`
+    + `<div class="stat-cell"><div class="num mono ${has && s.totalUSD > 0 ? 'pips-pos' : has && s.totalUSD < 0 ? 'pips-neg' : ''}">${has ? esc(fmtUsd(s.totalUSD, true)) : '-'}</div><div class="lbl">${esc(t('stTotalProfit'))}</div></div>`
     + `<div class="stat-cell"><div class="num mono">${fmtPf(s.pf)}</div><div class="lbl">${esc(t('stProfitFactor'))}</div></div>`
     + `<div class="stat-cell"><div class="num mono ${has && s.totalR > 0 ? 'pips-pos' : has && s.totalR < 0 ? 'pips-neg' : ''}">${has ? esc(fmtR(s.totalR)) : '—'}</div><div class="lbl">${esc(t('stTotalR'))}</div></div>`
     + `<div class="stat-cell"><div class="num mono">${s.avgR === null ? '—' : esc(fmtR(s.avgR))}</div><div class="lbl">${esc(t('stAvgR'))}</div></div>`
@@ -3584,7 +3596,7 @@ function monthTableHtml(months, surface) {
         if (!e) return `<tr><td class="mono" style="font-weight:700">${esc(mName)}</td><td class="num mono">—</td><td class="num mono">—</td><td class="num mono">0</td><td class="num mono">—</td></tr>`;
         return `<tr><td class="mono" style="font-weight:700">${esc(mName)}</td>`
           + `<td class="num mono ${e.profit >= 0 ? 'pips-pos' : 'pips-neg'}">${esc(fmtUsd(e.profit))}</td>`
-          + `<td class="num mono ${e.pips >= 0 ? 'pips-pos' : 'pips-neg'}">${e.pips >= 0 ? '+' : ''}${Math.round(e.pips)}</td>`
+          + `<td class="num mono ${e.points >= 0 ? 'pips-pos' : 'pips-neg'}">${e.points >= 0 ? '+' : ''}${Math.round(e.points)}</td>`
           + `<td class="num mono">${e.trades}</td>`
           + `<td class="num mono">${e.wr === null ? '—' : ds(e.wr.toFixed(1)) + '%'}</td></tr>`;
       }).join('');
@@ -3660,7 +3672,7 @@ function journalRowHtml(sig, opts = {}) {
   if (isLockedOrHidden(sig) || isHistoryLockedForMe(sig)) {
     const traderName = opts.showTrader ? esc(traderHandle(traderOf(sig))) + ' · ' : '';
     // Baris terkunci tidak memakai kunci jrnlCopiedAgo/myJrnlPosted (keduanya
-    // menyertakan lot yang teredaksi); cukup status salinan + waktu relatif.
+    // menyertakan notional yang teredaksi); cukup status salinan + waktu relatif.
     const postedTxt = opts.isCopy
       ? t('copied') + ' · ' + fmtRel(opts.copyCreatedAt || sig.created_at)
       : fmtRel(sig.created_at);
@@ -3679,7 +3691,7 @@ function journalRowHtml(sig, opts = {}) {
       + `<div class="locked-body" style="flex-basis:100%;margin-top:8px;"><span aria-hidden="true">${ICONS.lock}</span><div><div class="lt">${esc(t('lockedTitle'))}</div><div class="ld">${esc(lockedDescFor(sig.trader_id))}</div></div></div>`
       + `</div>`;
   }
-  const d = decimalsForPair(sig.pair);
+  const d = decimalsForPair(sig.pair, registryRow(sig.pair));
   const dirCls = sig.direction === 'BUY' ? 'buy' : 'sell';
   // Ronde 84: hanya WIN berhak kelas positif, LOSS kelas negatif; baris
   // tanpa hasil (PENDING/AKTIF/CANCELLED/EXPIRED) netral.
@@ -3696,7 +3708,7 @@ function journalRowHtml(sig, opts = {}) {
     res = esc(t('jrnlFloating', { amt: fl !== null ? fmtUsd0(fl) : '—' }));
   } else {
     res = `${sig.profit_usd !== null && sig.profit_usd !== undefined ? fmtUsd0(sig.profit_usd) : '—'}`
-      + `${sig.profit_pips !== null && sig.profit_pips !== undefined ? ` · ${fmtPipsSigned(sig.profit_pips)}` : ''}`
+      + `${sig.profit_pips !== null && sig.profit_pips !== undefined ? ` · ${fmtPointsSigned(sig.profit_pips)}` : ''}`
       + `${sig.r_value !== null && sig.r_value !== undefined ? ` · ${fmtRShort(sig.r_value)}` : ''}`;
   }
   const traderName = opts.showTrader ? (() => { const tr = traderOf(sig); return esc(traderHandle(tr)) + ' · '; })() : '';
@@ -3713,10 +3725,10 @@ function journalRowHtml(sig, opts = {}) {
   // salin), bukan created_at sinyal — seperti prototipe journalRow
   // (myCopies[s.id].ago).
   // R61: lot NULL (salinan sinyal terkunci) tampil '—', bukan "0.00".
-  const lotTxt = sig.lot_size == null ? '—' : fmtNum(sig.lot_size, 2);
+  const sizeTxt = sig.notional_usdt == null ? '-' : fmtUsd(Number(sig.notional_usdt));
   const postedTxt = opts.isCopy
-    ? t('jrnlCopiedAgo', { ago: fmtRel(opts.copyCreatedAt || sig.created_at), lot: lotTxt })
-    : t('myJrnlPosted', { ago: fmtRel(sig.created_at), lot: lotTxt });
+    ? t('jrnlCopiedAgo', { ago: fmtRel(opts.copyCreatedAt || sig.created_at), size: sizeTxt })
+    : t('myJrnlPosted', { ago: fmtRel(sig.created_at), size: sizeTxt });
   // D13: tombol Bagikan untuk sinyal sendiri. D14: tombol hapus salinan.
   // Revisi Q6 Ronde 84 (01:58 WIB): hanya PENDING yang bisa dihapus;
   // AKTIF menampilkan ikon nonaktif + catatan, riwayat permanen.
@@ -3806,7 +3818,7 @@ function renderHomeFilters() {
   // Strip pair sendiri (scroll horizontal, tanpa tombol geser) lalu
   // baris status terpisah di bawahnya — seperti prototipe.
   // Daftar pair = PAIR_LIST prototipe (8 pair + "Semua pair" = 9 chip).
-  const pairs = ['XAUUSD', 'EURUSD', 'GBPUSD', 'USDJPY', 'GBPJPY', 'AUDUSD', 'USDCHF', 'NZDUSD', 'USDCAD', 'EURJPY', 'EURGBP']; // B2-09: 11 pair (sama dengan form + is_allowed_pair)
+  const pairs = CRYPTO_PAIRS; // R99: 10 pair crypto (sama dengan form + is_allowed_pair)
   const f = S.feedFilter;
   const strip = box.querySelector('#pair-strip');
   const keepX = strip ? strip.scrollLeft : 0;
@@ -4215,8 +4227,8 @@ function renderSearchControls() {
   if (S.searchTab !== 'traders') { controls.innerHTML = ''; return; }
   if (!S.searchDraft) S.searchDraft = { ...S.searchFilters };
   const d = S.searchDraft;
-  // B2-09: 11 pair (sama dengan form + is_allowed_pair + strip feed).
-  const pairs = ['XAUUSD', 'EURUSD', 'GBPUSD', 'USDJPY', 'GBPJPY', 'AUDUSD', 'USDCHF', 'NZDUSD', 'USDCAD', 'EURJPY', 'EURGBP'];
+  // R99: 10 pair crypto (sama dengan form + is_allowed_pair + strip feed).
+  const pairs = CRYPTO_PAIRS;
   const pairOptions = [['ALL', t('optAllPairs')], ...pairs.map((p) => [p, p])];
   controls.innerHTML = `<div class="search-grid">
     <div class="field"><label>${esc(t('searchNameLabel'))}</label><input id="search-q" type="search" placeholder="${esc(t('searchPh'))}" value="${esc(d.q)}" aria-label="${esc(t('searchPh'))}" /></div>
@@ -4697,7 +4709,7 @@ function signalFormHtml(editing) {
       <div class="fgrid">
         <div class="field">
           <label for="sf-pair">${esc(t('formPairLbl'))}</label>
-          ${dropdownHtml('sf-pair', PAIRS.map((p) => [p, p]), sig ? sig.pair : null)}
+          ${dropdownHtml('sf-pair', CRYPTO_PAIRS.map((p) => [p, p]), sig ? sig.pair : null)}
         </div>
         <div class="field">
           <label>${esc(t('direction'))}</label>
@@ -4705,6 +4717,20 @@ function signalFormHtml(editing) {
             <button type="button" class="buy" id="sf-buy" aria-pressed="${sig ? String(sig.direction === 'BUY') : 'true'}">${esc(t('buy'))}</button>
             <button type="button" class="sell" id="sf-sell" aria-pressed="${sig ? String(sig.direction === 'SELL') : 'false'}">${esc(t('sell'))}</button>
           </div>
+        </div>
+      </div>
+      <div class="fgrid">
+        <div class="field">
+          <label>${esc(t('formEntryTypeLbl'))}</label>
+          <div class="dir-toggle" role="group">
+            <button type="button" id="sf-stop" aria-pressed="${sig ? String(sig.entry_type === 'stop') : 'true'}">${esc(t('entryStop'))}</button>
+            <button type="button" id="sf-limit" aria-pressed="${sig ? String(sig.entry_type === 'limit') : 'false'}">${esc(t('entryLimit'))}</button>
+          </div>
+        </div>
+        <div class="field">
+          <label for="sf-notional">${esc(t('formNotionalLbl'))}</label>
+          <input id="sf-notional" type="number" step="any" min="0" required value="${sig ? esc(sig.notional_usdt) : '100'}" />
+          <span class="hint" id="sf-minnotional-hint"></span>
         </div>
       </div>
       <div class="fgrid">
@@ -4724,8 +4750,8 @@ function signalFormHtml(editing) {
           <input id="sf-sl" type="number" step="any" min="0" required value="${sig ? esc(sig.stop_loss) : ''}" />
         </div>
         <div class="field">
-          <label for="sf-lot">${esc(t('lot'))}</label>
-          <input id="sf-lot" type="number" step="0.01" min="0.01" required value="${sig ? esc(sig.lot_size) : '0.10'}" />
+          <label for="sf-leverage">${esc(t('formLeverageLbl'))}</label>
+          <input id="sf-leverage" type="number" step="1" min="1" required value="${sig ? esc(sig.leverage) : '10'}" />
         </div>
       </div>
       <div id="sf-risk"></div>
@@ -4740,13 +4766,16 @@ function signalFormHtml(editing) {
 
 function readSignalForm() {
   const direction = $('#sf-buy').getAttribute('aria-pressed') === 'true' ? 'BUY' : 'SELL';
+  const entryType = $('#sf-stop').getAttribute('aria-pressed') === 'true' ? 'stop' : 'limit';
   return {
     pair: $('#sf-pair').value,
     direction,
+    entryType,
     entry: parseFloat($('#sf-entry').value),
     sl: parseFloat($('#sf-sl').value),
     tp: parseFloat($('#sf-tp').value),
-    lot: parseFloat($('#sf-lot').value),
+    notional: parseFloat($('#sf-notional').value),
+    leverage: parseFloat($('#sf-leverage').value),
   };
 }
 
@@ -4775,30 +4804,38 @@ function refreshRiskBox() {
   // (banner postUsernameWarn) — jangan timpa disabled itu dengan `full`
   // saja; kedua kondisi digabung.
   if (submitBtn) submitBtn.disabled = full || !S.trader?.username || inResetCd;
-  const err = validateSignal({ ...v, refBalanceUsd: refBalance, prices: S.prices });
+  const err = validateCryptoSignal({ ...v, refBalanceUsd: refBalance, prices: S.prices });
   const rr = calcRr(v.entry, v.sl, v.tp);
-  const slPips = (Number.isFinite(v.entry) && Number.isFinite(v.sl)) ? Math.abs(v.entry - v.sl) / pipSize(v.pair) : null;
-  const tpPips = (Number.isFinite(v.entry) && Number.isFinite(v.tp)) ? Math.abs(v.tp - v.entry) / pipSize(v.pair) : null;
-  const risk = ([v.entry, v.sl, v.lot].every((x) => Number.isFinite(x) && x > 0))
-    ? calcRisk({ pair: v.pair, entry: v.entry, sl: v.sl, lot: v.lot, refBalanceUsd: refBalance, prices: S.prices })
+  const slPoints = (Number.isFinite(v.entry) && Number.isFinite(v.sl)) ? Math.abs(v.entry - v.sl) / pointSize(v.entry) : null;
+  const tpPoints = (Number.isFinite(v.entry) && Number.isFinite(v.tp)) ? Math.abs(v.tp - v.entry) / pointSize(v.entry) : null;
+  const risk = ([v.entry, v.sl, v.notional].every((x) => Number.isFinite(x) && x > 0))
+    ? calcCryptoRisk({ entry: v.entry, sl: v.sl, notional: v.notional, refBalanceUsd: refBalance })
     : null;
+  // R99: hint minimum notional Binance per pair (Q18; server menegakkan).
+  const minHint = $('#sf-minnotional-hint');
+  if (minHint) minHint.textContent = t('formNotionalHint', { min: CRYPTO_MIN_NOTIONAL[v.pair] || 5 });
   let html = '';
-  if (risk && !risk.error && slPips !== null && tpPips !== null && rr !== null && Number.isFinite(rr)) {
+  if (risk && slPoints !== null && tpPoints !== null && rr !== null && Number.isFinite(rr)) {
     const profit = risk.riskUsd * rr;
-    html = `<div class="calc"><span>${t('calcLot', { v: fmtNum(v.lot, 2) })}</span><span class="sep">·</span>`
-      + `<span>${t('calcRisk', { amt: fmtUsd(risk.riskUsd), pct: risk.riskPct !== null ? risk.riskPct.toFixed(2) : '—', bal: fmtUsd(refBalance), pips: Math.round(slPips) })}</span><span class="sep">·</span>`
-      + `<span>${t('calcProfit', { amt: fmtUsd(profit), pips: Math.round(tpPips) })}</span><span class="sep">·</span>`
+    const margin = calcCryptoMargin(v.notional, v.leverage);
+    const liq = calcLiquidationEstimate(v.direction, v.entry, v.leverage);
+    html = `<div class="calc"><span>${t('calcNotional', { v: fmtUsd(v.notional), lev: v.leverage })}</span><span class="sep">·</span>`
+      + `<span>${t('calcRisk', { amt: fmtUsd(risk.riskUsd), pct: risk.riskPct !== null ? risk.riskPct.toFixed(2) : '-', bal: fmtUsd(refBalance), points: Math.round(slPoints) })}</span><span class="sep">·</span>`
+      + `<span>${t('calcProfit', { amt: fmtUsd(profit), points: Math.round(tpPoints) })}</span><span class="sep">·</span>`
       + `<span>R:R <b>1:${rr.toFixed(2)}</b></span></div>`
       + `<div class="note">${esc(rr >= 5 ? t('calcRR5') : t('calcRRN', { rr: rr.toFixed(2) }))}</div>`;
+    if (margin !== null) {
+      html += `<div class="note">${t('calcMargin', { margin: fmtUsd(margin), liq: liq !== null ? fmtNum(liq, decimalsForPair(v.pair, registryRow(v.pair))) : '-' })}</div>`;
+      if (margin / refBalance > 0.01) html += `<div style="color:var(--sell);">${esc(t('calcMarginWarn'))}</div>`;
+    }
   }
-  // Ronde 35: jenis entry live — disimpulkan dari entry vs harga sekarang
-  // (sama seperti server). Tanpa harga live, jenis tidak ditampilkan.
-  const livePrice = priceOf(v.pair);
-  const et = inferEntryType(v.direction, v.entry, livePrice);
-  if (et && Number.isFinite(v.entry)) {
-    // BUY stop + SELL limit: harga harus NAIK ke entry; selainnya TURUN.
-    const verb = (v.direction === 'BUY') === (et === 'stop') ? t('entryVerbRise') : t('entryVerbFall');
-    html += `<div class="note">${esc(t('entryTypeNote', { type: t(et === 'stop' ? 'entryStop' : 'entryLimit'), verb, entry: fmtNum(v.entry, decimalsForPair(v.pair)) }))}</div>`;
+  // Ronde 99: jenis entry DIPILIH trader (Stop/Limit), bukan disimpulkan
+  // dari harga live. Catatan menjelaskan arah harga yang dibutuhkan jenis
+  // yang dipilih; tanpa entry, catatan tidak ditampilkan.
+  if (Number.isFinite(v.entry)) {
+    // Stop BUY + Limit SELL: harga harus NAIK ke entry; selainnya TURUN.
+    const verb = (v.direction === 'BUY') === (v.entryType === 'stop') ? t('entryVerbRise') : t('entryVerbFall');
+    html += `<div class="note">${esc(t('entryTypeNote', { type: t(v.entryType === 'stop' ? 'entryStop' : 'entryLimit'), verb, entry: fmtNum(v.entry, decimalsForPair(v.pair, registryRow(v.pair))) }))}</div>`;
   }
   if (inResetCd) {
     html += `<div style="color:var(--sell);">${esc(t('resetCooldownWarn', { date: fmtDate(prog.reset_cooldown_until) }))}</div>`;
@@ -4807,6 +4844,9 @@ function refreshRiskBox() {
   if (err === 'rr') html += `<div style="color:var(--sell);">${esc(t('errRr'))}</div>`;
   if (err === 'risk') html += `<div style="color:var(--sell);">${esc(t('errRisk'))}</div>`;
   if (err === 'distance') html += `<div style="color:var(--sell);">${esc(t('errDistance'))}</div>`;
+  if (err === 'minnotional') html += `<div style="color:var(--sell);">${esc(t('errMinNotional', { min: CRYPTO_MIN_NOTIONAL[v.pair] || 5, pair: v.pair }))}</div>`;
+  if (err === 'leverage') html += `<div style="color:var(--sell);">${esc(t('errLeverage'))}</div>`;
+  if (err === 'entrytype') html += `<div style="color:var(--sell);">${esc(t('errEntryType', { type: t(v.entryType === 'stop' ? 'entryStop' : 'entryLimit') }))}</div>`;
   box.innerHTML = html;
 }
 
@@ -4830,7 +4870,17 @@ function bindSignalForm(editing) {
   };
   buyBtn.addEventListener('click', () => setDir('BUY'));
   sellBtn.addEventListener('click', () => setDir('SELL'));
-  ['sf-pair', 'sf-entry', 'sf-sl', 'sf-tp', 'sf-lot'].forEach((id) => {
+  // R99: jenis entry Stop/Limit dipilih trader (bukan disimpulkan).
+  const stopBtn = $('#sf-stop');
+  const limitBtn = $('#sf-limit');
+  const setEntryType = (et) => {
+    stopBtn.setAttribute('aria-pressed', String(et === 'stop'));
+    limitBtn.setAttribute('aria-pressed', String(et === 'limit'));
+    refreshRiskBox();
+  };
+  stopBtn.addEventListener('click', () => setEntryType('stop'));
+  limitBtn.addEventListener('click', () => setEntryType('limit'));
+  ['sf-pair', 'sf-entry', 'sf-sl', 'sf-tp', 'sf-notional', 'sf-leverage'].forEach((id) => {
     $('#' + id).addEventListener('input', refreshRiskBox);
   });
   bindDropdown('sf-pair'); // R24: klik opsi me-dispatch 'input' → refreshRiskBox
@@ -4852,12 +4902,12 @@ function bindSignalForm(editing) {
     // Ronde 35: validasi client memakai saldo acuan level (server yang memutuskan).
     const prog = progressOf(S.trader);
     const refBalance = prog && Number(prog.level_ref_balance) > 0 ? Number(prog.level_ref_balance) : START_BALANCE_USD;
-    const code = validateSignal({ ...v, refBalanceUsd: refBalance, prices: S.prices });
+    const code = validateCryptoSignal({ ...v, refBalanceUsd: refBalance, prices: S.prices });
     // Ronde 59: kode yang sudah ditampilkan di kotak risiko (#sf-risk)
     // JANGAN diulang di #sf-err — kalimat yang sama dua kali berurutan
     // adalah cacat (prinsip tanpa-teks-berulang, R57). refreshRiskBox()
     // dipanggil ulang supaya pesannya sinkron dengan harga terbaru.
-    if (code === 'invalid-order' || code === 'rr' || code === 'risk' || code === 'distance') {
+    if (code === 'invalid-order' || code === 'rr' || code === 'risk' || code === 'distance' || code === 'minnotional' || code === 'leverage' || code === 'entrytype') {
       refreshRiskBox();
       return;
     }
@@ -6372,7 +6422,7 @@ function renderHelp() {
 // seksi-seksi Panduan.
 // Isi yang mengandung HTML (<p>, <strong>, <ul>) dirender via innerHTML
 // dari kamus tepercaya (BUKAN esc()) — pola yang sama seperti prototipe.
-const GUIDE_GLOSS = [['Entry', 'entry'], ['Stop Loss (SL)', 'sl'], ['Take Profit (TP)', 'tp'], ['Status sinyal', 'status'], ['Level', 'level'], ['Risiko', 'risk'], ['Saldo simulasi', 'balance'], ['Ikuti vs Langganan', 'sub'], ['Terverifikasi', 'verified'], ['Peringkat', 'board'], ['R-multiple (R)', 'r'], ['Recovery Factor', 'rf'], ['Drawdown', 'dd'], ['Compounding', 'comp'], ['Profit Factor', 'pf'], ['Win rate', 'wr'], ['R:R (risk : reward)', 'rr'], ['Pips', 'pips'], ['Streak', 'streak'], ['Holding period', 'hold'], ['Lot', 'lot'], ['Floating', 'floating']];
+const GUIDE_GLOSS = [['Entry', 'entry'], ['Stop Loss (SL)', 'sl'], ['Take Profit (TP)', 'tp'], ['Status sinyal', 'status'], ['Level', 'level'], ['Risiko', 'risk'], ['Saldo simulasi', 'balance'], ['Ikuti vs Langganan', 'sub'], ['Terverifikasi', 'verified'], ['Peringkat', 'board'], ['R-multiple (R)', 'r'], ['Recovery Factor', 'rf'], ['Drawdown', 'dd'], ['Compounding', 'comp'], ['Profit Factor', 'pf'], ['Win rate', 'wr'], ['R:R (risk : reward)', 'rr'], ['Poin', 'points'], ['Streak', 'streak'], ['Holding period', 'hold'], ['Notional (USDT)', 'notional'], ['Floating', 'floating']];
 
 // R30: daftar 9 seksi Panduan (urutan sama seperti accordion lama).
 const GUIDE_SECS = [
@@ -6519,7 +6569,7 @@ async function renderVerifyView() {
     body = `<p class="verify-bad">${esc(t('verifyCheckFailed'))}</p>`;
   } else if (ok) {
     const tr = traderOf(sig);
-    const d = decimalsForPair(sig.pair);
+    const d = decimalsForPair(sig.pair, registryRow(sig.pair));
     const level = levelOfSignal(sig);
     const done = (sig.status === 'WIN' || sig.status === 'LOSS') && sig.profit_usd !== null && sig.profit_usd !== undefined;
     if (isLockedOrHidden(sig)) {
@@ -6555,8 +6605,10 @@ async function renderVerifyView() {
       + `<dt>${esc(t('entry'))}</dt><dd class="mono">${esc(fmtNum(sig.entry, d))}</dd>`
       + `<dt>${esc(t('stopLoss'))}</dt><dd class="mono">${esc(fmtNum(sig.stop_loss, d))}</dd>`
       + `<dt>${esc(t('takeProfit'))}</dt><dd class="mono">${esc(fmtNum(sig.take_profit, d))}</dd>`
-      + `<dt>${esc(t('lot'))}</dt><dd class="mono">${esc(ds(Number(sig.lot_size).toFixed(2)))}</dd>`
-      + (done ? `<dt>${esc(t('verifyResult'))}</dt><dd>${esc(fmtUsd0(sig.profit_usd))} <span>(${sig.profit_pips !== null && sig.profit_pips !== undefined ? `${fmtPipsSigned(sig.profit_pips)} · ` : ''}${sig.r_value !== null && sig.r_value !== undefined ? esc(fmtRShort(sig.r_value)) : ''})</span></dd>` : '')
+      + `<dt>${esc(t('notional'))}</dt><dd class="mono">${sig.notional_usdt !== null && sig.notional_usdt !== undefined ? esc(fmtUsd(Number(sig.notional_usdt))) : '-'}</dd>`
+      + `<dt>${esc(t('leverage'))}</dt><dd class="mono">${sig.leverage !== null && sig.leverage !== undefined ? esc(String(sig.leverage) + 'x') : '-'}</dd>`
+      + `<dt>${esc(t('margin'))}</dt><dd class="mono">${sig.margin_usd !== null && sig.margin_usd !== undefined ? esc(fmtUsd(Number(sig.margin_usd))) : '-'}</dd>`
+      + (done ? `<dt>${esc(t('verifyResult'))}</dt><dd>${esc(fmtUsd0(sig.profit_usd))} <span>(${sig.profit_pips !== null && sig.profit_pips !== undefined ? `${fmtPointsSigned(sig.profit_pips)} · ` : ''}${sig.r_value !== null && sig.r_value !== undefined ? esc(fmtRShort(sig.r_value)) : ''})</span></dd>` : '')
       + `<dt>${esc(t('detPosted'))}</dt><dd>${esc(fmtDate(sig.created_at))}</dd></dl>`
       + `<p class="note">${t('riskNote')}</p>`;
     }
