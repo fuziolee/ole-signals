@@ -5330,16 +5330,15 @@ function renderOfficeTraderTab(editing = null) {
     const rIsDemo = !!S.trader?.is_demo;
     const rCanReset = !rInCd && (rIsDemo || !rLast || (rNext && Date.now() >= rNext.getTime()));
     const rNextTxt = rCanReset ? t('resetNow') : (rNext ? fmtDate(rNext.toISOString()) : t('resetNow'));
-    // R101-fix5 (tambahan 5+6): Kiri: identitas, grafik, per bulan.
-    // Kanan (rail): kartu Saldo simulasi akun, tabel Statistik Saya,
-    // Langganan, Reset. Per pair lebar penuh di bawah .cols.
-    // Kartu Saldo DIPINDAH dari kiri ke puncak kanan (bukan salinan);
-    // Langganan di atas Reset (tukar urutan, bukan salinan).
+    // R101-fix6: Kiri: identitas (tanpa judul h2 - butir 1), grafik,
+    // per bulan, per pair (butir 3 - pindah dari bawah .cols ke kolom
+    // kiri). Kanan (rail): kartu Saldo simulasi akun, tabel Statistik
+    // Saya, Langganan, Reset. Per pair lebar mengikuti kolom kiri.
     box.innerHTML = `<div class="cols"><div>`
-      + `<h2 style="font-size:16px; margin: 18px 0 10px;">${esc(t('officeIdentityTitle'))}</h2>`
       + traderIdentityCardHtml()
       + chartCardHtml(st, 'office')
       + monthTableHtml(st.months, 'office')
+      + pairTableHtml(st)
       + `</div><div>`
       + balanceCardHtml()
       + statsSectionHtml(st, 'officeStatsTitle', null)
@@ -5355,8 +5354,7 @@ function renderOfficeTraderTab(editing = null) {
           <div style="margin-top:12px;"><button class="btn primary compact" type="button" id="reset-btn"${rCanReset ? '' : ' disabled'}>${esc(t('resetBtn'))}</button></div>
           ${(!rCanReset && !rInCd) ? `<p class="note">${esc(t('resetNotYet'))}</p>` : ''}
         </div>`
-      + `</div></div>`
-      + pairTableHtml(st);
+      + `</div></div>`;
     bindPhotoInput('trader-photo-input', 'trader');
     // Ronde 35: reset butuh dialog konfirmasi (tindakan destruktif).
     const resetBtn = $('#reset-btn');
