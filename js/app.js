@@ -3648,14 +3648,21 @@ function pairTableHtml(s, subKey = 'stPairSub') {
 }
 // Ronde 36: parameter monthSurface wajib diisi pemanggil (dulu default
 // 'jurnal' — permukaan itu dihapus bersama tab Jurnal follower).
+// R101-fix2: susunan ke samping - grafik + tabel per bulan di kolom
+// lebar, grid statistik di kolom 380px, tabel per pair lebar penuh di
+// bawah. Isi dan urutan data sama; helper ini hanya dipanggil cabang
+// Profil Trader (app.js:5332), jadi tidak ada view lain yang berubah.
 function statsSectionHtml(s, titleKey, subKey = null, afterGridHtml = '', monthSurface) {
   return `<h2 style="font-size:16px; margin: 18px 0 10px;">${esc(t(titleKey))}</h2>`
     + (subKey ? `<p class="sub">${esc(t(subKey))}</p>` : '')
     + (s.closed === 0 ? `<div class="empty"><strong>${esc(t('stNoTrades'))}</strong></div>` : '')
-    + statsGridHtml(s)
-    + afterGridHtml
+    + `<div class="cols"><div>`
     + chartCardHtml(s, monthSurface)
     + monthTableHtml(s.months, monthSurface)
+    + `</div><div class="stats-narrow">`
+    + statsGridHtml(s)
+    + afterGridHtml
+    + `</div></div>`
     + pairTableHtml(s);
 }
 export function fmtDateShort(iso) {
