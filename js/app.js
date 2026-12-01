@@ -865,7 +865,7 @@ function positionNotifPanel() {
   const anchor = (desk && desk.offsetParent !== null) ? desk : hp;
   if (!anchor) return;
   const r = anchor.getBoundingClientRect();
-  const w = Math.min(window.innerWidth * 0.92, 360);
+  const w = Math.min(window.innerWidth * 0.92, 390);
   let left = r.left;
   if (left + w > window.innerWidth - 8) left = window.innerWidth - w - 8;
   if (left < 8) left = 8;
@@ -5306,10 +5306,15 @@ function renderOfficeTraderTab(editing = null) {
     const rIsDemo = !!S.trader?.is_demo;
     const rCanReset = !rInCd && (rIsDemo || !rLast || (rNext && Date.now() >= rNext.getTime()));
     const rNextTxt = rCanReset ? t('resetNow') : (rNext ? fmtDate(rNext.toISOString()) : t('resetNow'));
-    box.innerHTML = `<h2 style="font-size:16px; margin: 18px 0 10px;">${esc(t('officeIdentityTitle'))}</h2>`
+    // R101: susunan .cols Gemini - kiri identitas + saldo + statistik,
+    // kanan kartu Reset (380px). Isi dan urutan data tidak berubah.
+    box.innerHTML = `<div class="cols"><div>`
+      + `<h2 style="font-size:16px; margin: 18px 0 10px;">${esc(t('officeIdentityTitle'))}</h2>`
       + `<p class="sub">${esc(t('officeIdentitySub'))}</p>`
       + traderIdentityCardHtml()
       + balanceCardHtml()
+      + statsSectionHtml(st, 'officeStatsTitle', null, '', 'office')
+      + `</div><div>`
       + `<div class="subcard" style="margin-top:14px;">
           <h3>${esc(t('resetTitle'))}</h3>
           <p>${esc(t('resetDesc'))}</p>
@@ -5320,7 +5325,7 @@ function renderOfficeTraderTab(editing = null) {
           <div style="margin-top:12px;"><button class="btn primary compact" type="button" id="reset-btn"${rCanReset ? '' : ' disabled'}>${esc(t('resetBtn'))}</button></div>
           ${(!rCanReset && !rInCd) ? `<p class="note">${esc(t('resetNotYet'))}</p>` : ''}
         </div>`
-      + statsSectionHtml(st, 'officeStatsTitle', null, '', 'office');
+      + `</div></div>`;
     bindPhotoInput('trader-photo-input', 'trader');
     // Ronde 35: reset butuh dialog konfirmasi (tindakan destruktif).
     const resetBtn = $('#reset-btn');
@@ -5654,6 +5659,36 @@ function openKycFlow() {
 // R24: susunan mengikuti preview yang disetujui (Pratinjau_Klik_Hidup.html):
 // kepala profil (avatar + nama + "@username · Wilayah") lalu baris-baris
 // menu (.prow): Verifikasi KYC + Detail akun, Pengaturan, Bantuan & Panduan.
+// R101: panel kanan Profil - Kartu Bagikan + Ringkasan Level. Semua nilai
+// dari state nyata (S); tidak ada angka karangan (ID Gemini SM-S21 dan
+// kode OLE-7K2P-TEST tidak dipakai: live tidak punya kode verifikasi
+// tingkat profil, kode hanya ada per sinyal yang dibagikan).
+function profileSidePanelsHtml(uid) {
+  const p = progressOf(S.trader);
+  const level = p ? Number(p.level) || 1 : 1;
+  const nextLevel = level + 1;
+  const nextRef = levelRef(nextLevel);
+  return `<div class="card"><h2>${esc(t('profileShareTitle'))}</h2>`
+    + `<dl class="kv"><dt>${esc(t('profileShareId'))}</dt><dd class="mono">${esc(uid)}</dd></dl>`
+    + `<p class="note">${esc(t('profileShareNote'))}</p>`
+    + (S.trader
+      ? `<button class="btn" type="button" id="profile-share-download">${esc(t('profileShareDownload'))}</button>`
+      : `<p class="note">${esc(t('profileShareNoTrader'))}</p>`)
+    + `</div>`
+    + `<div class="card"><h2>${esc(t('profileLevelTitle'))}</h2>`
+    + `<dl class="kv">`
+    + `<dt>${esc(t('profileLevelCurrent'))}</dt><dd>Level ${level} · ${esc(levelName(level, getLang()))}</dd>`
+    + `<dt>${esc(t('profileLevelNext'))}</dt><dd>Level ${nextLevel} · ${esc(levelName(nextLevel, getLang()))}</dd>`
+    + `<dt>${esc(t('profileLevelRef'))}</dt><dd class="mono">${esc(fmtUsd(nextRef))}</dd>`
+    + `</dl>`
+    + `<p class="note">${esc(t('profileLevelLadder'))}</p>`
+    + `</div>`;
+}
+function bindProfileSidePanels() {
+  const btn = $('#profile-share-download');
+  if (btn && S.trader) btn.addEventListener('click', async () => { await downloadPortfolioCard(S.trader); });
+}
+
 // Status KYC TIDAK hilang — jadi baris pertama. Baris Keluar tetap
 // hanya <900px (class logout-mobile). Pengaturan adalah sub-halaman sendiri
 // (view-settings), bukan tumpukan kartu di sini.
@@ -5684,9 +5719,12 @@ async function renderProfile() {
       + `<div class="menurow"><span class="grow"><span class="t">${esc(t('profileName'))}</span><span class="d">${esc(p.display_name || '—')}</span></span></div>`
       + `<div class="menurow"><span class="grow"><span class="t">${esc(t('username'))}</span><span class="d">${username}</span></span></div>`
       + `<div class="menurow"><span class="grow"><span class="t">${esc(t('region'))}</span><span class="d">Indonesia</span></span></div>`;
-    body.innerHTML = `<button class="btn backbtn" id="profile-sub-back" type="button">${esc(t('backProfile'))}</button>`
+    body.innerHTML = `<div class="cols"><div>`
+      + `<button class="btn backbtn" id="profile-sub-back" type="button">${esc(t('backProfile'))}</button>`
       + `<div class="page-head"><h2>${esc(isKyc ? t('kycTitle') : t('accountDetail'))}</h2></div>`
-      + `<div class="subcard">${isKyc ? kycBody : detailBody}</div>`;
+      + `<div class="subcard">${isKyc ? kycBody : detailBody}</div>`
+      + `</div><div>${profileSidePanelsHtml(uid)}</div></div>`;
+    bindProfileSidePanels();
     $('#profile-sub-back').addEventListener('click', () => { S.profileSub = null; renderProfile(); });
     const kycBtn = $('#kyc-start-btn');
     if (kycBtn) kycBtn.addEventListener('click', () => openKycFlow());
@@ -5699,12 +5737,18 @@ async function renderProfile() {
   if (S.profileSub === 'appearance' || S.profileSub === 'notifications' || S.profileSub === 'language') {
     S.settingsOrigin = 'profile';
     S.settingsSub = null; S.acctPage = null; S.secPage = null;
-    if (S.profileSub === 'appearance') renderSettingsAppearance(body);
-    else if (S.profileSub === 'notifications') renderSettingsNotifications(body);
-    else renderSettingsLanguage(body);
+    // R101: renderer Pengaturan mengisi kolom kiri; panel kanan tetap tampil.
+    body.innerHTML = `<div class="cols"><div id="profile-sub-left"></div><div>${profileSidePanelsHtml(uid)}</div></div>`;
+    bindProfileSidePanels();
+    const left = $('#profile-sub-left');
+    if (S.profileSub === 'appearance') renderSettingsAppearance(left);
+    else if (S.profileSub === 'notifications') renderSettingsNotifications(left);
+    else renderSettingsLanguage(left);
     return;
   }
-  body.innerHTML = `
+  // R101: susunan .cols Gemini - kiri menu (panel), kanan Kartu Bagikan +
+  // Ringkasan Level (data nyata). Isi menu tidak berubah.
+  body.innerHTML = `<div class="cols"><div class="card profile-menu-card">
     <div class="profile-head">
       ${avatarImg(displayName, S.user.id, S.photoDraft.profile ? null : (S.photoUploadPreview.profile || p.avatar_url), 'avatar-lg')}
       <div class="profile-id">
@@ -5723,8 +5767,9 @@ async function renderProfile() {
     <button type="button" class="prow" id="prow-language"><span class="ic">${ICONS.globe}</span><span class="lbl">${esc(t('language'))}</span><span class="ch">${ICONS.chevR}</span></button>
     <button type="button" class="prow" id="menu-settings"><span class="ic">${ICONS.sliders}</span><span class="lbl">${esc(t('settings'))}</span><span class="ch">${ICONS.chevR}</span></button>
     <button type="button" class="prow" id="menu-helpguide"><span class="ic">${ICONS.book}</span><span class="lbl">${esc(t('menuHelpGuide'))}</span><span class="ch">${ICONS.chevR}</span></button>
-    <button type="button" class="prow danger logout-mobile" id="menu-logout"><span class="ic">${ICONS.logout}</span><span class="lbl">${esc(t('logout'))}</span></button>`;
+    <button type="button" class="prow danger logout-mobile" id="menu-logout"><span class="ic">${ICONS.logout}</span><span class="lbl">${esc(t('logout'))}</span></button></div><div>${profileSidePanelsHtml(uid)}</div></div>`;
   bindPhotoInput('profile-photo-input', 'profile');
+  bindProfileSidePanels();
   const photoDel = $('#profile-photo-del');
   if (photoDel) {
     photoDel.addEventListener('click', () => {
@@ -6306,19 +6351,24 @@ function renderWallet() {
   // kustom, preset lain histEmptyMonth; tab langganan: selama belum ada
   // langganan sama sekali, pesannya "Belum ada langganan" apa pun filternya.
   const emptyKey = tab === 'subs' ? 'walletSubsEmpty' : (range === 'CUSTOM' ? 'histEmptyRange' : 'histEmptyMonth');
-  body.innerHTML = `<div class="wal-hero"><span class="demo-badge">${esc(t('walletHeroBadge'))}</span>`
+  // R101: susunan .cols Gemini - kiri Riwayat (panel), kanan Tarik Dana
+  // (wal-hero sebagai panel). Isi dan urutan data tidak berubah.
+  body.innerHTML = `<div class="cols"><div class="card">`
+    + `<div class="subtabs" role="tablist" aria-label="${esc(t('walletTitle'))}">`
+    + `<button type="button" class="subtab" role="tab" data-waltab="tx" aria-selected="${tab === 'tx'}">${esc(t('walletHistTx'))}</button>`
+    + `<button type="button" class="subtab" role="tab" data-waltab="subs" aria-selected="${tab === 'subs'}">${esc(t('walletHistSubs'))}</button></div>`
+    + `<h3 class="section">${esc(tab === 'tx' ? t('walletHistTx') : t('walletHistSubs'))}</h3>`
+    + `<div class="row" style="margin-bottom:12px;"><button type="button" class="chip" data-waltx="all" aria-pressed="${range === 'ALL'}">${esc(t('rangeAll'))}</button>${dateFilterBarHtml('wallet')}</div>`
+    + `<div class="empty"><strong>${esc(t(emptyKey))}</strong></div>`
+    + `</div><div>`
+    + `<div class="wal-hero"><span class="demo-badge">${esc(t('walletHeroBadge'))}</span>`
     + `<div class="wal-bal-label">${esc(t('walletBalLabel'))}</div><div class="wal-bal-value mono">${esc(fmtIdr(0))}</div>`
     + `<div class="wal-actions"><button type="button" class="btn" disabled>${esc(t('walletWithdraw'))}</button></div></div>`
     + `<div class="risk-note"><span><b>${esc(t('walletNoAcc'))}</b> <button type="button" class="linkbtn" id="wallet-add-acc">${esc(t('walletAddAcc'))}</button> ${esc(t('walletNoAccSuffix'))}</span></div>`
     + `<p class="lead-sm">${esc(t('walletSoon'))}</p>`
     + `<p class="lead-sm">${esc(t('walletLead'))}</p>`
     + (kycVerified ? '' : `<p class="lead-sm kyc-note">${esc(t('walletKycLock'))}</p>`)
-    + `<div class="subtabs" role="tablist" aria-label="${esc(t('walletTitle'))}">`
-    + `<button type="button" class="subtab" role="tab" data-waltab="tx" aria-selected="${tab === 'tx'}">${esc(t('walletHistTx'))}</button>`
-    + `<button type="button" class="subtab" role="tab" data-waltab="subs" aria-selected="${tab === 'subs'}">${esc(t('walletHistSubs'))}</button></div>`
-    + `<h3 class="section">${esc(tab === 'tx' ? t('walletHistTx') : t('walletHistSubs'))}</h3>`
-    + `<div class="row" style="margin-bottom:12px;"><button type="button" class="chip" data-waltx="all" aria-pressed="${range === 'ALL'}">${esc(t('rangeAll'))}</button>${dateFilterBarHtml('wallet')}</div>`
-    + `<div class="empty"><strong>${esc(t(emptyKey))}</strong></div>`;
+    + `</div></div>`;
   $('#wallet-add-acc').addEventListener('click', () => { S.settingsSub = 'withdraw'; S.secPage = null; S.wdAdd = false; showView('settings'); });
   const waltxAll = $('[data-waltx="all"]', body);
   if (waltxAll) waltxAll.addEventListener('click', () => { S.walletRange = 'ALL'; renderWallet(); });
