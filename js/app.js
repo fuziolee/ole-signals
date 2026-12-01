@@ -4004,10 +4004,6 @@ async function renderHome(force = false) {
     S.homeSignals = sigs;
     S.myFollows = follows;
     await ensureAllSignals();
-    // R100: isi S.mySignals dari cache supaya floating di kartu saldo
-    // (balanceCardHtml di rel Beranda) benar tanpa fetch tambahan.
-    // Office tetap memuat ulang dari API sebelum memakai daftar ini.
-    if (S.user) S.mySignals = S.allSignals.filter((s) => s.trader_id === S.user.id);
   } catch (e) {
     list.innerHTML = `<div class="empty"><strong>${esc(t('errNetwork'))}</strong></div>`;
     return;
@@ -4016,65 +4012,6 @@ async function renderHome(force = false) {
   }
   renderHomeFilters();
   renderHomeList();
-  renderHomeStats();
-  renderHomeRail();
-}
-
-// ---------------------------------------------------------- Beranda R100 --
-// Strip statistik akun + rel kanan (Papan Peringkat, Syarat Naik Level,
-// Aktivitas Terakhir). Semua nilai dari data yang sudah ada di S (tanpa
-// fetch baru, tanpa angka karangan); panel memakai renderer yang sudah ada
-// (boardCardHtml, balanceCardHtml, notifItemHtml).
-function renderHomeStats() {
-  const el = $('#home-stats');
-  if (!el) return;
-  const p = progressOf(S.trader);
-  const balance = p ? Number(p.balance_usd) : START_BALANCE_USD;
-  const net = balance - START_BALANCE_USD;
-  const totalR = S.user ? statsForTrader(S.user.id).totalR : 0;
-  const active = S.allSignals.filter((s) => S.user && s.trader_id === S.user.id && s.status === 'AKTIF').length;
-  const followed = (S.myFollows || []).length;
-  const cell = (key, val, cls) => `<div class="home-stat"><small>${esc(t(key))}</small><b class="${cls || ''}">${val}</b></div>`;
-  el.innerHTML = cell('homeStatBalance', esc(fmtUsd(balance)))
-    + cell('homeStatNetProfit', esc(fmtUsd(net)), net >= 0 ? 'pips-pos' : 'pips-neg')
-    + cell('homeStatTotalR', esc(fmtR(totalR)), totalR >= 0 ? 'pips-pos' : 'pips-neg')
-    + cell('homeStatMyActive', String(active))
-    + cell('homeStatFollowed', String(followed));
-}
-function renderHomeRail() {
-  const rail = $('#home-rail');
-  if (!rail) return;
-  const ranked = rankedTraders(S.traders, traderStatsMap()).slice(0, 5);
-  const boardHtml = ranked.length
-    ? `<div class="board-grid">` + ranked.map((r, i) => boardCardHtml(r, i + 1)).join('') + `</div>`
-    : '';
-  // balanceCardHtml dipakai ulang; id bal-guide-link diganti class supaya
-  // tidak duplikat dengan kartu yang sama di tab Profil Trader.
-  const levelHtml = balanceCardHtml().replace(
-    'class="guidelink" id="bal-guide-link"',
-    'class="guidelink bal-guide-link" data-guide="level"',
-  );
-  const notifs = (S.notifs || []).slice(0, 5);
-  const actHtml = notifs.length
-    ? notifs.map(notifItemHtml).join('')
-    : `<div class="empty" style="padding:24px 12px;">${t('notifEmpty')}</div>`;
-  rail.innerHTML = `<section class="rail-panel" aria-label="${esc(t('homeRailBoard'))}">`
-    + `<div class="rail-head"><h2>${esc(t('homeRailBoard'))}</h2><button class="guidelink" id="rail-board-all" type="button">${esc(t('homeRailSeeAll'))}</button></div>`
-    + boardHtml + `</section>`
-    + `<section class="rail-panel" aria-label="${esc(t('homeRailLevel'))}">`
-    + `<div class="rail-head"><h2>${esc(t('homeRailLevel'))}</h2></div>`
-    + levelHtml + `</section>`
-    + `<section class="rail-panel" aria-label="${esc(t('homeRailActivity'))}">`
-    + `<div class="rail-head"><h2>${esc(t('homeRailActivity'))}</h2><button class="guidelink" id="rail-activity-all" type="button">${esc(t('homeRailSeeAll'))}</button></div>`
-    + actHtml + `</section>`;
-  const boardAll = $('#rail-board-all');
-  if (boardAll) boardAll.addEventListener('click', () => { S.searchTab = 'board'; showView('search'); });
-  const actAll = $('#rail-activity-all');
-  if (actAll) actAll.addEventListener('click', () => setNotifPanel(true));
-  const guideLink = rail.querySelector('.bal-guide-link');
-  if (guideLink) guideLink.addEventListener('click', () => openGuideSection('level'));
-  bindBoardCards(rail);
-  bindNotifItems(rail);
 }
 
 // ------------------------------------------------------------------ Cari ---
