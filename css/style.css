@@ -551,7 +551,9 @@ h2, h3 { font-family: "Archivo", "Source Sans 3", system-ui, sans-serif; }
 .prow .ic { width: 20px; height: 20px; flex: none; display: inline-flex; color: var(--ink); }
 .prow .ic svg { width: 20px; height: 20px; display: block; }
 .prow .lbl { flex: 1; min-width: 0; }
-.prow .sub { display: block; font-size: 12px; color: var(--muted); font-weight: 600; margin-top: 1px; }
+/* R101-fix8: nilai status di baris menu Profil (mis. status KYC) - rata
+   kanan sebelum chevron, satu baris, terpotong rapi bila sempit. */
+.prow .val { flex: none; font-size: 13px; color: var(--muted); font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 55%; }
 .prow .ch { width: 17px; height: 17px; flex: none; display: inline-flex; color: var(--muted); transition: transform .2s ease; }
 .prow .ch svg { width: 17px; height: 17px; display: block; }
 .prow.danger { color: var(--sell-text); }
