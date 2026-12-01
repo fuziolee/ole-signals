@@ -2,7 +2,7 @@
 // Dipanggil client dari sub-tab Binance (Office Follower) saat user
 // menekan "Tes Koneksi" dengan API Key + Secret Key testnet-nya.
 // Alur: verifikasi dulu ke Binance Futures TESTNET (GET
-// /fapi/v1/account, signed) - bila lolos, simpan key ke Supabase
+// /fapi/v2/account, signed) - bila lolos, simpan key ke Supabase
 // Vault via RPC save_binance_key (sql/45), lalu panggil
 // leverageBracket dan isi crypto_pairs.max_leverage per pair
 // (tier pertama = notional terkecil; lihat _shared/binance.ts).
@@ -28,7 +28,7 @@ import {
   signBinance,
 } from "../_shared/binance.ts";
 
-const ACCOUNT_URL = `${BINANCE_TESTNET_BASE_URL}/fapi/v1/account`;
+const ACCOUNT_URL = `${BINANCE_TESTNET_BASE_URL}/fapi/v2/account`;
 const LEVERAGE_BRACKET_URL =
   `${BINANCE_TESTNET_BASE_URL}/fapi/v1/leverageBracket`;
 const FETCH_TIMEOUT_MS = 10_000;
@@ -117,7 +117,7 @@ Deno.serve(async (req) => {
     return data;
   };
 
-  // (2) Verifikasi ke testnet: GET /fapi/v1/account (signed).
+  // (2) Verifikasi ke testnet: GET /fapi/v2/account (signed).
   let account: { canTrade?: unknown; canWithdraw?: unknown };
   try {
     account = (await signedGet(ACCOUNT_URL)) as typeof account;
