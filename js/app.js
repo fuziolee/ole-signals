@@ -3658,10 +3658,9 @@ function pairTableHtml(s, subKey = 'stPairSub') {
 // 'jurnal' — permukaan itu dihapus bersama tab Jurnal follower).
 // R101-fix3: seksi statistik hanya judul + tabel "Statistik Saya"
 // (11 baris label kiri / nilai kanan, seperti screenshot user).
-// Grafik, tabel per bulan, dan tabel per pair dipanggil langsung
-// dari cabang Profil Trader (di bawah Reset + Langganan), jadi
-// helper ini tidak lagi memakai .cols. Hanya dipanggil cabang
-// Profil Trader, jadi tidak ada view lain yang berubah.
+// R101-fix4: grafik + per bulan di kolom kiri .cols, per pair di
+// bawah .cols; helper ini dipakai di rail kanan. Hanya dipanggil
+// cabang Profil Trader, jadi tidak ada view lain yang berubah.
 function statsTableHtml(s) {
   const row = (label, value) => `<div class="srow"><span>${esc(label)}</span><b>${esc(value)}</b></div>`;
   return `<div class="subcard stat-table">`
@@ -5330,14 +5329,19 @@ function renderOfficeTraderTab(editing = null) {
     const rIsDemo = !!S.trader?.is_demo;
     const rCanReset = !rInCd && (rIsDemo || !rLast || (rNext && Date.now() >= rNext.getTime()));
     const rNextTxt = rCanReset ? t('resetNow') : (rNext ? fmtDate(rNext.toISOString()) : t('resetNow'));
-    // R101-fix3: satu kolom, tanpa .cols. Urutan: identitas, saldo,
-    // tabel Statistik Saya, Reset, Langganan, grafik, per bulan,
-    // per pair. Tabel di atas Reset supaya aksi menempel pada data
-    // yang di-reset; grafik dan tabel di bawah karena butuh lebar.
-    box.innerHTML = `<h2 style="font-size:16px; margin: 18px 0 10px;">${esc(t('officeIdentityTitle'))}</h2>`
+    // R101-fix4: kembali ke samping (.cols R101: 1fr + 380px).
+    // Kiri: identitas, saldo, grafik, per bulan. Kanan: tabel
+    // Statistik Saya, Reset, Langganan. Per pair lebar penuh di
+    // bawah .cols. Beda dari fix2: rail berisi TABEL 11 baris
+    // (label/nilai flex, muat di 380px), bukan GRID 16 sel.
+    box.innerHTML = `<div class="cols"><div>`
+      + `<h2 style="font-size:16px; margin: 18px 0 10px;">${esc(t('officeIdentityTitle'))}</h2>`
       + `<p class="sub">${esc(t('officeIdentitySub'))}</p>`
       + traderIdentityCardHtml()
       + balanceCardHtml()
+      + chartCardHtml(st, 'office')
+      + monthTableHtml(st.months, 'office')
+      + `</div><div>`
       + statsSectionHtml(st, 'officeStatsTitle', null)
       + `<div class="subcard" style="margin-top:14px;">
           <h3>${esc(t('resetTitle'))}</h3>
@@ -5351,8 +5355,7 @@ function renderOfficeTraderTab(editing = null) {
         </div>`
       + `<h2 style="font-size:16px; margin: 18px 0 10px;">${esc(t('officeTraderTabSubs'))}</h2>`
       + `<div class="empty"><strong>${esc(t('officeSubsEmpty'))}</strong>${esc(t('officeSubsNote'))}</div>`
-      + chartCardHtml(st, 'office')
-      + monthTableHtml(st.months, 'office')
+      + `</div></div>`
       + pairTableHtml(st);
     bindPhotoInput('trader-photo-input', 'trader');
     // Ronde 35: reset butuh dialog konfirmasi (tindakan destruktif).
