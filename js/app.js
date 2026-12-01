@@ -160,6 +160,14 @@ export function esc(s) {
 
 const usdFmt = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
 export function fmtUsd(n) { return usdFmt.format(Number(n) || 0); }
+// R101-fix3: USD format Indonesia (koma desimal) untuk tabel Statistik Saya,
+// mengikuti screenshot user ("-$381,28"). Hanya tanda minus, tanpa plus,
+// mengikuti konvensi tanda fmtUsd. fmtUsd (en-US) tetap dipakai kartu
+// saldo dan tempat lain.
+function fmtUsdId(n) {
+  const v = Number(n) || 0;
+  return (v < 0 ? '-' : '') + '$' + Math.abs(v).toLocaleString('id-ID', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
 export function fmtNum(n, d = 2) {
   return (Number(n) || 0).toLocaleString('en-US', { minimumFractionDigits: d, maximumFractionDigits: d });
 }
@@ -3648,22 +3656,32 @@ function pairTableHtml(s, subKey = 'stPairSub') {
 }
 // Ronde 36: parameter monthSurface wajib diisi pemanggil (dulu default
 // 'jurnal' — permukaan itu dihapus bersama tab Jurnal follower).
-// R101-fix2: susunan ke samping - grafik + tabel per bulan di kolom
-// lebar, grid statistik di kolom 380px, tabel per pair lebar penuh di
-// bawah. Isi dan urutan data sama; helper ini hanya dipanggil cabang
-// Profil Trader (app.js:5332), jadi tidak ada view lain yang berubah.
-function statsSectionHtml(s, titleKey, subKey = null, afterGridHtml = '', monthSurface) {
+// R101-fix3: seksi statistik hanya judul + tabel "Statistik Saya"
+// (11 baris label kiri / nilai kanan, seperti screenshot user).
+// Grafik, tabel per bulan, dan tabel per pair dipanggil langsung
+// dari cabang Profil Trader (di bawah Reset + Langganan), jadi
+// helper ini tidak lagi memakai .cols. Hanya dipanggil cabang
+// Profil Trader, jadi tidak ada view lain yang berubah.
+function statsTableHtml(s) {
+  const row = (label, value) => `<div class="srow"><span>${esc(label)}</span><b>${esc(value)}</b></div>`;
+  return `<div class="subcard stat-table">`
+    + row(t('stTotalSignals'), String(s.totalSignals))
+    + row(t('stWinRate'), ds(s.wr.toFixed(1)) + '%')
+    + row(t('stProfitNet'), fmtUsdId(s.totalUSD))
+    + row(t('stTotalRAvg'), ds(s.totalR.toFixed(2)) + ' / ' + ds(s.avgR.toFixed(2)))
+    + row(t('stProfitFactor'), ds(fmtPf(s.pf)))
+    + row(t('stMaxDDRow'), fmtUsdId(s.drawdown.usd) + ' (' + ds(s.drawdown.pct.toFixed(2)) + '%)')
+    + row(t('stRecovery'), ds(fmtRf(s.recovery)))
+    + row(t('stStreakWinLong'), String(s.streaks.longestWin))
+    + row(t('stStreakLoseLong'), String(s.streaks.longestLose))
+    + row(t('stHoldAvgRow'), fmtHold(s.avgHold))
+    + row(t('stTotalPoints'), fmtPointsSigned(s.totalPoints))
+    + `</div>`;
+}
+function statsSectionHtml(s, titleKey, subKey = null) {
   return `<h2 style="font-size:16px; margin: 18px 0 10px;">${esc(t(titleKey))}</h2>`
     + (subKey ? `<p class="sub">${esc(t(subKey))}</p>` : '')
-    + (s.closed === 0 ? `<div class="empty"><strong>${esc(t('stNoTrades'))}</strong></div>` : '')
-    + `<div class="cols"><div>`
-    + chartCardHtml(s, monthSurface)
-    + monthTableHtml(s.months, monthSurface)
-    + `</div><div class="stats-narrow">`
-    + statsGridHtml(s)
-    + afterGridHtml
-    + `</div></div>`
-    + pairTableHtml(s);
+    + (s.closed === 0 ? `<div class="empty"><strong>${esc(t('stNoTrades'))}</strong></div>` : statsTableHtml(s));
 }
 export function fmtDateShort(iso) {
   try {
@@ -5312,17 +5330,15 @@ function renderOfficeTraderTab(editing = null) {
     const rIsDemo = !!S.trader?.is_demo;
     const rCanReset = !rInCd && (rIsDemo || !rLast || (rNext && Date.now() >= rNext.getTime()));
     const rNextTxt = rCanReset ? t('resetNow') : (rNext ? fmtDate(rNext.toISOString()) : t('resetNow'));
-    // R101-fix: baris atas .cols (kiri identitas + saldo, kanan Reset +
-    // Langganan), statistik lebar penuh di bawah. Alasan: tabel per pair
-    // 13 kolom butuh lebar; di kolom 1fr (~738px) tabel terpaksa scroll
-    // horizontal, di lebar penuh (~1140px) terbaca langsung. Langganan
-    // tanpa pembungkus subcard baru (§7 plan): judul + .empty yang ada.
-    box.innerHTML = `<div class="cols"><div>`
-      + `<h2 style="font-size:16px; margin: 18px 0 10px;">${esc(t('officeIdentityTitle'))}</h2>`
+    // R101-fix3: satu kolom, tanpa .cols. Urutan: identitas, saldo,
+    // tabel Statistik Saya, Reset, Langganan, grafik, per bulan,
+    // per pair. Tabel di atas Reset supaya aksi menempel pada data
+    // yang di-reset; grafik dan tabel di bawah karena butuh lebar.
+    box.innerHTML = `<h2 style="font-size:16px; margin: 18px 0 10px;">${esc(t('officeIdentityTitle'))}</h2>`
       + `<p class="sub">${esc(t('officeIdentitySub'))}</p>`
       + traderIdentityCardHtml()
       + balanceCardHtml()
-      + `</div><div>`
+      + statsSectionHtml(st, 'officeStatsTitle', null)
       + `<div class="subcard" style="margin-top:14px;">
           <h3>${esc(t('resetTitle'))}</h3>
           <p>${esc(t('resetDesc'))}</p>
@@ -5335,8 +5351,9 @@ function renderOfficeTraderTab(editing = null) {
         </div>`
       + `<h2 style="font-size:16px; margin: 18px 0 10px;">${esc(t('officeTraderTabSubs'))}</h2>`
       + `<div class="empty"><strong>${esc(t('officeSubsEmpty'))}</strong>${esc(t('officeSubsNote'))}</div>`
-      + `</div></div>`
-      + statsSectionHtml(st, 'officeStatsTitle', null, '', 'office');
+      + chartCardHtml(st, 'office')
+      + monthTableHtml(st.months, 'office')
+      + pairTableHtml(st);
     bindPhotoInput('trader-photo-input', 'trader');
     // Ronde 35: reset butuh dialog konfirmasi (tindakan destruktif).
     const resetBtn = $('#reset-btn');
