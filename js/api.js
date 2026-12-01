@@ -551,3 +551,32 @@ export async function getCryptoPairs() {
   if (error) throw error;
   return data || [];
 }
+
+// R102: status koneksi Binance milik sendiri (tabel
+// binance_connections, RLS owner-only). null bila belum terhubung.
+// Nilai key/secret TIDAK PERNAH dikembalikan server.
+export async function getBinanceStatus() {
+  const { data, error } = await supabase.from('binance_connections')
+    .select('environment, connected_at').maybeSingle();
+  if (error) throw error;
+  return data || null;
+}
+
+// R102: hubungkan Binance testnet - panggil Edge Function
+// binance-connect (verifikasi signed -> simpan ke Vault -> isi
+// max_leverage). Key/secret dikirim lewat HTTPS sekali, tidak
+// disimpan di browser (lihat renderBinanceTab).
+export async function connectBinance(apiKey, apiSecret) {
+  const { data, error } = await supabase.functions.invoke('binance-connect', {
+    body: { api_key: apiKey, api_secret: apiSecret },
+  });
+  if (error) throw error;
+  return data;
+}
+
+// R102: putuskan koneksi Binance (hapus secret Vault + baris status).
+export async function disconnectBinance() {
+  const { data, error } = await supabase.rpc('disconnect_binance');
+  if (error) throw error;
+  return data;
+}

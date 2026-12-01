@@ -100,7 +100,7 @@ const S = {
   profileSub: null, // R25: sub-halaman Profil: null | 'kyc' | 'detail'
   wdAdd: false, // form tambah Akun Penarikan sedang dibuka
   followFilter: 'ALL',
-  followerTab: 'signals', // R39: sub-menu Follower — 'signals' | 'copies'
+  followerTab: 'signals', // R39: sub-menu Follower - 'signals' | 'copies'; R102 tambah 'binance'
   followerRange: 'ALL', // filter tanggal Riwayat follower (Sinyal)
   followerCustom: { from: '', to: '' },
   dateFilterOpen: '',
@@ -918,6 +918,10 @@ function rpcErrorMessage(res) {
     minnotional: 'errMinNotional', leverage: 'errLeverage', entrytype: 'errEntryType',
   };
   if (res.code && map[res.code]) return t(map[res.code]);
+  // R102: pesan server sudah memuat pair + maks ("Maks leverage
+  // BTCUSDT 125x"); fallback generik bila pesan kosong (server
+  // sql/45 selalu mengirim pesan).
+  if (res.code === 'maxleverage') return res.message || t('errLeverage');
   // Ronde 35: kode jeda reset — tampilkan pesan server (tanggal akhir jeda).
   if (res.code === 'resetcooldown' || res.code === 'resettoosoon') return res.message || t('errResetCooldown');
 }
@@ -4819,7 +4823,8 @@ function refreshRiskBox() {
   // (banner postUsernameWarn) — jangan timpa disabled itu dengan `full`
   // saja; kedua kondisi digabung.
   if (submitBtn) submitBtn.disabled = full || !S.trader?.username || inResetCd;
-  const err = validateCryptoSignal({ ...v, refBalanceUsd: refBalance, prices: S.prices });
+  const maxLev = registryRow(v.pair)?.max_leverage ?? null;
+  const err = validateCryptoSignal({ ...v, refBalanceUsd: refBalance, prices: S.prices, maxLeverage: maxLev });
   const rr = calcRr(v.entry, v.sl, v.tp);
   const slPoints = (Number.isFinite(v.entry) && Number.isFinite(v.sl)) ? Math.abs(v.entry - v.sl) / pointSize(v.entry) : null;
   const tpPoints = (Number.isFinite(v.entry) && Number.isFinite(v.tp)) ? Math.abs(v.tp - v.entry) / pointSize(v.entry) : null;
@@ -4843,6 +4848,8 @@ function refreshRiskBox() {
       html += `<div class="note">${t('calcMargin', { margin: fmtUsd(margin), liq: liq !== null ? fmtNum(liq, decimalsForPair(v.pair, registryRow(v.pair))) : '-' })}</div>`;
       if (margin / refBalance > 0.01) html += `<div style="color:var(--sell);">${esc(t('calcMarginWarn'))}</div>`;
     }
+    // R102: hint maks leverage Binance pair itu (registry, bila terisi).
+    if (Number.isFinite(maxLev)) html += `<div class="note">${esc(t('binLevHint', { max: maxLev, pair: v.pair }))}</div>`;
   }
   // Ronde 99: jenis entry DIPILIH trader (Stop/Limit), bukan disimpulkan
   // dari harga live. Catatan menjelaskan arah harga yang dibutuhkan jenis
@@ -4861,6 +4868,7 @@ function refreshRiskBox() {
   if (err === 'distance') html += `<div style="color:var(--sell);">${esc(t('errDistance'))}</div>`;
   if (err === 'minnotional') html += `<div style="color:var(--sell);">${esc(t('errMinNotional', { min: CRYPTO_MIN_NOTIONAL[v.pair] || 5, pair: v.pair }))}</div>`;
   if (err === 'leverage') html += `<div style="color:var(--sell);">${esc(t('errLeverage'))}</div>`;
+  if (err === 'maxleverage') html += `<div style="color:var(--sell);">${esc(t('errMaxLeverage', { pair: v.pair, max: maxLev }))}</div>`;
   if (err === 'entrytype') html += `<div style="color:var(--sell);">${esc(t('errEntryType', { type: t(v.entryType === 'stop' ? 'entryStop' : 'entryLimit') }))}</div>`;
   box.innerHTML = html;
 }
@@ -4917,12 +4925,12 @@ function bindSignalForm(editing) {
     // Ronde 35: validasi client memakai saldo acuan level (server yang memutuskan).
     const prog = progressOf(S.trader);
     const refBalance = prog && Number(prog.level_ref_balance) > 0 ? Number(prog.level_ref_balance) : START_BALANCE_USD;
-    const code = validateCryptoSignal({ ...v, refBalanceUsd: refBalance, prices: S.prices });
+    const code = validateCryptoSignal({ ...v, refBalanceUsd: refBalance, prices: S.prices, maxLeverage: registryRow(v.pair)?.max_leverage ?? null });
     // Ronde 59: kode yang sudah ditampilkan di kotak risiko (#sf-risk)
     // JANGAN diulang di #sf-err — kalimat yang sama dua kali berurutan
     // adalah cacat (prinsip tanpa-teks-berulang, R57). refreshRiskBox()
     // dipanggil ulang supaya pesannya sinkron dengan harga terbaru.
-    if (code === 'invalid-order' || code === 'rr' || code === 'risk' || code === 'distance' || code === 'minnotional' || code === 'leverage' || code === 'entrytype') {
+    if (code === 'invalid-order' || code === 'rr' || code === 'risk' || code === 'distance' || code === 'minnotional' || code === 'leverage' || code === 'maxleverage' || code === 'entrytype') {
       refreshRiskBox();
       return;
     }
@@ -5510,10 +5518,12 @@ async function renderOfficeFollower(box) {
   }
   // Ronde 39: ruang kerja follower jadi 2 sub-menu (gaya tab Ruang Kerja
   // Trader): Sinyal (default) + Salinan aktif (berisi Riwayat salinan).
-  // Tab Jurnal sudah dihapus Ronde 36 — tidak kembali.
+  // Tab Jurnal sudah dihapus Ronde 36 - tidak kembali.
+  // R102: tambah sub-menu ketiga, Binance (referral + Hubungkan).
   const html = `<div class="subtabs" role="tablist">
     <button class="subtab" role="tab" data-ftab="signals" aria-selected="${S.followerTab === 'signals'}">${esc(t('profTabSignals'))}</button>
     <button class="subtab" role="tab" data-ftab="copies" aria-selected="${S.followerTab === 'copies'}">${esc(t('officeActiveCopies'))}</button>
+    <button class="subtab" role="tab" data-ftab="binance" aria-selected="${S.followerTab === 'binance'}">${esc(t('officeBinanceTab'))}</button>
   </div><div id="office-follower-body"></div>`;
   box.innerHTML = html;
   $$('[data-ftab]', box).forEach((b) => {
@@ -5533,6 +5543,12 @@ function renderOfficeFollowerTab() {
   const followedSignals = S.allSignals
     .filter((s) => followedIds.has(s.trader_id))
     .sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
+  if (S.followerTab === 'binance') {
+    // R102: sub-tab Binance - kartu referral + Hubungkan Binance
+    // (Vault, testnet-only). Dialog Salin tetap manual sampai R103.
+    renderBinanceTab(box);
+    return;
+  }
   if (S.followerTab === 'copies') {
     // R39: tab Salinan aktif — HANYA daftar salinan aktif. Riwayat tetap
     // di tab Sinyal (koreksi user: jangan pindah).
@@ -5609,6 +5625,145 @@ function renderOfficeFollowerTab() {
   bindDateFilter(box, 'follower', () => renderOfficeFollowerTab());
   bindSignalCards(box);
   bindJournalRows(box);
+}
+
+// R102: sub-tab Binance - kartu referral + Hubungkan Binance
+// (testnet-only, Q6/Q19). Key/secret dikirim SEKALI lewat HTTPS ke
+// Edge Function binance-connect, disimpan di Supabase Vault (Q5),
+// TIDAK PERNAH disimpan di localStorage/sessionStorage/DOM, dan
+// TIDAK PERNAH ditampilkan kembali. Status dibaca dari
+// binance_connections (RLS owner-only). Dialog Salin / kirim order
+// adalah R103, bukan ronde ini.
+async function renderBinanceTab(box) {
+  box.innerHTML = `<div class="empty">${esc(t('loading'))}</div>`;
+  let status = null;
+  try {
+    status = await api.getBinanceStatus();
+  } catch (e) {
+    box.innerHTML = `<div class="empty"><strong>${esc(t('errNetwork'))}</strong></div>`;
+    return;
+  }
+  const referralHtml = `<div class="subcard bin-reg">
+    <div class="bin-kicker">${esc(t('binReferralKicker'))}</div>
+    <h3>${esc(t('binReferralTitle'))}</h3>
+    <p>${esc(t('binReferralText'))}</p>
+    <a class="btn primary" href="https://www.bmwweb.biz/register?ref=99723974" target="_blank" rel="noopener">${esc(t('binReferralBtn'))}</a>
+    <div class="note">${esc(t('binReferralNote'))}</div>
+  </div>`;
+  // Baris checklist izin: nilai 'unknown' | 'on' | 'off' | 'ip-ok'.
+  // Sebelum tes semua 'unknown' (tidak ada klaim palsu); sesudah tes
+  // diisi dari respons Binance asli (canTrade / canWithdraw).
+  const permRowsHtml = (perm) => {
+    const pill = (v) => {
+      const cls = v === 'on' ? 'on' : v === 'off' ? 'off' : v === 'ip-ok' ? 'on' : '';
+      const label = v === 'on' ? t('binPermOn') : v === 'off' ? t('binPermOff')
+        : v === 'ip-ok' ? t('binPermIpOk') : t('binPermUnknown');
+      return `<span class="bin-pill ${cls}">${esc(label)}</span>`;
+    };
+    return `<div class="bin-perm">
+      <div class="bin-perm-title">${esc(t('binPermTitle'))}</div>
+      <div class="bin-perm-row"><div><b>${esc(t('binPermTrading'))}</b><span>${esc(t('binPermTradingSub'))}</span></div>${pill(perm.trading)}</div>
+      <div class="bin-perm-row"><div><b>${esc(t('binPermWithdraw'))}</b><span>${esc(t('binPermWithdrawSub'))}</span></div>${pill(perm.withdraw)}</div>
+      <div class="bin-perm-row"><div><b>${esc(t('binPermIp'))}</b><span>${esc(t('binPermIpSub'))}</span></div>${pill(perm.ip)}</div>
+    </div>`;
+  };
+  const safetyHtml = `<div class="bin-safety"><b>${esc(t('binSafetyHead'))}</b><span>${esc(t('binSafety'))}</span></div>`;
+  if (status) {
+    // Tersambung: tampilkan lingkungan + tanggal, TANPA nilai key.
+    // Izin yang tampil adalah yang terverifikasi saat tes koneksi.
+    box.innerHTML = referralHtml + `<div class="subcard">
+      <h3>${esc(t('binConnected'))}</h3>
+      <p>${esc(t('binConnectedSub', { date: fmtDate(status.connected_at) }))}</p>
+      ${permRowsHtml({ trading: 'on', withdraw: 'off', ip: 'ip-ok' })}
+      <button class="btn" type="button" id="bin-disconnect">${esc(t('binDisconnect'))}</button>
+      ${safetyHtml}
+    </div>`;
+    $('#bin-disconnect', box).addEventListener('click', async () => {
+      try {
+        await api.disconnectBinance();
+        toast(t('binDisconnectDone'));
+      } catch (e) { toast(t('errNetwork'), true); }
+      renderBinanceTab(box);
+    });
+    return;
+  }
+  // Belum terhubung: form Hubungkan.
+  box.innerHTML = referralHtml + `<div class="subcard">
+    <h3>${esc(t('binConnectTitle'))}</h3>
+    <p>${esc(t('binConnectDesc'))}</p>
+    <div class="dir-toggle" role="group" aria-label="${esc(t('binConnectTitle'))}">
+      <button type="button" id="bin-acct-testnet" aria-pressed="true">${esc(t('binAcctTestnet'))}<span>${esc(t('binAcctTestnetSub'))}</span></button>
+      <button type="button" id="bin-acct-live" aria-pressed="false" disabled>${esc(t('binAcctLive'))}<span>${esc(t('binAcctLiveSub'))}</span><span class="bin-soon">${esc(t('binAcctLiveSoon'))}</span></button>
+    </div>
+    <div class="field">
+      <label for="bin-api-key">${esc(t('binApiKeyLbl'))}</label>
+      <input id="bin-api-key" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="${esc(t('binApiKeyPh'))}">
+    </div>
+    <div class="field">
+      <label for="bin-api-secret">${esc(t('binApiSecretLbl'))}</label>
+      <div class="bin-secret-row">
+        <input id="bin-api-secret" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="${esc(t('binApiSecretPh'))}">
+        <button class="btn" type="button" id="bin-secret-eye" aria-label="${esc(t('binShow'))}">${esc(t('binShow'))}</button>
+      </div>
+      <span class="hint">${esc(t('binKeyHint'))}</span>
+    </div>
+    ${permRowsHtml({ trading: 'unknown', withdraw: 'unknown', ip: 'unknown' })}
+    <button class="btn primary" type="button" id="bin-test">${esc(t('binTestBtn'))}</button>
+    <div class="bin-result" id="bin-result" aria-live="polite"></div>
+    ${safetyHtml}
+  </div>`;
+  const secretInput = $('#bin-api-secret', box);
+  const eyeBtn = $('#bin-secret-eye', box);
+  eyeBtn.addEventListener('click', () => {
+    const show = secretInput.type === 'password';
+    secretInput.type = show ? 'text' : 'password';
+    eyeBtn.textContent = show ? t('binHide') : t('binShow');
+    eyeBtn.setAttribute('aria-label', show ? t('binHide') : t('binShow'));
+  });
+  const testBtn = $('#bin-test', box);
+  testBtn.addEventListener('click', async () => {
+    const result = $('#bin-result', box);
+    const key = $('#bin-api-key', box).value.trim();
+    const secret = secretInput.value.trim();
+    if (!key || !secret) {
+      result.innerHTML = `<div class="bin-result-err"><b>${esc(t('binTestIncomplete'))}</b><span>${esc(t('binTestIncompleteSub'))}</span></div>`;
+      return;
+    }
+    testBtn.disabled = true;
+    testBtn.textContent = t('binTestBusy');
+    result.innerHTML = '';
+    let res = null;
+    try {
+      res = await api.connectBinance(key, secret);
+    } catch (e) {
+      res = { ok: false, code: 'network' };
+    }
+    // Kosongkan field segera sesudah terkirim (apa pun hasilnya) -
+    // nilai key tidak pernah menetap di DOM.
+    $('#bin-api-key', box).value = '';
+    secretInput.value = '';
+    secretInput.type = 'password';
+    eyeBtn.textContent = t('binShow');
+    testBtn.disabled = false;
+    testBtn.textContent = t('binTestBtn');
+    if (res && res.ok) {
+      // Sukses: muat ulang tab sebagai kartu Tersambung.
+      renderBinanceTab(box);
+      return;
+    }
+    result.innerHTML = `<div class="bin-result-err"><b>${esc(binanceErrorText(res))}</b></div>`;
+  });
+}
+
+// R102: pesan galat Hubungkan Binance dari kode Edge Function.
+function binanceErrorText(res) {
+  const map = {
+    withdraw_on: 'binErrWithdrawOn', no_trade: 'binErrNoTrade',
+    invalid_key: 'binErrInvalidKey', invalid_permissions: 'binErrInvalidPerm',
+    network: 'binErrNetwork', invalid: 'binErrInvalidKey',
+  };
+  if (res && res.code && map[res.code]) return t(map[res.code]);
+  return t('binErrUnknown');
 }
 
 // ------------------------------------------------------------- KYC (Zyphe) ---

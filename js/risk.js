@@ -103,12 +103,16 @@ export function calcCryptoLeverageGuard({ entry, sl, leverage }) {
   return { ok: leverage < maxLeverage, maxLeverage, slFrac };
 }
 
-// Validasi client meniru aturan server (sql/43 create/update_signal).
-// Kembalikan kode error pertama yang kena, atau null bila lolos. Server
-// tetap memeriksa ulang semuanya. Urutan cermin server: pair -> invalid
-// -> invalid-order -> rr -> risk -> minnotional -> leverage -> entrytype
-// -> distance. Kode baru R99: minnotional, leverage, entrytype.
-export function validateCryptoSignal({ pair, direction, entry, sl, tp, notional, leverage, entryType, refBalanceUsd, prices }) {
+// Validasi client meniru aturan server (sql/43 create/update_signal +
+// sql/45 7c2). Kembalikan kode error pertama yang kena, atau null bila
+// lolos. Server tetap memeriksa ulang semuanya. Urutan cermin server:
+// pair -> invalid -> invalid-order -> rr -> risk -> minnotional ->
+// leverage -> maxleverage -> entrytype -> distance. Kode baru R99:
+// minnotional, leverage, entrytype. Kode baru R102: maxleverage
+// (param maxLeverage = registry crypto_pairs.max_leverage, tier
+// pertama leverageBracket; null = belum diketahui -> lolos,
+// fail-open; guard likuidasi tetap jalan).
+export function validateCryptoSignal({ pair, direction, entry, sl, tp, notional, leverage, entryType, refBalanceUsd, prices, maxLeverage }) {
   if (!CRYPTO_PAIRS.includes(pair)) return 'pair';
   if (direction !== 'BUY' && direction !== 'SELL') return 'invalid';
   if (![entry, sl, tp].every((v) => typeof v === 'number' && Number.isFinite(v) && v > 0)) {
@@ -137,6 +141,10 @@ export function validateCryptoSignal({ pair, direction, entry, sl, tp, notional,
   if (typeof minNotional === 'number' && notional < minNotional) return 'minnotional';
   const guard = calcCryptoLeverageGuard({ entry, sl, leverage });
   if (!guard.ok) return 'leverage';
+  // R102: maks leverage Binance pair itu (perintah user 2026-12-01
+  // 07:48). Persis sesudah guard likuidasi, cermin server (sql/45
+  // 7c2). null = registry belum terisi -> lolos (fail-open).
+  if (Number.isFinite(maxLeverage) && leverage > maxLeverage) return 'maxleverage';
   // Jenis entry vs sisi (Q7 + keputusan 2026-11-30 20:31 WIB): trader
   // MEMILIH Stop/Limit; server menolak sisi yang salah. Tanpa harga live,
   // fail-closed 'invalid' (server juga menolak tanpa harga).
