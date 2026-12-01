@@ -1,5 +1,5 @@
 // OLE Signals - kalkulasi risiko crypto client-side (Binance Futures, USDT).
-// Rumus SAMA dengan server (sql/43_r99_crypto_signals.sql) supaya yang
+// Rumus SAMA dengan server (sql/46_r102fix_maintenance_margin.sql) supaya yang
 // tampil di form cocok dengan yang ditegakkan server. Server tetap yang
 // memutuskan: form hanya memberi gambaran sebelum submit.
 //
@@ -32,6 +32,11 @@ export const POINT_FRACTION = 0.0000275;
 // Jarak minimum entry PENDING dari harga live: 20 poin = 0,055% harga
 // (keputusan Q4, 2026-11-30 22:10 WIB). Minimum saja, tanpa maksimum.
 export const MIN_PENDING_POINTS = 20;
+// Maintenance margin Binance ~0,4% (keputusan user 2026-12-01
+// 19:54 WIB, R102-fix): dipakai guard likuidasi + estimasi
+// likuidasi, SATU sumber kebenaran - jangan tulis 0,004 mentah
+// di tempat lain.
+export const MAINT_MARGIN = 0.004;
 
 // Desimal tampil per pair. Fallback = price_precision seed registry R98
 // (sql/42); bila baris registry tersedia, pakai price_precision-nya.
@@ -80,38 +85,41 @@ export function calcCryptoMargin(notional, leverage) {
   return notional / leverage;
 }
 
-// Estimasi harga likuidasi (rumus Binance, TANPA maintenance margin -
-// label "estimasi" wajib tampil di form; nilai resmi dari Binance baru
-// ada setelah posisi terbuka, Q7). LONG: entry x (1 - 1/lev);
-// SHORT: entry x (1 + 1/lev). null bila input tidak valid.
+// Estimasi harga likuidasi (rumus Binance, DENGAN maintenance
+// margin MAINT_MARGIN - label "estimasi" wajib tampil di form;
+// nilai resmi dari Binance baru ada setelah posisi terbuka, Q7).
+// LONG: entry x (1 - 1/lev + m); SHORT: entry x (1 + 1/lev - m).
+// null bila input tidak valid.
 export function calcLiquidationEstimate(direction, entry, leverage) {
   if (!Number.isFinite(entry) || !(entry > 0)) return null;
   if (!Number.isFinite(leverage) || !(leverage > 0)) return null;
-  if (direction === 'BUY') return entry * (1 - 1 / leverage);
-  if (direction === 'SELL') return entry * (1 + 1 / leverage);
+  if (direction === 'BUY') return entry * (1 - 1 / leverage + MAINT_MARGIN);
+  if (direction === 'SELL') return entry * (1 + 1 / leverage - MAINT_MARGIN);
   return null;
 }
 
-// Guard likuidasi di luar SL (Q7 + rencana §5.4): leverage harus
-// KETAT lebih kecil dari 1 / jarak SL (desimal). Di batas persis,
-// likuidasi jatuh tepat di SL, jadi batas ditolak.
+// Guard likuidasi di luar SL (Q7 + rencana §5.4, R102-fix):
+// leverage harus KETAT lebih kecil dari 1 / (jarak SL + m).
+// Di batas persis, likuidasi jatuh tepat di SL, jadi batas
+// ditolak. Bukti kesetaraan dengan estimasi: liq LONG < SL
+// <=> 1 - 1/lev + m < 1 - slFrac <=> lev < 1/(slFrac + m).
 // { ok, maxLeverage, slFrac } - maxLeverage null bila SL tidak valid.
 export function calcCryptoLeverageGuard({ entry, sl, leverage }) {
   const slFrac = Math.abs(entry - sl) / entry;
   if (!(slFrac > 0) || !Number.isFinite(slFrac)) return { ok: false, maxLeverage: null, slFrac: null };
-  const maxLeverage = 1 / slFrac;
+  const maxLeverage = 1 / (slFrac + MAINT_MARGIN);
   return { ok: leverage < maxLeverage, maxLeverage, slFrac };
 }
 
-// Validasi client meniru aturan server (sql/43 create/update_signal +
-// sql/45 7c2). Kembalikan kode error pertama yang kena, atau null bila
-// lolos. Server tetap memeriksa ulang semuanya. Urutan cermin server:
-// pair -> invalid -> invalid-order -> rr -> risk -> minnotional ->
-// leverage -> maxleverage -> entrytype -> distance. Kode baru R99:
-// minnotional, leverage, entrytype. Kode baru R102: maxleverage
-// (param maxLeverage = registry crypto_pairs.max_leverage, tier
-// pertama leverageBracket; null = belum diketahui -> lolos,
-// fail-open; guard likuidasi tetap jalan).
+// Validasi client meniru aturan server (sql/45 7c2 + sql/46 guard 7c).
+// Kembalikan kode error pertama yang kena, atau null bila lolos. Server
+// tetap memeriksa ulang semuanya. Urutan cermin server: pair -> invalid
+// -> invalid-order -> rr -> risk -> minnotional -> leverage -> maxleverage
+// -> entrytype -> distance. Kode baru R99: minnotional, leverage,
+// entrytype. Kode baru R102: maxleverage (param maxLeverage = registry
+// crypto_pairs.max_leverage, tier pertama leverageBracket; null = belum
+// diketahui -> lolos, fail-open; guard likuidasi tetap jalan).
+// R102-fix: guard 'leverage' memakai MAINT_MARGIN (1/(slFrac + m)).
 export function validateCryptoSignal({ pair, direction, entry, sl, tp, notional, leverage, entryType, refBalanceUsd, prices, maxLeverage }) {
   if (!CRYPTO_PAIRS.includes(pair)) return 'pair';
   if (direction !== 'BUY' && direction !== 'SELL') return 'invalid';
