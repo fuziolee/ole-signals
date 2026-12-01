@@ -19,9 +19,9 @@ TIDAK BOLEH diterapkan ulang setelah 28). File tes scratch (bukan
 migrasi) tinggal di `sql/tests/` — jangan jalankan di live apa adanya.
 File bertanda **SUPERSEDED** arsip saja, jangan diterapkan.
 
-File acuan per fungsi (per Ronde 61, diperbarui Ronde 77, 78, 79, 80, 96, 98, dan 99): `create_signal` →
-**43** (Ronde 99; 43 menggantikan create_signal dari 41); `update_signal` → **43**
-(Ronde 99; 43 menggantikan update_signal dari 41); `cancel_signal` → **39**
+File acuan per fungsi (per Ronde 61, diperbarui Ronde 77, 78, 79, 80, 96, 98, 99, 102, dan 102-fix): `create_signal` →
+**46** (Ronde 102-fix; 46 menggantikan create_signal dari 45); `update_signal` → **46**
+(Ronde 102-fix; 46 menggantikan update_signal dari 45); `cancel_signal` → **39**
 (Ronde 80; 39 menggantikan cancel_signal dari 03); `mark_signal_shared` → **15**;
 `setup_trader_identity` → **13**; `settle_signals` + `recalc_trader_progress`
 → **43** (Ronde 99; settle_signals crypto menggantikan versi forex dari 18; recalc TIDAK berubah);
@@ -87,6 +87,10 @@ File acuan per fungsi (per Ronde 61, diperbarui Ronde 77, 78, 79, 80, 96, 98, da
 | `tests/43_r99_tests.sql` | **Ronde 99 (tes saja, bukan migrasi):** R99-S01.. (skema + kolom crypto) + R99-C01.. (validasi create/update: kode pair/invalid/invalid-order/rr/risk/minnotional/leverage/entrytype/distance) + R99-D01.. (duplikat crypto Q13) + R99-T01.. (settlement crypto: aktivasi/penutupan mark, basi dilewati, profit/R/poin) + R99-G01.. (grant baca) + R99-Q01.. (Q9 batal) + regresi tes 35 + tes 40 + tes 41 + tes 42. |
 | `44_r99_migrate_forex_to_crypto.sql` | **Ronde 99 (migrasi data Q1, SEKALI jalan di live setelah 43):** fungsi `migrate_forex_to_crypto()` atomik + idempotent - tutup semua sinyal forex terbuka jadi CANCELLED (notifikasi generik ke penyalin), konversi SEMUA baris forex ke crypto (profit_usd + r_value dipertahankan persis; entry = mark live pair target, SL/TP dari jarak % lama; notional diturunkan dari profit/R/jarak SL); `trader_progress` dan `copies` tidak disentuh. Verifikasi di dalam fungsi (gagal = rollback total): 0 pair forex tersisa, urutan SL/entry/TP utuh sesudah pembulatan, semua baris crypto punya notional. **Jalankan HANYA sesudah 43 + 1 tick cron fetch-binance-1min (harga segar wajib ada).** |
 | `tests/44_r99_migration_tests.sql` | **Ronde 99 (tes saja, bukan migrasi):** R99-M01.. (profit/R persis, penutupan sinyal terbuka, pemetaan pair, idempotensi, fail-closed harga basi, progress tidak berubah). |
+| `45_r102_binance_connect.sql` | **Ronde 102 (Hubungkan Binance testnet):** tabel `binance_connections` (follower_id PK, 2 ID secret Vault, environment dikunci 'testnet', RLS SELECT owner-only, tanpa policy tulis) + RPC `save_binance_key` / `disconnect_binance` (SECURITY DEFINER, simpan/hapus secret Vault, validasi bentuk) + `create_signal`/`update_signal` salinan lengkap 43 dengan cek 7c2 (maks leverage Binance per pair dari registry, NULL = fail-open; guard likuidasi 7c tetap didahulukan). **45 menggantikan create_signal/update_signal dari 43. JANGAN terapkan ulang sql/43 sesudah 45** (43 akan menghapus cek 7c2). Asumsi: ekstensi Vault sudah aktif di Supabase (default). File 35 KB - muat sekali di SQL Editor. |
+| `tests/45_r102_tests.sql` | **Ronde 102 (tes saja, bukan migrasi):** R102-B01.. (skema + RLS + save/disconnect dengan stub Vault scratch) + R102-M01.. (cek 7c2: 126x ditolak, 125x lolos, max NULL fail-open, guard 7c didahulukan, update cermin) + R102-R01.. (regresi rantai guard). |
+| `46_r102fix_maintenance_margin.sql` | **Ronde 102-fix (maintenance margin m = 0,004, keputusan user 2026-12-01 19:54 WIB):** salinan lengkap sql/45 dengan HANYA guard likuidasi 7c yang diubah di `create_signal`/`update_signal` (lev < 1 / (slFrac + 0,004); konstanta `v_maint_margin`). **46 menggantikan create_signal/update_signal dari 45. JANGAN terapkan ulang sql/45 sesudah 46** (45 akan menghapus guard baru). File 35 KB - muat sekali di SQL Editor. |
+| `tests/46_r102fix_tests.sql` | **Ronde 102-fix (tes saja, bukan migrasi):** R102F-G01.. (batas guard baru: 41/42/45x SL 2%, 111/112x SL 0,5%, 1/2x SL 50%, guard didahulukan atas maxleverage, maxleverage tetap jalan, update cermin) + R102F-R01.. (regresi rantai guard). |
 
 ## Cara pakai (Supabase SQL Editor)
 
