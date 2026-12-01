@@ -765,7 +765,6 @@ table.board td.num, table.board th.num { text-align: right; }
 .subcard h3 { font-size: 15.5px; margin: 10px 0 6px; }
 .subcard p { color: var(--muted); font-size: 13.5px; margin: 0 0 10px; }
 /* R102: sub-tab Binance - kartu referral + Hubungkan Binance. */
-.bin-kicker { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); margin: 10px 0 2px; }
 .bin-reg .btn.primary { text-decoration: none; margin-bottom: 4px; }
 .bin-reg .note { margin-bottom: 10px; }
 .dir-toggle button span { display: block; font-size: 11px; font-weight: 400; margin-top: 2px; }
