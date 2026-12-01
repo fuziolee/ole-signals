@@ -29,6 +29,9 @@ const ICONS = {
   user: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>',
   bell: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>',
   check: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>',
+  // R101-fix7: ikon silang untuk pill syarat Saldo yang belum terpenuhi
+  // (pill kini ikon saja, tanpa teks; gaya feather seperti ikon lain).
+  x: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg>',
   lock: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="11" width="18" height="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>',
   trash: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 6h18"/><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6"/><path d="M8 6V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><path d="M10 11v6"/><path d="M14 11v6"/></svg>',
   camera: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14.5 4h-5L7 7H4a2 2 0 0 0-2 2v9a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2V9a2 2 0 0 0-2-2h-3l-2.5-3z"/><circle cx="12" cy="13" r="3"/></svg>',
@@ -3302,39 +3305,6 @@ function openSignalDetail(id) {
   });
 }
 
-// ------------------------------------------------- renderer statistik ---
-// Dipakai profil trader, statistik Trader, dan jurnal follower.
-// Semua angka dari sinyal tertutup nyata (js/stats.js); yang belum bisa
-// dihitung tampil "—".
-function statsGridHtml(s) {
-  const wr = s.wr === null ? '—' : ds(s.wr.toFixed(1)) + '%';
-  const sk = s.streaks;
-  // R26: definisi "ada trade tertutup" sama dengan statistik Trader
-  // (has = st.closed > 0). Tanpa trade tertutup, Total
-  // Profit + Total R menampilkan "—" netral, bukan 0 hijau.
-  // R99 (keputusan user 2026-12-01 00:13 WIB): sufiks poin pada Total
-  // Profit DIHAPUS - total profit tampil USD saja; total poin tetap
-  // tercatat di statistik per pair / per bulan.
-  const has = (s.closed || 0) > 0;
-  return `<div class="pstats">`
-    + `<div class="stat-cell"><div class="num mono">${wr}</div><div class="lbl">${esc(t('stWinRate'))}</div></div>`
-    + `<div class="stat-cell"><div class="num mono">${s.totalSignals}</div><div class="lbl">${esc(t('stTotalSignalsOpen', { n: s.active }))}</div></div>`
-    + `<div class="stat-cell"><div class="num mono ${has && s.totalUSD > 0 ? 'pips-pos' : has && s.totalUSD < 0 ? 'pips-neg' : ''}">${has ? esc(fmtUsd(s.totalUSD, true)) : '-'}</div><div class="lbl">${esc(t('stTotalProfit'))}</div></div>`
-    + `<div class="stat-cell"><div class="num mono">${fmtPf(s.pf)}</div><div class="lbl">${esc(t('stProfitFactor'))}</div></div>`
-    + `<div class="stat-cell"><div class="num mono ${has && s.totalR > 0 ? 'pips-pos' : has && s.totalR < 0 ? 'pips-neg' : ''}">${has ? esc(fmtR(s.totalR)) : '—'}</div><div class="lbl">${esc(t('stTotalR'))}</div></div>`
-    + `<div class="stat-cell"><div class="num mono">${s.avgR === null ? '—' : esc(fmtR(s.avgR))}</div><div class="lbl">${esc(t('stAvgR'))}</div></div>`
-    + `<div class="stat-cell"><div class="num mono ${sk.longestWin ? 'pips-pos' : ''}">${sk.longestWin || '—'}</div><div class="lbl">${esc(t('stStreakWinLong'))}</div></div>`
-    + `<div class="stat-cell"><div class="num mono ${sk.longestLose ? 'pips-neg' : ''}">${sk.longestLose || '—'}</div><div class="lbl">${esc(t('stStreakLoseLong'))}</div></div>`
-    + `<div class="stat-cell"><div class="num mono ${s.drawdown.usd > 0 ? 'pips-neg' : ''}">${s.drawdown.usd > 0 ? '-' + esc(fmtUsd(s.drawdown.usd)) : '—'}</div><div class="lbl">${esc(t('stMaxDD'))}${s.drawdown.usd > 0 ? ` (${s.drawdown.pct.toFixed(1)}%)` : ''}</div></div>`
-    + `<div class="stat-cell"><div class="num mono">${fmtRf(s.recovery)}</div><div class="lbl">${esc(t('stRecovery'))}</div></div>`
-    + `<div class="stat-cell"><div class="num mono">${fmtHold(s.avgHold)}</div><div class="lbl">${esc(t('stHoldAvg'))}</div></div>`
-    + `<div class="stat-cell"><div class="num mono">${s.rr === null ? '—' : '1:' + s.rr.toFixed(1)}</div><div class="lbl">${esc(t('stRRAvg'))}</div></div>`
-    + `<div class="stat-cell"><div class="num mono">${s.avgSL === null ? '—' : s.avgSL.toFixed(1)}</div><div class="lbl">${esc(t('stAvgSL'))}</div></div>`
-    + `<div class="stat-cell"><div class="num mono">${s.avgTP === null ? '—' : s.avgTP.toFixed(1)}</div><div class="lbl">${esc(t('stAvgTP'))}</div></div>`
-    + `<div class="stat-cell"><div class="num mono">${s.wins}W / ${s.losses}L</div><div class="lbl">${esc(t('stWinLose'))}</div></div>`
-    + `<div class="stat-cell"><div class="num mono" style="font-size:14px">${s.perPair.filter((e) => e.trades > 0).map((e) => e.pair).join(', ') || '—'}</div><div class="lbl">${esc(t('stPostedPairs'))}</div></div>`
-    + `</div>`;
-}
 // R51: grafik Akumulasi profit Arah A — garis kumulatif + label sumbu Y ($),
 // label tanggal sumbu X (tanggal sama dikelompokkan), titik per trade yang
 // bisa diklik, label nilai akhir, filter tahunan. Teks dibuat sebagai HTML
@@ -3643,7 +3613,7 @@ function pairTableHtml(s, subKey = 'stPairSub') {
       + `<td class="num mono ${e.totalUSD >= 0 ? 'pips-pos' : 'pips-neg'}">${esc(fmtUsd(e.totalUSD, true))}</td>`
       + `<td class="num mono">${fmtPf(e.pf)}</td>`
       + `<td class="num mono ${e.totalR >= 0 ? 'pips-pos' : 'pips-neg'}">${esc(fmtR(e.totalR))}</td>`
-      + `<td class="num mono">${e.avgR === null ? '—' : esc(fmtR(e.avgR))}</td>`
+      + `<td class="num mono">${e.avgRR === null ? '\u2014' : esc(ds(e.avgRR.toFixed(2)))}</td>`
       + `<td class="num mono">${e.avgSL === null ? '—' : ds(e.avgSL.toFixed(1))}</td>`
       + `<td class="num mono">${e.avgTP === null ? '—' : ds(e.avgTP.toFixed(1))}</td>`
       + `<td class="num mono">${longTxt}</td>`
@@ -3663,25 +3633,24 @@ function pairTableHtml(s, subKey = 'stPairSub') {
 // cabang Profil Trader, jadi tidak ada view lain yang berubah.
 function statsTableHtml(s) {
   const row = (label, value) => `<div class="srow"><span>${esc(label)}</span><b>${esc(value)}</b></div>`;
-  return `<div class="subcard stat-table">`
-    + row(t('stTotalSignals'), String(s.totalSignals))
+  return row(t('stTotalSignals'), String(s.totalSignals))
     + row(t('stWinRate'), ds(s.wr.toFixed(1)) + '%')
     + row(t('stProfitNet'), fmtUsdId(s.totalUSD))
     + row(t('stTotalRRow'), ds(s.totalR.toFixed(2)))
-    + row(t('stAvgRRow'), ds(s.avgR.toFixed(2)))
+    + row(t('stAvgRRow'), s.avgRR === null ? '\u2014' : ds(s.avgRR.toFixed(2)))
     + row(t('stProfitFactor'), ds(fmtPf(s.pf)))
     + row(t('stMaxDDRow'), fmtUsdId(s.drawdown.usd) + ' (' + ds(s.drawdown.pct.toFixed(2)) + '%)')
     + row(t('stRecovery'), ds(fmtRf(s.recovery)))
     + row(t('stStreakWinLong'), String(s.streaks.longestWin))
     + row(t('stStreakLoseLong'), String(s.streaks.longestLose))
     + row(t('stHoldAvgRow'), fmtHold(s.avgHold))
-    + row(t('stTotalPoints'), fmtPointsSigned(s.totalPoints))
-    + `</div>`;
+    + row(t('stTotalPoints'), fmtPointsSigned(s.totalPoints));
 }
 function statsSectionHtml(s, titleKey, subKey = null) {
-  return `<h2 style="font-size:16px; margin: 18px 0 10px;">${esc(t(titleKey))}</h2>`
+  return `<div class="subcard stat-table"><h3>${esc(t(titleKey))}</h3>`
     + (subKey ? `<p class="sub">${esc(t(subKey))}</p>` : '')
-    + (s.closed === 0 ? `<div class="empty"><strong>${esc(t('stNoTrades'))}</strong></div>` : statsTableHtml(s));
+    + (s.closed === 0 ? `<div class="empty"><strong>${esc(t('stNoTrades'))}</strong></div>` : statsTableHtml(s))
+    + `</div>`;
 }
 export function fmtDateShort(iso) {
   try {
@@ -4137,7 +4106,7 @@ function renderSearchList() {
     // B1-11a: prototipe — trader tanpa R (null) LOLOS filter R:R minimal
     // (null < 1,5 bernilai false); hanya R yang ada dan di bawah batas
     // yang disaring keluar.
-    if (Number(f.rrMin) > 0 && st.rr !== null && st.rr !== undefined && st.rr < Number(f.rrMin)) return false;
+    if (Number(f.rrMin) > 0 && st.avgRR !== null && st.avgRR !== undefined && st.avgRR < Number(f.rrMin)) return false;
     if (Number(f.pfMin) > 0) {
       if (st.pf === null || st.pf === undefined) { pfHidden++; return false; }
       if (st.pf < Number(f.pfMin)) return false;
@@ -4571,11 +4540,17 @@ function renderTraderProfileBody(traderId) {
   const sigs = S.traderSignals.filter((s) => s.trader_id === traderId);
   if (S.traderProfileTab === 'profil') {
     const st = statsForTrader(traderId);
-    box.innerHTML = (st.closed === 0 ? `<div class="empty"><strong>${esc(t('stNoTrades'))}</strong></div>` : '')
-      + statsGridHtml(st)
+    // R101-fix7: susun seperti Profil Ruang Kerja - .cols: kiri grafik +
+    // per bulan + per pair, kanan tabel "Statistik Saya" 12 baris.
+    // Cek empty ganda dihapus: statsSectionHtml sudah menampilkan empty
+    // state sendiri di dalam kartu saat closed === 0.
+    box.innerHTML = `<div class="cols"><div>`
       + chartCardHtml(st, 'profile')
       + monthTableHtml(st.months, 'profile')
-      + pairTableHtml(st, 'stPairSubAbove');
+      + pairTableHtml(st, 'stPairSubAbove')
+      + `</div><div>`
+      + statsSectionHtml(st, 'officeStatsTitle', null)
+      + `</div></div>`;
     bindMonthYear('profile', () => renderTraderProfileBody(traderId));
     bindChartYear('profile', () => renderTraderProfileBody(traderId), chartYearPoints(st));
     updateBoardScrollHints(box);
@@ -4664,8 +4639,10 @@ function balanceCardHtml() {
   // Kotak syarat seperti prototipe: label + pill, bilah, lalu detail
   // (angka acuan + "kurang $X"). Nilai i18n mengandung <span class="mono">
   // sehingga detail dirender mentah (tanpa esc) — isinya angka/format aman.
+  // R101-fix7: pill syarat kini IKON saja (terpenuhi = centang, belum =
+  // silang); teks hanya di aria-label agar tetap terbaca pembaca layar.
   const condBox = (met, label, detail, pct) => `<div class="cond">
-      <div class="cond-head"><span>${esc(label)}</span><span class="stchip ${met ? 'ok' : 'no'}">${esc(met ? t('balCondMet') : t('balCondUnmet'))}</span></div>
+      <div class="cond-head"><span>${esc(label)}</span><span class="stchip ${met ? 'ok' : 'no'} icon" aria-label="${esc(t(met ? 'balCondMet' : 'balCondUnmet'))}">${met ? ICONS.check : ICONS.x}</span></div>
       <div class="progress"><div class="track"><div class="fill" style="width:${pct.toFixed(0)}%"></div></div></div>
       <div class="cval">${detail}</div>
     </div>`;
@@ -5330,10 +5307,11 @@ function renderOfficeTraderTab(editing = null) {
     const rIsDemo = !!S.trader?.is_demo;
     const rCanReset = !rInCd && (rIsDemo || !rLast || (rNext && Date.now() >= rNext.getTime()));
     const rNextTxt = rCanReset ? t('resetNow') : (rNext ? fmtDate(rNext.toISOString()) : t('resetNow'));
-    // R101-fix6: Kiri: identitas (tanpa judul h2 - butir 1), grafik,
-    // per bulan, per pair (butir 3 - pindah dari bawah .cols ke kolom
-    // kiri). Kanan (rail): kartu Saldo simulasi akun, tabel Statistik
-    // Saya, Langganan, Reset. Per pair lebar mengikuti kolom kiri.
+    // R101-fix7: Kanan (rail): kartu Saldo, tabel Statistik Saya (judul
+    // h3 DI DALAM kartu), Langganan (judul h3 DI DALAM kartu .subcard),
+    // Reset. Judul Statistik Saya + Langganan dulu h2 telanjang di luar
+    // kartu; user minta masuk ke dalam kolomnya seperti judul Profit
+    // Per Month / Statistik per pair yang di dalam .chart-card.
     box.innerHTML = `<div class="cols"><div>`
       + traderIdentityCardHtml()
       + chartCardHtml(st, 'office')
@@ -5342,8 +5320,8 @@ function renderOfficeTraderTab(editing = null) {
       + `</div><div>`
       + balanceCardHtml()
       + statsSectionHtml(st, 'officeStatsTitle', null)
-      + `<h2 style="font-size:16px; margin: 18px 0 10px;">${esc(t('officeTraderTabSubs'))}</h2>`
-      + `<div class="empty"><strong>${esc(t('officeSubsEmpty'))}</strong>${esc(t('officeSubsNote'))}</div>`
+      + `<div class="subcard"><h3>${esc(t('officeTraderTabSubs'))}</h3>`
+      + `<div class="empty"><strong>${esc(t('officeSubsEmpty'))}</strong>${esc(t('officeSubsNote'))}</div></div>`
       + `<div class="subcard" style="margin-top:14px;">
           <h3>${esc(t('resetTitle'))}</h3>
           <p>${esc(t('resetDesc'))}</p>
