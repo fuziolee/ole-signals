@@ -10,21 +10,22 @@
 /* Arah Profesional Modern (final, navy + biru langit). :root = tema GELAP;
    tema TERANG didefinisikan di [data-theme="light"] di bawah (Ronde 15 #6).
    "auto" mengikuti OS lewat @media (prefers-color-scheme). */
+/* R100: palet gelap preview (hitam #060607, kartu #101013, aksen #2B8AEB). */
 :root {
-  --bg: #0A1128;
-  --panel: #111A2E;
-  --panel-2: #141F38;
-  --panel-3: #0D1526;
-  --ink: #FFFFFF;
-  --muted: #CBD5E1;
-  --muted-2: #94A3B8;
-  --line: #1E2A44;
-  --line-2: #2A3A5F;
+  --bg: #060607;
+  --panel: #101013;
+  --panel-2: #16161A;
+  --panel-3: #0C0C0F;
+  --ink: #F2F2F4;
+  --muted: #A1A1AA;
+  --muted-2: #71717A;
+  --line: #232328;
+  --line-2: #2E2E35;
   --skel-shine: rgba(255, 255, 255, .09);
-  --teal: #38BDF8;
-  --teal-hover: #0EA5E9;
-  --teal-ink: #07304A;
-  --teal-soft: rgba(56, 189, 248, .14);
+  --teal: #2B8AEB;
+  --teal-hover: #1D6FD1;
+  --teal-ink: #FFFFFF;
+  --teal-soft: rgba(43, 138, 235, .14);
   --buy: #00E676;
   --buy-bg: rgba(16, 185, 129, .12);
   --sell: #FF1744;
@@ -40,23 +41,23 @@
   --tp-bg: rgba(0, 230, 118, .20);
   --tp-text: #00E676;
   /* Permukaan yang tadinya hardcode gelap — kini variabel per tema. */
-  --header-bg: rgba(10, 17, 40, .92);
+  --header-bg: rgba(6, 6, 7, .92);
   --nav-bg: #000000;
-  --share-grad-1: #16264A;
-  --share-grad-2: #0D1526;
-  --bal-grad-1: #152242;
-  --bal-grad-2: #111A2E;
-  --hero-grad-1: #1E3A5F;
-  --hero-grad-2: #13233F;
-  --hero-grad-3: #0A1128;
+  --share-grad-1: #101013;
+  --share-grad-2: #0C0C0F;
+  --bal-grad-1: #101013;
+  --bal-grad-2: #0C0C0F;
+  --hero-grad-1: #101013;
+  --hero-grad-2: #0C0C0F;
+  --hero-grad-3: #060607;
   --hero-ink: #FFFFFF;
   --hero-btn-bg: rgba(255, 255, 255, .9);
   --hero-btn-ink: #0B1220;
   --hero-btn-border: transparent;
   --hero-btn-bg-dis: rgba(255, 255, 255, .45);
   --hero-btn-ink-dis: rgba(255, 255, 255, .85);
-  --shadow: 0 1px 2px rgba(0, 0, 0, .35), 0 14px 32px -16px rgba(0, 0, 0, .5);
-  --shadow-press: 0 2px 4px rgba(0, 0, 0, .4), 0 18px 40px -14px rgba(0, 0, 0, .55);
+  --shadow: 0 1px 2px rgba(0, 0, 0, .55), 0 14px 32px -16px rgba(0, 0, 0, .65);
+  --shadow-press: 0 2px 4px rgba(0, 0, 0, .6), 0 18px 40px -14px rgba(0, 0, 0, .7);
   --radius: 22px;
   --radius-sm: 14px;
   --radius-lg: 24px;
@@ -64,11 +65,11 @@
      pil hitam melayang. */
   /* Ronde 22: cangkang aplikasi (halaman abu-abu, kartu putih, panel
      kanan abu-abu) + analog gelapnya. */
-  --page: #060A18;
-  --shell: #0A1128;
-  --aside-bg: #0E1830;
+  --page: #060607;
+  --shell: #0A0A0C;
+  --aside-bg: #101013;
   --shell-shadow: 0 24px 60px rgba(0, 0, 0, .5), 0 4px 16px rgba(0, 0, 0, .35);
-  --chip-on-ink: #BAE6FD;
+  --chip-on-ink: #BFDBFE;
   --side-bg: #000000;
   --side-ink: #9CA3AF;
   --side-active-bg: rgba(255, 255, 255, .12);
@@ -231,7 +232,7 @@ details.more summary span svg { width: 16px; height: 16px; display: block; }
 /* Ronde 22: cangkang aplikasi — kartu putih radius 30px di halaman
    abu-abu #E8E8EB, bayangan besar (lihat blok RONDE 22 di akhir file
    untuk grid 250px / 1fr / 322px + scroll kolom mandiri). */
-.app { max-width: 1280px; margin: 26px auto; padding: 0; background: var(--shell); border-radius: 30px; box-shadow: var(--shell-shadow); overflow: hidden; }
+.app { max-width: 1720px; margin: 26px auto; padding: 0; background: var(--shell); border-radius: 30px; box-shadow: var(--shell-shadow); overflow: hidden; }
 .app.auth-wrap, .app#verify-view { display: block; max-width: 420px; min-height: 0; height: auto; overflow: visible; padding: 28px 24px 32px; margin: 26px auto; }
 main { min-width: 0; }
 .app-header {
@@ -339,6 +340,11 @@ h1 { font-size: 30px; font-weight: 800; letter-spacing: -.03em; margin: 2px 0 4p
 }
 .dir-toggle button[aria-pressed="true"].buy { background: var(--buy); border-color: var(--buy); color: #fff; }
 .dir-toggle button[aria-pressed="true"].sell { background: var(--sell); border-color: var(--sell); color: #fff; }
+/* R100-fix (laporan user 2026-12-01 07:48 WIB): tombol Stop/Limit tidak
+   punya class .buy/.sell, jadi aturan di atas tidak pernah kena mereka.
+   aria-pressed berubah tapi tampilan tetap sama, kelihatan seperti mati.
+   Aturan umum ini memberi mereka gaya aktif yang sama seperti .seg. */
+.dir-toggle button[aria-pressed="true"] { background: var(--teal); border-color: var(--teal); color: var(--teal-ink); }
 
 /* ---- kartu sinyal ---- */
 .sig, .tcard, .board-card, .stat-cell { transition: transform .2s ease, box-shadow .2s ease, border-color .2s ease; }
@@ -468,6 +474,45 @@ h1 { font-size: 30px; font-weight: 800; letter-spacing: -.03em; margin: 2px 0 4p
   #home-list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   /* R39: feed sinyal 2 kolom di web. */
   .feed-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
+/* ---- Ronde 100: Beranda gaya web lebar (strip statistik + kolom feed
+   + rel kanan), mengikuti preview pratinjau-web-ole-signals. Rel
+   berdampingan hanya di viewport sangat lebar (>=1680px): di 1366px kartu
+   feed akan tinggal ~294px, di bawah batas ukur R40 (374,5px); di bawah
+   1680px rel menumpuk di bawah feed. ---- */
+.home-stats { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; margin: 14px 0 16px; }
+.home-stat { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 12px 14px; min-width: 0; }
+.home-stat small { display: block; font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; }
+.home-stat b { display: block; font-size: 19px; font-weight: 800; letter-spacing: -.02em; margin-top: 2px; overflow-wrap: anywhere; }
+.home-cols { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; align-items: start; }
+.home-main { min-width: 0; }
+.home-rail { display: flex; flex-direction: column; gap: 20px; min-width: 0; }
+.rail-panel { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 16px; }
+.rail-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-bottom: 12px; }
+.rail-head h2 { font-size: 16px; font-weight: 800; letter-spacing: -.02em; margin: 0; }
+.rail-head .guidelink { padding-top: 0; font-size: 13px; }
+/* Rel memakai kartu Peringkat apa adanya (1 kolom, R39b); kartu saldo
+   tanpa bingkai ganda di dalam panel. Baris atas kartu Peringkat boleh
+   membungkus di rel 372px: tanpa wrap, lencana level (nowrap) menimpa
+   nama trader (F-01). Nama diberi min-width supaya lencana terpaksa
+   turun baris, plus ellipsis sebagai pengaman nama panjang. */
+.home-rail .board-top { flex-wrap: wrap; }
+/* !important: wrapper nama membawa inline min-width:0 (boardCardHtml)
+   yang mengalahkan aturan stylesheet; tanpa ini nama terpotong ellipsis
+   dan lencana tetap menimpa. min-width 180px memaksa lencana turun baris. */
+.home-rail .board-top > div { min-width: 180px !important; overflow: hidden; }
+.home-rail .board-top > div > div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.home-rail .balance-card { border: 0; padding: 0; background: transparent; box-shadow: none; margin-bottom: 0; }
+.home-rail .conds { grid-template-columns: 1fr; }
+.home-rail .notif-item { border-top: 0; border-bottom: 1px solid var(--line); padding: 10px 2px; }
+.home-rail .notif-item:last-child { border-bottom: 0; }
+@media (min-width: 1680px) {
+  .home-cols { grid-template-columns: minmax(0, 1fr) 372px; }
+}
+@media (max-width: 899px) {
+  .home-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .home-stat:last-child { grid-column: 1 / -1; }
 }
 
 /* ---- overlay detail ---- */
