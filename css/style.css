@@ -238,10 +238,16 @@ main { flex: 1; min-width: 0; }
 /* R101: kolom berdampingan ala Gemini - 1fr + 380px, menumpuk hanya di
    bawah 1180px (koreksi R100: breakpoint 1680px menjatuhkan rel di 1366px). */
 .cols { display: grid; grid-template-columns: minmax(0, 1fr) 380px; gap: 22px; align-items: start; }
+/* R101-fix5: Dompet saja - rail kanan 460px (Riwayat kiri menyempit
+   ~80px di 1366, wal-hero lebih lega). Modifier di media query di
+   bawah WAJIB ada: .cols.cols-wallet (0,2,0) mengalahkan .cols (0,1,0)
+   di media query 1180px bila tidak ikut ditimpa. */
+.cols.cols-wallet { grid-template-columns: minmax(0, 1fr) 460px; }
 .cols > div { min-width: 0; }
 .cols > div > * { margin-bottom: 22px; }
 .cols > div > *:last-child { margin-bottom: 0; }
 @media (max-width: 1180px) { .cols { grid-template-columns: minmax(0, 1fr); } }
+@media (max-width: 1180px) { .cols.cols-wallet { grid-template-columns: minmax(0, 1fr); } }
 .app-header {
   position: sticky; top: 0; z-index: 30;
   background: var(--header-bg); padding: 14px 0 10px;
