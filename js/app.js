@@ -5551,7 +5551,7 @@ function renderOfficeFollowerTab() {
     return;
   }
   // R102-fix2: branch 'copies' DIHAPUS - daftar salinan aktif pindah
-  // ke cabang Sinyal di bawah (seksi di bawah feed, non-HISTORY).
+  // ke cabang Sinyal (seksi di ATAS, non-HISTORY; R102-fix3).
   // R39: tab Sinyal (default) — sinyal terbuka dari trader yang diikuti
   // (chip Semua/Pending/Aktif) + Riwayat salinan selesai (chip Riwayat +
   // filter tanggal). Persis bagian Sinyal lama, hanya menjadi tab sendiri.
@@ -5569,7 +5569,30 @@ function renderOfficeFollowerTab() {
   const doneSigs = doneCopies.map((x) => x.sig);
   const fchip = (val, label, n) => `<button class="chip" type="button" data-ffilter="${val}" aria-pressed="${f === val}">${esc(label)}${n !== undefined ? ` (${n})` : ''}</button>`;
   const filtersHtml = `<div class="pfilters">${fchip('ALL', t('pfAll', { n: openSigs.length }))}${fchip('PENDING', t('pfPending'))}${fchip('AKTIF', t('pfActive'))}<button class="chip hist-tab" type="button" data-ffilter="HISTORY" aria-pressed="${f === 'HISTORY'}">${esc(t('tabHistory'))} (${doneSigs.length})</button></div>`;
-  let html = `<h2 style="font-size:16px; margin: 6px 0 10px;">${esc(t('officeFollowSignals'))}</h2>`;
+  // R102-fix3: seksi Salinan aktif di ATAS (perintah user 2026-12-01
+  // 23:57 WIB) - di atas h2 "Sinyal dari trader yang kamu ikuti".
+  // Isi VERBATIM dari tab copies lama: hanya PENDING/AKTIF; Riwayat
+  // tetap tampilan chip HISTORY. H2 seksi kembali ke 6px 0 10px
+  // (elemen pertama, seperti saat masih jadi tab sendiri).
+  // Tanpa bind tambahan: bindSignalCards di bawah sudah memanggil
+  // bindFollowSubscribe (tombol Langganan baris terkunci), dan
+  // bindJournalRows mengikat tombol batal (data-uncopy) + Detail.
+  let html = '';
+  if (f !== 'HISTORY') {
+    const activeCopies = S.myCopies
+      .map((c) => ({ sig: one(c.signals) || c.signal_snapshot, copyId: c.id, copyCreatedAt: c.created_at }))
+      .filter((x) => x.sig && (x.sig.status === 'PENDING' || x.sig.status === 'AKTIF'));
+    html += `<h2 style="font-size:16px; margin: 6px 0 10px;">${esc(t('officeActiveCopies'))} (${activeCopies.length})</h2>`
+      + (activeCopies.length
+        ? `<div class="hist journal-scroll" tabindex="0">` + activeCopies.map((x) => journalRowHtml(x.sig, { showTrader: true, isCopy: true, copyId: x.copyId, copyCreatedAt: x.copyCreatedAt })).join('') + `</div>`
+        : `<div class="empty"><strong>${S.myCopies.length === 0 ? t('jrnlEmpty') : t('jrnlNoActive')}</strong></div>`);
+  }
+  // H2 Sinyal: margin atas 22px (ritme pemisah seksi) bila seksi
+  // tampil di atasnya, 6px bila HISTORY (tanpa seksi, h2 jadi elemen
+  // pertama). .hist/.empty tidak punya margin bawah, jadi tanpa 22px
+  // ini daftar salinan menempel ke h2 Sinyal.
+  const sigH2Top = f !== 'HISTORY' ? '22px' : '6px';
+  html += `<h2 style="font-size:16px; margin: ${sigH2Top} 0 10px;">${esc(t('officeFollowSignals'))}</h2>`;
   html += filtersHtml;
   if (f === 'HISTORY') {
     // B2-03: baris terpisah — chip "Semua" + Filter tanggal (seperti
@@ -5590,22 +5613,6 @@ function renderOfficeFollowerTab() {
       // Ronde 15 (#4): daftar sinyal diikuti sebagai grid 2 kolom di web.
       html += `<div class="feed-grid">` + shown.map(signalCardHtml).join('') + `</div>`;
     }
-  }
-  // R102-fix2: seksi Salinan aktif pindah ke tab Sinyal (di bawah feed,
-  // hanya tampilan non-HISTORY). Isi VERBATIM dari tab copies lama:
-  // hanya PENDING/AKTIF; Riwayat tetap tampilan chip HISTORY. H2 margin
-  // atas 22px (ritme seksi) karena .feed-grid tidak punya margin bawah.
-  // Tanpa bind tambahan: bindSignalCards di bawah sudah memanggil
-  // bindFollowSubscribe (tombol Langganan baris terkunci), dan
-  // bindJournalRows mengikat tombol batal (data-uncopy) + Detail.
-  if (f !== 'HISTORY') {
-    const activeCopies = S.myCopies
-      .map((c) => ({ sig: one(c.signals) || c.signal_snapshot, copyId: c.id, copyCreatedAt: c.created_at }))
-      .filter((x) => x.sig && (x.sig.status === 'PENDING' || x.sig.status === 'AKTIF'));
-    html += `<h2 style="font-size:16px; margin: 22px 0 10px;">${esc(t('officeActiveCopies'))} (${activeCopies.length})</h2>`
-      + (activeCopies.length
-        ? `<div class="hist journal-scroll" tabindex="0">` + activeCopies.map((x) => journalRowHtml(x.sig, { showTrader: true, isCopy: true, copyId: x.copyId, copyCreatedAt: x.copyCreatedAt })).join('') + `</div>`
-        : `<div class="empty"><strong>${S.myCopies.length === 0 ? t('jrnlEmpty') : t('jrnlNoActive')}</strong></div>`);
   }
   box.innerHTML = html;
   $$('[data-ffilter]', box).forEach((b) => {
