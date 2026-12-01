@@ -238,11 +238,12 @@ main { flex: 1; min-width: 0; }
 /* R101: kolom berdampingan ala Gemini - 1fr + 380px, menumpuk hanya di
    bawah 1180px (koreksi R100: breakpoint 1680px menjatuhkan rel di 1366px). */
 .cols { display: grid; grid-template-columns: minmax(0, 1fr) 380px; gap: 22px; align-items: start; }
-/* R101-fix5: Dompet saja - rail kanan 460px (Riwayat kiri menyempit
-   ~80px di 1366, wal-hero lebih lega). Modifier di media query di
-   bawah WAJIB ada: .cols.cols-wallet (0,2,0) mengalahkan .cols (0,1,0)
-   di media query 1180px bila tidak ikut ditimpa. */
-.cols.cols-wallet { grid-template-columns: minmax(0, 1fr) 460px; }
+/* R101-fix6 butir 5: Dompet saja - rail kanan 540px (dari 460px fix5;
+   Riwayat kiri jadi ~504px di 1366, wal-hero lebih lega lagi).
+   Modifier di media query di bawah WAJIB ada: .cols.cols-wallet (0,2,0)
+   mengalahkan .cols (0,1,0) di media query 1180px bila tidak ikut
+   ditimpa. */
+.cols.cols-wallet { grid-template-columns: minmax(0, 1fr) 540px; }
 .cols > div { min-width: 0; }
 .cols > div > * { margin-bottom: 22px; }
 .cols > div > *:last-child { margin-bottom: 0; }
@@ -681,6 +682,10 @@ table.lvltable td.lvlcell { font-weight: 700; color: var(--muted); white-space: 
 .feed-filters .sep { width: 1px; height: 24px; background: var(--line); margin: 0 2px; }
 /* Grid kotak syarat level (prototipe): 2 kolom; 1 kolom di layar sempit. */
 .conds { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 10px; }
+/* R101-fix6 butir 4: syarat naik/turun di kartu Saldo bertumpuk vertikal
+   (1 kolom), bukan 2 kolom berdampingan. Scoped ke .balance-card:
+   .conds hanya dipakai di balanceCardHtml, jadi view lain tidak kena. */
+.balance-card .conds { grid-template-columns: 1fr; }
 .cond-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; flex-wrap: wrap; }
 .cond .cval { font-size: 12.5px; color: var(--muted); margin-top: 6px; }
 /* Catatan floating di bawah grid statistik Jurnal. */
