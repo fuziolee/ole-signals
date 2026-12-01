@@ -764,6 +764,31 @@ table.board td.num, table.board th.num { text-align: right; }
 .narrow-card { max-width: 520px; margin-left: auto; margin-right: auto; }
 .subcard h3 { font-size: 15.5px; margin: 10px 0 6px; }
 .subcard p { color: var(--muted); font-size: 13.5px; margin: 0 0 10px; }
+/* R102: sub-tab Binance - kartu referral + Hubungkan Binance. */
+.bin-kicker { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); margin: 10px 0 2px; }
+.bin-reg .btn.primary { text-decoration: none; margin-bottom: 4px; }
+.bin-reg .note { margin-bottom: 10px; }
+.dir-toggle button span { display: block; font-size: 11px; font-weight: 400; margin-top: 2px; }
+.dir-toggle button:disabled { opacity: .55; cursor: not-allowed; }
+.bin-soon { display: inline-block; font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 999px; background: var(--panel-2); margin-top: 6px; }
+.bin-secret-row { display: flex; gap: 8px; align-items: stretch; }
+.bin-secret-row input { flex: 1; min-width: 0; }
+.bin-secret-row .btn { flex: none; }
+.bin-perm { margin: 14px 0; }
+.bin-perm-title { font-size: 13px; font-weight: 700; margin-bottom: 4px; }
+.bin-perm-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 0; border-top: 1px solid var(--line); }
+.bin-perm-row > div { min-width: 0; }
+.bin-perm-row b { display: block; font-size: 13.5px; }
+.bin-perm-row span { display: block; font-size: 12px; color: var(--muted); margin-top: 1px; }
+.bin-pill { flex: none; font-size: 12px; font-weight: 700; padding: 3px 9px; border-radius: 999px; background: var(--panel-2); color: var(--muted); white-space: nowrap; }
+.bin-pill.on { background: color-mix(in srgb, var(--buy) 15%, transparent); color: var(--buy); }
+.bin-pill.off { background: color-mix(in srgb, var(--sell) 12%, transparent); color: var(--sell-text); }
+.bin-result { margin-top: 10px; }
+.bin-result-err { font-size: 13px; color: var(--sell-text); }
+.bin-result-err b, .bin-result-err span { display: block; }
+.bin-safety { margin: 12px 0 10px; font-size: 12.5px; color: var(--muted); }
+.bin-safety b { display: block; color: var(--ink); margin-bottom: 2px; }
+.bin-safety span { display: block; }
 .menurow {
   appearance: none; background: none; border: 0; width: 100%;
   display: flex; align-items: center; gap: 10px; padding: 13px 0;
