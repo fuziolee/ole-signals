@@ -3667,7 +3667,8 @@ function statsTableHtml(s) {
     + row(t('stTotalSignals'), String(s.totalSignals))
     + row(t('stWinRate'), ds(s.wr.toFixed(1)) + '%')
     + row(t('stProfitNet'), fmtUsdId(s.totalUSD))
-    + row(t('stTotalRAvg'), ds(s.totalR.toFixed(2)) + ' / ' + ds(s.avgR.toFixed(2)))
+    + row(t('stTotalRRow'), ds(s.totalR.toFixed(2)))
+    + row(t('stAvgRRow'), ds(s.avgR.toFixed(2)))
     + row(t('stProfitFactor'), ds(fmtPf(s.pf)))
     + row(t('stMaxDDRow'), fmtUsdId(s.drawdown.usd) + ' (' + ds(s.drawdown.pct.toFixed(2)) + '%)')
     + row(t('stRecovery'), ds(fmtRf(s.recovery)))
@@ -5329,20 +5330,21 @@ function renderOfficeTraderTab(editing = null) {
     const rIsDemo = !!S.trader?.is_demo;
     const rCanReset = !rInCd && (rIsDemo || !rLast || (rNext && Date.now() >= rNext.getTime()));
     const rNextTxt = rCanReset ? t('resetNow') : (rNext ? fmtDate(rNext.toISOString()) : t('resetNow'));
-    // R101-fix4: kembali ke samping (.cols R101: 1fr + 380px).
-    // Kiri: identitas, saldo, grafik, per bulan. Kanan: tabel
-    // Statistik Saya, Reset, Langganan. Per pair lebar penuh di
-    // bawah .cols. Beda dari fix2: rail berisi TABEL 11 baris
-    // (label/nilai flex, muat di 380px), bukan GRID 16 sel.
+    // R101-fix5 (tambahan 5+6): Kiri: identitas, grafik, per bulan.
+    // Kanan (rail): kartu Saldo simulasi akun, tabel Statistik Saya,
+    // Langganan, Reset. Per pair lebar penuh di bawah .cols.
+    // Kartu Saldo DIPINDAH dari kiri ke puncak kanan (bukan salinan);
+    // Langganan di atas Reset (tukar urutan, bukan salinan).
     box.innerHTML = `<div class="cols"><div>`
       + `<h2 style="font-size:16px; margin: 18px 0 10px;">${esc(t('officeIdentityTitle'))}</h2>`
-      + `<p class="sub">${esc(t('officeIdentitySub'))}</p>`
       + traderIdentityCardHtml()
-      + balanceCardHtml()
       + chartCardHtml(st, 'office')
       + monthTableHtml(st.months, 'office')
       + `</div><div>`
+      + balanceCardHtml()
       + statsSectionHtml(st, 'officeStatsTitle', null)
+      + `<h2 style="font-size:16px; margin: 18px 0 10px;">${esc(t('officeTraderTabSubs'))}</h2>`
+      + `<div class="empty"><strong>${esc(t('officeSubsEmpty'))}</strong>${esc(t('officeSubsNote'))}</div>`
       + `<div class="subcard" style="margin-top:14px;">
           <h3>${esc(t('resetTitle'))}</h3>
           <p>${esc(t('resetDesc'))}</p>
@@ -5353,8 +5355,6 @@ function renderOfficeTraderTab(editing = null) {
           <div style="margin-top:12px;"><button class="btn primary compact" type="button" id="reset-btn"${rCanReset ? '' : ' disabled'}>${esc(t('resetBtn'))}</button></div>
           ${(!rCanReset && !rInCd) ? `<p class="note">${esc(t('resetNotYet'))}</p>` : ''}
         </div>`
-      + `<h2 style="font-size:16px; margin: 18px 0 10px;">${esc(t('officeTraderTabSubs'))}</h2>`
-      + `<div class="empty"><strong>${esc(t('officeSubsEmpty'))}</strong>${esc(t('officeSubsNote'))}</div>`
       + `</div></div>`
       + pairTableHtml(st);
     bindPhotoInput('trader-photo-input', 'trader');
@@ -6380,7 +6380,10 @@ function renderWallet() {
   const emptyKey = tab === 'subs' ? 'walletSubsEmpty' : (range === 'CUSTOM' ? 'histEmptyRange' : 'histEmptyMonth');
   // R101: susunan .cols Gemini - kiri Riwayat (panel), kanan Tarik Dana
   // (wal-hero sebagai panel). Isi dan urutan data tidak berubah.
-  body.innerHTML = `<div class="cols"><div class="card">`
+  // R101-fix5: modifier cols-wallet - rail kanan 460px (bukan 380px),
+  // Riwayat kiri menyempit ~80px di 1366; di bawah 1180px tetap
+  // menumpuk satu kolom seperti .cols biasa.
+  body.innerHTML = `<div class="cols cols-wallet"><div class="card">`
     + `<div class="subtabs" role="tablist" aria-label="${esc(t('walletTitle'))}">`
     + `<button type="button" class="subtab" role="tab" data-waltab="tx" aria-selected="${tab === 'tx'}">${esc(t('walletHistTx'))}</button>`
     + `<button type="button" class="subtab" role="tab" data-waltab="subs" aria-selected="${tab === 'subs'}">${esc(t('walletHistSubs'))}</button></div>`
