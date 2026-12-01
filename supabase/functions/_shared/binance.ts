@@ -105,3 +105,92 @@ export function checkBand(
   }
   return { ok: true };
 }
+
+// ---------------------------------------------------------------------------
+// R102 - endpoint SIGNED (butuh API key + secret). Dipakai Edge Function
+// binance-connect (verifikasi akun + leverageBracket). Fungsi murni:
+// WebCrypto saja (jalan di Deno dan di Node >= 19), tanpa import
+// Deno/Supabase - bisa dites langsung dengan Node (type stripping).
+// ---------------------------------------------------------------------------
+
+/**
+ * Tanda tangani query string Binance (HMAC-SHA256, hex lowercase).
+ * queryString = "timestamp=...&recvWindow=..." TANPA parameter
+ * signature (signature dihitung dari string itu, lalu ditempel).
+ */
+export async function signBinance(
+  secret: string,
+  queryString: string,
+): Promise<string> {
+  const key = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(secret),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
+  const sig = await crypto.subtle.sign(
+    "HMAC",
+    key,
+    new TextEncoder().encode(queryString),
+  );
+  return [...new Uint8Array(sig)]
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+}
+
+/** Satu bracket leverageBracket: {bracket, initialLeverage, ...}. */
+export type LeverageBracket = {
+  bracket: number;
+  initialLeverage: number;
+  notionalCap: number;
+};
+
+/** Hasil parse leverageBracket: maks per symbol + symbol yang rusak. */
+export type ParsedLeverage =
+  | { ok: true; bySymbol: Record<string, number>; invalid: string[] }
+  | { ok: false; error: string };
+
+/**
+ * Bracket pertama (notionalCap terkecil) per symbol: initialLeverage
+ * tertinggi, berlaku untuk notional kecil. Notional kita kecil
+ * (min $5-50, posisi follower wajar di bawah batas tier pertama),
+ * jadi ini maks yang benar untuk form. Bila suatu hari notional
+ * besar melewati tier pertama, cap ini terlalu longgar - dicatat
+ * sebagai batasan R102, bukan disembunyikan.
+ */
+export function topTierMaxLeverage(
+  brackets: unknown,
+): number | null {
+  if (!Array.isArray(brackets) || brackets.length === 0) return null;
+  const first = brackets[0] as Record<string, unknown>;
+  if (!first || typeof first !== "object") return null;
+  const lev = Number(first.initialLeverage);
+  return Number.isInteger(lev) && lev >= 1 && lev <= 1000 ? lev : null;
+}
+
+/**
+ * Parse respons GET /fapi/v1/leverageBracket (array per symbol).
+ * Bentuk: [{symbol, brackets: [{bracket, initialLeverage,
+ * notionalCap, ...}, ...]}, ...]. Symbol yang bracket-nya tidak
+ * valid dilewati dan dicatat di `invalid` (bukan gagal total).
+ */
+export function parseLeverageBracket(data: unknown): ParsedLeverage {
+  if (!Array.isArray(data)) {
+    return { ok: false, error: "respons leverageBracket bukan array" };
+  }
+  const bySymbol: Record<string, number> = {};
+  const invalid: string[] = [];
+  for (const row of data) {
+    if (!row || typeof row !== "object") continue;
+    const r = row as Record<string, unknown>;
+    if (typeof r.symbol !== "string") continue;
+    const max = topTierMaxLeverage(r.brackets);
+    if (max === null) {
+      invalid.push(r.symbol);
+      continue;
+    }
+    bySymbol[r.symbol] = max;
+  }
+  return { ok: true, bySymbol, invalid };
+}
