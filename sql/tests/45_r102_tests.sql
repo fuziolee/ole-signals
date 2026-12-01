@@ -334,11 +334,16 @@ end $$;
 
 -- ============================================================================
 -- M - cek 7c2 maks leverage (create + update).
--- Angka: BTC mark 59300. Entry 59000, SL 58705 (slFrac 0,005),
--- TP 59590 (RR 2,0), notional 100, risiko $0,50. Limit BUY
+-- Angka: BTC mark 59300. Entry 59000, SL 58823 (slFrac 0,003),
+-- TP 59590 (RR 3,33), notional 100, risiko $0,30. Limit BUY
 -- (entry < mark). Jarak entry-mark 300 = ~185 poin >= 20.
--- ETH mark 1641. Entry 1630, SL 1621,85 (slFrac 0,005),
--- TP 1646,30 (RR 2,0), notional 20, risiko $0,10.
+-- ETH mark 1641. Entry 1630, SL 1625,11 (slFrac 0,003),
+-- TP 1646,30 (RR 3,33), notional 20, risiko $0,06.
+-- CATATAN R102-fix: SL dulu 0,5% (58705 / 1621,85). Guard baru
+-- 1/(slFrac+0,004) memberi maks 111x pada SL 0,5%, sehingga 125x/126x
+-- kena 'leverage' duluan dan cek maxleverage tidak terjangkau.
+-- SL dipersempit ke 0,3% (maks guard 142x) agar maks 125x tetap
+-- teruji; batas SL 0,5% diuji di tests/46 G-04/G-05/G-08.
 -- ============================================================================
 do $$
 declare
@@ -348,7 +353,7 @@ declare
 begin
   -- M-01: BTC 126x > max 125 -> 'maxleverage' (create).
   v_res := pg_temp.post('d4500000-0000-0000-0000-000000000001', 'BTCUSDT', 'BUY',
-    59000, 58705, 59590, 100, 126, 'limit');
+    59000, 58823, 59590, 100, 126, 'limit');
   perform pg_temp.check('R102-M-01', v_res ->> 'ok' = 'false'
     and v_res ->> 'code' = 'maxleverage'
     and v_res ->> 'message' like '%BTCUSDT 125x%',
@@ -356,14 +361,14 @@ begin
 
   -- M-02: BTC 125x = maks persis -> lolos cek itu (PENDING dibuat).
   v_res := pg_temp.post('d4500000-0000-0000-0000-000000000001', 'BTCUSDT', 'BUY',
-    59000, 58705, 59590, 100, 125, 'limit');
+    59000, 58823, 59590, 100, 125, 'limit');
   perform pg_temp.check('R102-M-02', v_res ->> 'ok' = 'true',
     'BTC 125x -> ' || v_res::text);
   v_id := (v_res -> 'signal' ->> 'id')::uuid;
 
   -- M-03: ETH max NULL -> 126x lolos (fail-open).
   v_res := pg_temp.post('d4500000-0000-0000-0000-000000000001', 'ETHUSDT', 'BUY',
-    1630, 1621.85, 1646.30, 20, 126, 'limit');
+    1630, 1625.11, 1646.30, 20, 126, 'limit');
   perform pg_temp.check('R102-M-03', v_res ->> 'ok' = 'true',
     'ETH max NULL, 126x -> ' || v_res::text);
 
@@ -379,13 +384,13 @@ begin
   -- M-05: update ke 126x -> 'maxleverage'; kembali ke 125x -> ok.
   select version into v_ver from public.signals where id = v_id;
   v_res := pg_temp.upd('d4500000-0000-0000-0000-000000000001', v_id, 'BTCUSDT', 'BUY',
-    59000, 58705, 59590, 100, 126, 'limit', v_ver);
+    59000, 58823, 59590, 100, 126, 'limit', v_ver);
   perform pg_temp.check('R102-M-05a', v_res ->> 'ok' = 'false'
     and v_res ->> 'code' = 'maxleverage',
     'update BTC 126x -> ' || v_res::text);
   select version into v_ver from public.signals where id = v_id;
   v_res := pg_temp.upd('d4500000-0000-0000-0000-000000000001', v_id, 'BTCUSDT', 'BUY',
-    59000, 58705, 59590, 100, 125, 'limit', v_ver);
+    59000, 58823, 59590, 100, 125, 'limit', v_ver);
   perform pg_temp.check('R102-M-05b', v_res ->> 'ok' = 'true',
     'update BTC 125x -> ' || v_res::text);
 
@@ -394,7 +399,7 @@ begin
   where trader_id = 'd4500000-0000-0000-0000-000000000001' and pair = 'ETHUSDT'
   order by created_at desc limit 1;
   v_res := pg_temp.upd('d4500000-0000-0000-0000-000000000001', v_id, 'ETHUSDT', 'BUY',
-    1630, 1621.85, 1646.30, 20, 126, 'limit', v_ver);
+    1630, 1625.11, 1646.30, 20, 126, 'limit', v_ver);
   perform pg_temp.check('R102-M-06', v_res ->> 'ok' = 'true',
     'update ETH max NULL 126x -> ' || v_res::text);
 exception when others then

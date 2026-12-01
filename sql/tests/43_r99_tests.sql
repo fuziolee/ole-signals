@@ -378,14 +378,15 @@ begin
     and v_of = (select v from test_state where k = 'sig_c01')::uuid,
     format('N50 level identik C-01 -> flagged lapis B, of=%s (harap of = C-01)', v_of));
 
-  -- C-12: guard leverage, SL 2% (maks lev 50): lev 50 -> leverage, lev 49 -> ok.
+  -- C-12: guard leverage, SL 2% (maks lev 41 = 1/(0,02+0,004),
+  -- R102-fix): lev 50 -> leverage, lev 41 -> ok.
   v_res := pg_temp.post('d9900000-0000-0000-0000-000000000001', 'ETHUSDT', 'BUY', 1640, 1607.2, 1705.6, 100, 50, 'limit');
   perform pg_temp.check('R99-C-12a', (v_res->>'ok') = 'false' and (v_res->>'code') = 'leverage',
     format('lev 50 di batas res=%s (harap leverage)', v_res));
-  v_res := pg_temp.post('d9900000-0000-0000-0000-000000000001', 'ETHUSDT', 'BUY', 1640, 1607.2, 1705.6, 100, 49, 'limit');
+  v_res := pg_temp.post('d9900000-0000-0000-0000-000000000001', 'ETHUSDT', 'BUY', 1640, 1607.2, 1705.6, 100, 41, 'limit');
   perform pg_temp.check('R99-C-12b', (v_res->>'ok') = 'true' and (v_res->>'code') = 'ok'
-    and (v_res->'signal'->>'leverage')::numeric = 49,
-    format('lev 49 res=%s (harap ok)', v_res));
+    and (v_res->'signal'->>'leverage')::numeric = 41,
+    format('lev 41 res=%s (harap ok)', v_res));
   insert into test_state values ('sig_c12b', coalesce(v_res->'signal'->>'id', '')) on conflict (k) do update set v = excluded.v;
 
   -- C-13: entrytype - Limit BUY entry di atas mark -> entrytype.
@@ -521,7 +522,7 @@ begin
     format('copy NULL res=%s (harap ok, N1000, lev 10)', v_res));
 
   -- P-02: C menyalin sinyal A (C-12b, ETHUSDT, BERSIH) dengan notional
-  -- eksplisit 60 -> ok, leverage ikut sumber (49).
+  -- eksplisit 60 -> ok, leverage ikut sumber (41, R102-fix).
   -- CATATAN: C-14b TIDAK bisa dipakai di sini - levelnya identik dengan
   -- C-01 sehingga ter-flag duplikat Lapis B, dan copy_signal menolak
   -- menyalin sinyal ter-flag ('duplicate'). C-12b satu-satunya sinyal
@@ -531,8 +532,8 @@ begin
   perform pg_temp.clear_user();
   perform pg_temp.check('R99-P-02', (v_res->>'ok') = 'true' and (v_res->>'code') = 'ok'
     and (v_res->'copy'->>'notional_usdt')::numeric = 60
-    and (v_res->'copy'->>'leverage')::numeric = 49,
-    format('copy 60 res=%s (harap ok, N60, lev 49)', v_res));
+    and (v_res->'copy'->>'leverage')::numeric = 41,
+    format('copy 60 res=%s (harap ok, N60, lev 41)', v_res));
 
   -- P-03: C menyalin sinyal ETH bersih dengan notional 15 (< min ETH 20)
   -- -> minnotional, tidak ada baris baru. Sinyal diposting dulu oleh B
