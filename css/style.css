@@ -476,45 +476,6 @@ h1 { font-size: 30px; font-weight: 800; letter-spacing: -.03em; margin: 2px 0 4p
   .feed-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 
-/* ---- Ronde 100: Beranda gaya web lebar (strip statistik + kolom feed
-   + rel kanan), mengikuti preview pratinjau-web-ole-signals. Rel
-   berdampingan hanya di viewport sangat lebar (>=1680px): di 1366px kartu
-   feed akan tinggal ~294px, di bawah batas ukur R40 (374,5px); di bawah
-   1680px rel menumpuk di bawah feed. ---- */
-.home-stats { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: 12px; margin: 14px 0 16px; }
-.home-stat { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 12px 14px; min-width: 0; }
-.home-stat small { display: block; font-size: 12px; color: var(--muted); text-transform: uppercase; letter-spacing: .05em; }
-.home-stat b { display: block; font-size: 19px; font-weight: 800; letter-spacing: -.02em; margin-top: 2px; overflow-wrap: anywhere; }
-.home-cols { display: grid; grid-template-columns: minmax(0, 1fr); gap: 20px; align-items: start; }
-.home-main { min-width: 0; }
-.home-rail { display: flex; flex-direction: column; gap: 20px; min-width: 0; }
-.rail-panel { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 16px; }
-.rail-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; margin-bottom: 12px; }
-.rail-head h2 { font-size: 16px; font-weight: 800; letter-spacing: -.02em; margin: 0; }
-.rail-head .guidelink { padding-top: 0; font-size: 13px; }
-/* Rel memakai kartu Peringkat apa adanya (1 kolom, R39b); kartu saldo
-   tanpa bingkai ganda di dalam panel. Baris atas kartu Peringkat boleh
-   membungkus di rel 372px: tanpa wrap, lencana level (nowrap) menimpa
-   nama trader (F-01). Nama diberi min-width supaya lencana terpaksa
-   turun baris, plus ellipsis sebagai pengaman nama panjang. */
-.home-rail .board-top { flex-wrap: wrap; }
-/* !important: wrapper nama membawa inline min-width:0 (boardCardHtml)
-   yang mengalahkan aturan stylesheet; tanpa ini nama terpotong ellipsis
-   dan lencana tetap menimpa. min-width 180px memaksa lencana turun baris. */
-.home-rail .board-top > div { min-width: 180px !important; overflow: hidden; }
-.home-rail .board-top > div > div { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.home-rail .balance-card { border: 0; padding: 0; background: transparent; box-shadow: none; margin-bottom: 0; }
-.home-rail .conds { grid-template-columns: 1fr; }
-.home-rail .notif-item { border-top: 0; border-bottom: 1px solid var(--line); padding: 10px 2px; }
-.home-rail .notif-item:last-child { border-bottom: 0; }
-@media (min-width: 1680px) {
-  .home-cols { grid-template-columns: minmax(0, 1fr) 372px; }
-}
-@media (max-width: 899px) {
-  .home-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
-  .home-stat:last-child { grid-column: 1 / -1; }
-}
-
 /* ---- overlay detail ---- */
 .overlay {
   position: fixed; inset: 0; z-index: 60; display: none;
