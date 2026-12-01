@@ -100,7 +100,7 @@ const S = {
   profileSub: null, // R25: sub-halaman Profil: null | 'kyc' | 'detail'
   wdAdd: false, // form tambah Akun Penarikan sedang dibuka
   followFilter: 'ALL',
-  followerTab: 'signals', // R39: sub-menu Follower - 'signals' | 'copies'; R102 tambah 'binance'
+  followerTab: 'signals', // R39: sub-menu Follower - 'signals' | 'binance'; R102-fix2: copies pindah ke tab Sinyal
   followerRange: 'ALL', // filter tanggal Riwayat follower (Sinyal)
   followerCustom: { from: '', to: '' },
   dateFilterOpen: '',
@@ -5517,12 +5517,13 @@ async function renderOfficeFollower(box) {
     return;
   }
   // Ronde 39: ruang kerja follower jadi 2 sub-menu (gaya tab Ruang Kerja
-  // Trader): Sinyal (default) + Salinan aktif (berisi Riwayat salinan).
+  // Trader): Sinyal (default) + Hubungkan Akun.
   // Tab Jurnal sudah dihapus Ronde 36 - tidak kembali.
   // R102: tambah sub-menu ketiga, Binance (referral + Hubungkan).
+  // R102-fix2: sub-menu Salinan aktif dihapus - daftar salinan aktif
+  // pindah ke dalam tab Sinyal sebagai seksi; tinggal 2 sub-menu.
   const html = `<div class="subtabs" role="tablist">
     <button class="subtab" role="tab" data-ftab="signals" aria-selected="${S.followerTab === 'signals'}">${esc(t('profTabSignals'))}</button>
-    <button class="subtab" role="tab" data-ftab="copies" aria-selected="${S.followerTab === 'copies'}">${esc(t('officeActiveCopies'))}</button>
     <button class="subtab" role="tab" data-ftab="binance" aria-selected="${S.followerTab === 'binance'}">${esc(t('officeBinanceTab'))}</button>
   </div><div id="office-follower-body"></div>`;
   box.innerHTML = html;
@@ -5549,27 +5550,8 @@ function renderOfficeFollowerTab() {
     renderBinanceTab(box);
     return;
   }
-  if (S.followerTab === 'copies') {
-    // R39: tab Salinan aktif — HANYA daftar salinan aktif. Riwayat tetap
-    // di tab Sinyal (koreksi user: jangan pindah).
-    // D14: salinan aktif memakai journalRowHtml(isCopy) — floating/waiting
-    // + hapus salinan (non-AKTIF).
-    const activeCopies = S.myCopies
-      .map((c) => ({ sig: one(c.signals) || c.signal_snapshot, copyId: c.id, copyCreatedAt: c.created_at }))
-      .filter((x) => x.sig && (x.sig.status === 'PENDING' || x.sig.status === 'AKTIF'));
-    const html = `<h2 style="font-size:16px; margin: 6px 0 10px;">${esc(t('officeActiveCopies'))} (${activeCopies.length})</h2>`
-      + (activeCopies.length
-        ? `<div class="hist journal-scroll" tabindex="0">` + activeCopies.map((x) => journalRowHtml(x.sig, { showTrader: true, isCopy: true, copyId: x.copyId, copyCreatedAt: x.copyCreatedAt })).join('') + `</div>`
-        : `<div class="empty"><strong>${S.myCopies.length === 0 ? t('jrnlEmpty') : t('jrnlNoActive')}</strong></div>`);
-    box.innerHTML = html;
-    bindJournalRows(box);
-    // Ronde 76: baris jurnal terkunci berisi tombol Langganan
-    // (subscribeBtnHtml); tab ini tidak memanggil bindSignalCards, jadi
-    // ikat tombol langganan di sini supaya tidak mati. DOM baru tiap
-    // render, jadi tidak ada ikatan ganda.
-    bindFollowSubscribe(box);
-    return;
-  }
+  // R102-fix2: branch 'copies' DIHAPUS - daftar salinan aktif pindah
+  // ke cabang Sinyal di bawah (seksi di bawah feed, non-HISTORY).
   // R39: tab Sinyal (default) — sinyal terbuka dari trader yang diikuti
   // (chip Semua/Pending/Aktif) + Riwayat salinan selesai (chip Riwayat +
   // filter tanggal). Persis bagian Sinyal lama, hanya menjadi tab sendiri.
@@ -5609,6 +5591,22 @@ function renderOfficeFollowerTab() {
       html += `<div class="feed-grid">` + shown.map(signalCardHtml).join('') + `</div>`;
     }
   }
+  // R102-fix2: seksi Salinan aktif pindah ke tab Sinyal (di bawah feed,
+  // hanya tampilan non-HISTORY). Isi VERBATIM dari tab copies lama:
+  // hanya PENDING/AKTIF; Riwayat tetap tampilan chip HISTORY. H2 margin
+  // atas 22px (ritme seksi) karena .feed-grid tidak punya margin bawah.
+  // Tanpa bind tambahan: bindSignalCards di bawah sudah memanggil
+  // bindFollowSubscribe (tombol Langganan baris terkunci), dan
+  // bindJournalRows mengikat tombol batal (data-uncopy) + Detail.
+  if (f !== 'HISTORY') {
+    const activeCopies = S.myCopies
+      .map((c) => ({ sig: one(c.signals) || c.signal_snapshot, copyId: c.id, copyCreatedAt: c.created_at }))
+      .filter((x) => x.sig && (x.sig.status === 'PENDING' || x.sig.status === 'AKTIF'));
+    html += `<h2 style="font-size:16px; margin: 22px 0 10px;">${esc(t('officeActiveCopies'))} (${activeCopies.length})</h2>`
+      + (activeCopies.length
+        ? `<div class="hist journal-scroll" tabindex="0">` + activeCopies.map((x) => journalRowHtml(x.sig, { showTrader: true, isCopy: true, copyId: x.copyId, copyCreatedAt: x.copyCreatedAt })).join('') + `</div>`
+        : `<div class="empty"><strong>${S.myCopies.length === 0 ? t('jrnlEmpty') : t('jrnlNoActive')}</strong></div>`);
+  }
   box.innerHTML = html;
   $$('[data-ffilter]', box).forEach((b) => {
     b.addEventListener('click', () => {
@@ -5644,7 +5642,6 @@ async function renderBinanceTab(box) {
     return;
   }
   const referralHtml = `<div class="subcard bin-reg">
-    <div class="bin-kicker">${esc(t('binReferralKicker'))}</div>
     <h3>${esc(t('binReferralTitle'))}</h3>
     <p>${esc(t('binReferralText'))}</p>
     <a class="btn primary" href="https://www.bmwweb.biz/register?ref=99723974" target="_blank" rel="noopener">${esc(t('binReferralBtn'))}</a>
