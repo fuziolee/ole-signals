@@ -1,0 +1,201 @@
+// OLE Signals - Edge Function binance-connect (Ronde 102).
+// Dipanggil client dari sub-tab Binance (Office Follower) saat user
+// menekan "Tes Koneksi" dengan API Key + Secret Key testnet-nya.
+// Alur: verifikasi dulu ke Binance Futures TESTNET (GET
+// /fapi/v1/account, signed) - bila lolos, simpan key ke Supabase
+// Vault via RPC save_binance_key (sql/45), lalu panggil
+// leverageBracket dan isi crypto_pairs.max_leverage per pair
+// (tier pertama = notional terkecil; lihat _shared/binance.ts).
+// Gagal verifikasi = TIDAK ADA yang disimpan (fail-closed).
+//
+// KEAMANAN (Q5): key + secret TIDAK PERNAH ditulis ke log, TIDAK
+// PERNAH dikembalikan ke client, TIDAK PERNAH disimpan di tabel
+// biasa - hanya ID secret Vault di binance_connections. Key dengan
+// canWithdraw=true DITOLAK (trade-only); canTrade=false DITOLAK.
+// Environment dikunci 'testnet' - TIDAK ADA jalur akun asli di
+// ronde ini (Q6/Q19). Mainnet (fapi.binance.com) mengembalikan
+// HTTP 451 dari lokasi ini - JANGAN ganti base URL ke mainnet
+// tanpa keputusan + verifikasi terpisah.
+//
+// Galat Binance yang dipetakan: -2014 key tidak valid,
+// -2015 IP/izin tidak valid, -1021 timestamp. Lainnya -> 'unknown'
+// (kode Binance ikut dikembalikan, pesan mentahnya tidak).
+
+import { createClient } from "jsr:@supabase/supabase-js@2";
+import {
+  BINANCE_TESTNET_BASE_URL,
+  parseLeverageBracket,
+  signBinance,
+} from "../_shared/binance.ts";
+
+const ACCOUNT_URL = `${BINANCE_TESTNET_BASE_URL}/fapi/v1/account`;
+const LEVERAGE_BRACKET_URL =
+  `${BINANCE_TESTNET_BASE_URL}/fapi/v1/leverageBracket`;
+const FETCH_TIMEOUT_MS = 10_000;
+
+function json(body: unknown, status = 200): Response {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { "Content-Type": "application/json" },
+  });
+}
+
+function mapBinanceCode(code: unknown): string {
+  if (code === -2014) return "invalid_key";
+  if (code === -2015) return "invalid_permissions";
+  if (code === -1021) return "timestamp";
+  return "unknown";
+}
+
+Deno.serve(async (req) => {
+  if (req.method === "OPTIONS") {
+    return new Response(null, {
+      status: 204,
+      headers: {
+        "Access-Control-Allow-Origin": "*",
+        "Access-Control-Allow-Methods": "POST, OPTIONS",
+        "Access-Control-Allow-Headers": "authorization, content-type",
+      },
+    });
+  }
+  if (req.method !== "POST") {
+    return json({ ok: false, code: "method", error: "method harus POST" }, 405);
+  }
+
+  const supabaseUrl = Deno.env.get("SUPABASE_URL");
+  const anonKey = Deno.env.get("SUPABASE_ANON_KEY");
+  const serviceRoleKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY");
+  if (!supabaseUrl || !anonKey || !serviceRoleKey) {
+    return json({ ok: false, code: "config", error: "secret Supabase belum tersedia" }, 500);
+  }
+
+  // (0) Auth: token user dari header; RPC simpan key jalan sebagai
+  // user itu (auth.uid() di dalam SECURITY DEFINER).
+  const authHeader = req.headers.get("Authorization") ?? "";
+  const userClient = createClient(supabaseUrl, anonKey, {
+    global: { headers: { Authorization: authHeader } },
+  });
+  const { data: { user }, error: authError } = await userClient.auth.getUser();
+  if (authError || !user) {
+    return json({ ok: false, code: "notloggedin", error: "Harus login." }, 401);
+  }
+
+  // (1) Body: api_key + api_secret. Validasi bentuk saja di sini;
+  // kebenaran key dibuktikan panggilan signed ke Binance.
+  let body: { api_key?: unknown; api_secret?: unknown } = {};
+  try {
+    body = await req.json();
+  } catch {
+    return json({ ok: false, code: "invalid", error: "Body bukan JSON." }, 400);
+  }
+  const apiKey = typeof body.api_key === "string" ? body.api_key : "";
+  const apiSecret = typeof body.api_secret === "string" ? body.api_secret : "";
+  const shapeOk = apiKey.length >= 10 && apiKey.length <= 200
+    && apiSecret.length >= 10 && apiSecret.length <= 200
+    && !apiKey.includes(" ") && !apiSecret.includes(" ");
+  if (!shapeOk) {
+    return json({ ok: false, code: "invalid", error: "API key atau secret tidak valid." }, 400);
+  }
+
+  const signedGet = async (url: string): Promise<unknown> => {
+    const qs = `timestamp=${Date.now()}&recvWindow=5000`;
+    const sig = await signBinance(apiSecret, qs);
+    const res = await fetch(`${url}?${qs}&signature=${sig}`, {
+      headers: { "X-MBX-APIKEY": apiKey, Accept: "application/json" },
+      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
+    });
+    const data: unknown = await res.json().catch(() => ({}));
+    if (!res.ok) {
+      const code = (data as Record<string, unknown>)?.code;
+      const err = new Error("binance") as Error & { binanceCode?: unknown };
+      err.binanceCode = code;
+      throw err;
+    }
+    return data;
+  };
+
+  // (2) Verifikasi ke testnet: GET /fapi/v1/account (signed).
+  let account: { canTrade?: unknown; canWithdraw?: unknown };
+  try {
+    account = (await signedGet(ACCOUNT_URL)) as typeof account;
+  } catch (e) {
+    if (e instanceof Error && "binanceCode" in e) {
+      const code = (e as { binanceCode?: unknown }).binanceCode;
+      return json({ ok: false, code: mapBinanceCode(code), binance_code: code ?? null }, 400);
+    }
+    return json({ ok: false, code: "network", error: "Tidak bisa menghubungi Binance testnet." }, 502);
+  }
+  if (account.canTrade !== true) {
+    return json({ ok: false, code: "no_trade", error: "Key ini tidak punya izin trading." }, 400);
+  }
+  if (account.canWithdraw === true) {
+    return json({ ok: false, code: "withdraw_on", error: "Key dengan izin withdraw DITOLAK. Buat key baru tanpa izin withdraw." }, 400);
+  }
+
+  // (3) Simpan ke Vault via RPC (sebagai user; baru sesudah lolos).
+  const { data: saved, error: saveError } = await userClient.rpc(
+    "save_binance_key",
+    { p_api_key: apiKey, p_api_secret: apiSecret },
+  );
+  if (saveError || !saved || (saved as Record<string, unknown>).ok !== true) {
+    return json(
+      { ok: false, code: "save_failed", error: saveError?.message ?? "Gagal menyimpan key." },
+      500,
+    );
+  }
+
+  // (4) leverageBracket -> isi crypto_pairs.max_leverage (tier
+  // pertama). Gagal di langkah ini TIDAK membatalkan koneksi yang
+  // sudah tersimpan - client tetap mendapat status tersambung,
+  // dengan leverage yang tidak terisi (fail-open di form).
+  const serviceClient = createClient(supabaseUrl, serviceRoleKey);
+  let leverage: Record<string, number> = {};
+  let leverageUpdated: string[] = [];
+  let leverageError: string | null = null;
+  try {
+    const raw = await signedGet(LEVERAGE_BRACKET_URL);
+    const parsed = parseLeverageBracket(raw);
+    if (!parsed.ok) {
+      leverageError = parsed.error;
+    } else {
+      const { data: registry, error: regError } = await serviceClient
+        .from("crypto_pairs")
+        .select("symbol")
+        .eq("active", true);
+      if (regError || !registry) {
+        leverageError = "gagal membaca registry crypto_pairs";
+      } else {
+        const wanted = new Set(
+          (registry as Array<{ symbol: string }>).map((r) => r.symbol),
+        );
+        leverage = Object.fromEntries(
+          Object.entries(parsed.bySymbol).filter(([s]) => wanted.has(s)),
+        );
+        for (const [symbol, max] of Object.entries(leverage)) {
+          const { error } = await serviceClient
+            .from("crypto_pairs")
+            .update({ max_leverage: max })
+            .eq("symbol", symbol);
+          if (!error) leverageUpdated.push(symbol);
+        }
+      }
+    }
+  } catch (e) {
+    if (e instanceof Error && "binanceCode" in e) {
+      leverageError = `binance ${String((e as { binanceCode?: unknown }).binanceCode ?? "?")}`;
+    } else {
+      leverageError = "network";
+    }
+  }
+
+  return json({
+    ok: true,
+    connected: true,
+    environment: "testnet",
+    can_trade: true,
+    can_withdraw: false,
+    leverage,
+    leverage_updated: leverageUpdated.sort(),
+    leverage_error: leverageError,
+  });
+});
