@@ -5275,7 +5275,6 @@ async function renderOfficeTrader(box) {
   let html = `<div class="subtabs" role="tablist">
     <button class="subtab" role="tab" data-otab="sinyal" aria-selected="${S.officeTraderTab === 'sinyal'}">${esc(t('profTabSignals'))}</button>
     <button class="subtab" role="tab" data-otab="profil" aria-selected="${S.officeTraderTab === 'profil'}">${esc(t('profTabProfile'))}</button>
-    <button class="subtab" role="tab" data-otab="langganan" aria-selected="${S.officeTraderTab === 'langganan'}">${esc(t('officeTraderTabSubs'))}</button>
   </div><div id="office-trader-body"></div>`;
   box.innerHTML = html;
   $$('[data-otab]', box).forEach((b) => {
@@ -5306,14 +5305,16 @@ function renderOfficeTraderTab(editing = null) {
     const rIsDemo = !!S.trader?.is_demo;
     const rCanReset = !rInCd && (rIsDemo || !rLast || (rNext && Date.now() >= rNext.getTime()));
     const rNextTxt = rCanReset ? t('resetNow') : (rNext ? fmtDate(rNext.toISOString()) : t('resetNow'));
-    // R101: susunan .cols Gemini - kiri identitas + saldo + statistik,
-    // kanan kartu Reset (380px). Isi dan urutan data tidak berubah.
+    // R101-fix: baris atas .cols (kiri identitas + saldo, kanan Reset +
+    // Langganan), statistik lebar penuh di bawah. Alasan: tabel per pair
+    // 13 kolom butuh lebar; di kolom 1fr (~738px) tabel terpaksa scroll
+    // horizontal, di lebar penuh (~1140px) terbaca langsung. Langganan
+    // tanpa pembungkus subcard baru (§7 plan): judul + .empty yang ada.
     box.innerHTML = `<div class="cols"><div>`
       + `<h2 style="font-size:16px; margin: 18px 0 10px;">${esc(t('officeIdentityTitle'))}</h2>`
       + `<p class="sub">${esc(t('officeIdentitySub'))}</p>`
       + traderIdentityCardHtml()
       + balanceCardHtml()
-      + statsSectionHtml(st, 'officeStatsTitle', null, '', 'office')
       + `</div><div>`
       + `<div class="subcard" style="margin-top:14px;">
           <h3>${esc(t('resetTitle'))}</h3>
@@ -5325,7 +5326,10 @@ function renderOfficeTraderTab(editing = null) {
           <div style="margin-top:12px;"><button class="btn primary compact" type="button" id="reset-btn"${rCanReset ? '' : ' disabled'}>${esc(t('resetBtn'))}</button></div>
           ${(!rCanReset && !rInCd) ? `<p class="note">${esc(t('resetNotYet'))}</p>` : ''}
         </div>`
-      + `</div></div>`;
+      + `<h2 style="font-size:16px; margin: 18px 0 10px;">${esc(t('officeTraderTabSubs'))}</h2>`
+      + `<div class="empty"><strong>${esc(t('officeSubsEmpty'))}</strong>${esc(t('officeSubsNote'))}</div>`
+      + `</div></div>`
+      + statsSectionHtml(st, 'officeStatsTitle', null, '', 'office');
     bindPhotoInput('trader-photo-input', 'trader');
     // Ronde 35: reset butuh dialog konfirmasi (tindakan destruktif).
     const resetBtn = $('#reset-btn');
@@ -5400,10 +5404,6 @@ function renderOfficeTraderTab(editing = null) {
     bindMonthYear('office', () => renderOfficeTraderTab());
     bindChartYear('office', () => renderOfficeTraderTab(), chartYearPoints(st));
     updateBoardScrollHints(box);
-    return;
-  }
-  if (S.officeTraderTab === 'langganan') {
-    box.innerHTML = `<div class="empty"><strong>${esc(t('officeSubsEmpty'))}</strong>${esc(t('officeSubsNote'))}</div>`;
     return;
   }
   const ed = editing !== null ? editing : (S.editingId ? S.mySignals.find((s) => s.id === S.editingId) || null : null);
