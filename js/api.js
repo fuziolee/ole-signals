@@ -567,10 +567,29 @@ export async function getBinanceStatus() {
 // max_leverage). Key/secret dikirim lewat HTTPS sekali, tidak
 // disimpan di browser (lihat renderBinanceTab).
 export async function connectBinance(apiKey, apiSecret) {
-  const { data, error } = await supabase.functions.invoke('binance-connect', {
+  const { data, error, response } = await supabase.functions.invoke('binance-connect', {
     body: { api_key: apiKey, api_secret: apiSecret },
   });
-  if (error) throw error;
+  if (error) {
+    // R102-fix5: invoke() (functions-js v2) melempar
+    // FunctionsHttpError untuk SEMUA respons non-2xx;
+    // error.context / response adalah Response mentah
+    // (body belum dibaca). Baca body galat di sini
+    // supaya kode function (invalid_key, dll) sampai
+    // ke UI lewat binanceErrorText, bukan semuanya
+    // jadi 'network'. Bila body tidak bisa dibaca /
+    // tidak punya code (jaringan murni), tetap throw.
+    const res = (error && error.context) || response;
+    if (res && typeof res.json === 'function') {
+      try {
+        const body = await res.json();
+        if (body && typeof body.code === 'string') return body;
+      } catch {
+        // Body bukan JSON / sudah dibaca - jatuh ke throw.
+      }
+    }
+    throw error;
+  }
   return data;
 }
 
