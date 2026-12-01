@@ -29,7 +29,7 @@
   <!-- R52/R61/R63/R64/R65: ?v=NN di-bump tiap ronde supaya CDN/browser tidak menyajikan
        bundle lama ≤5 menit setelah deploy (header live s-maxage=300).
        Bila lupa bump, kegagalan jinak: kembali ke jendela 5 menit. -->
-  <link rel="stylesheet" href="/css/style.css?v=94" />
+  <link rel="stylesheet" href="/css/style.css?v=95" />
 </head>
 <body>
   <div id="boot-splash" role="status" aria-live="polite">
@@ -81,10 +81,17 @@
              Isi diisi paintTicker() dari S.prices; tersembunyi bila belum ada
              harga (tidak pernah diisi angka karangan). -->
         <div id="ticker" class="ticker" hidden><div class="ticker-track" id="ticker-track"></div></div>
-        <div id="home-filters"></div>
-        <p class="risk-note" data-i18n="riskNote"></p>
-        <div id="home-list"></div>
-        <p class="foot" data-i18n-html="riskWarn"></p>
+        <!-- R100: strip statistik akun + kolom (feed 2 kolom + rel kanan). -->
+        <div id="home-stats" class="home-stats" aria-label="Ringkasan akun"></div>
+        <div class="home-cols">
+          <div class="home-main">
+            <div id="home-filters"></div>
+            <p class="risk-note" data-i18n="riskNote"></p>
+            <div id="home-list"></div>
+            <p class="foot" data-i18n-html="riskWarn"></p>
+          </div>
+          <aside id="home-rail" class="home-rail" aria-label="Peringkat, syarat level, dan aktivitas"></aside>
+        </div>
       </section>
 
       <!-- Cari -->
@@ -267,6 +274,6 @@
   <div id="toasts" aria-live="polite"></div>
 
   <script src="/js/qrcode.js"></script>
-  <script type="module" src="/js/app.js?v=94"></script>
+  <script type="module" src="/js/app.js?v=95"></script>
 </body>
 </html>
