@@ -1,4 +1,4 @@
-// OLE Signals - Edge Function binance-connect (Ronde 102).
+// OLE Signals - Edge Function binance-connect (Ronde 102, fix6).
 // Dipanggil client dari sub-tab Binance (Office Follower) saat user
 // menekan "Tes Koneksi" dengan API Key + Secret Key testnet-nya.
 // Alur: verifikasi dulu ke Binance Futures TESTNET (GET
@@ -10,8 +10,16 @@
 //
 // KEAMANAN (Q5): key + secret TIDAK PERNAH ditulis ke log, TIDAK
 // PERNAH dikembalikan ke client, TIDAK PERNAH disimpan di tabel
-// biasa - hanya ID secret Vault di binance_connections. Key dengan
-// canWithdraw=true DITOLAK (trade-only); canTrade=false DITOLAK.
+// biasa - hanya ID secret Vault di binance_connections.
+// canTrade=false DITOLAK (akun tidak bisa trading).
+// canWithdraw TIDAK DICEK (fix6): itu flag level AKUN ("if can
+// transfer out asset", dok Binance), BUKAN izin key - di testnet /
+// demo selalu true, jadi cek itu menolak SEMUA key testnet. Cek izin
+// withdraw key yang benar adalah GET /sapi/v1/account/apiRestrictions
+// (field enableWithdrawals), tapi endpoint itu TIDAK ADA di testnet
+// (HTTP 301) dan dana testnet virtual - withdraw baru relevan di
+// mainnet nanti, dan harus memakai apiRestrictions, BUKAN canWithdraw.
+// JANGAN mengembalikan cek canWithdraw di sini.
 // Environment dikunci 'testnet' - TIDAK ADA jalur akun asli di
 // ronde ini (Q6/Q19). Mainnet (fapi.binance.com) mengembalikan
 // HTTP 451 dari lokasi ini - JANGAN ganti base URL ke mainnet
@@ -118,7 +126,9 @@ Deno.serve(async (req) => {
   };
 
   // (2) Verifikasi ke testnet: GET /fapi/v2/account (signed).
-  let account: { canTrade?: unknown; canWithdraw?: unknown };
+  // Hanya canTrade yang dicek. canWithdraw SENGAJA tidak dicek:
+  // flag level akun, selalu true di testnet (lihat komentar header).
+  let account: { canTrade?: unknown };
   try {
     account = (await signedGet(ACCOUNT_URL)) as typeof account;
   } catch (e) {
@@ -130,9 +140,6 @@ Deno.serve(async (req) => {
   }
   if (account.canTrade !== true) {
     return json({ ok: false, code: "no_trade", error: "Key ini tidak punya izin trading." }, 400);
-  }
-  if (account.canWithdraw === true) {
-    return json({ ok: false, code: "withdraw_on", error: "Key dengan izin withdraw DITOLAK. Buat key baru tanpa izin withdraw." }, 400);
   }
 
   // (3) Simpan ke Vault via RPC (sebagai user; baru sesudah lolos).
@@ -196,7 +203,6 @@ Deno.serve(async (req) => {
     connected: true,
     environment: "testnet",
     can_trade: true,
-    can_withdraw: false,
     leverage,
     leverage_updated: leverageUpdated.sort(),
     leverage_error: leverageError,
