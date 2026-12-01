@@ -779,6 +779,32 @@ function notifTypeLabel(type) {
   };
   return t(map[type] || 'notifGeneric');
 }
+// R100: satu item notifikasi, dipakai panel lonceng dan rel Beranda.
+function notifItemHtml(n) {
+  return `<div class="notif-item${n.is_read ? '' : ' unread'}" data-notif="${esc(n.id)}" data-sig="${esc(n.signal_id || '')}" tabindex="0" role="button">`
+    + (n.is_read ? '' : '<span class="ndot" aria-hidden="true"></span>')
+    + `<div class="nt"><span class="tag">${esc(notifTypeLabel(n.type))}</span>${esc(n.title)}</div>`
+    + `<div class="nm">${esc(n.message)}</div>`
+    + `<div class="ntime">${esc(fmtRel(n.created_at))}</div></div>`;
+}
+function bindNotifItems(container) {
+  $$('[data-notif]', container).forEach((el) => {
+    const open = async () => {
+      // B4-05: klik notifikasi menandainya sebagai dibaca (seperti prototipe).
+      const id = el.dataset.notif;
+      const item = S.notifs.find((n) => String(n.id) === String(id));
+      if (item && !item.is_read) {
+        item.is_read = true;
+        try { await api.markNotificationRead(id); } catch (e) { /* abaikan */ }
+        paintNotifBadge();
+      }
+      setNotifPanel(false);
+      if (el.dataset.sig) openSignalDetail(el.dataset.sig);
+    };
+    el.addEventListener('click', open);
+    el.addEventListener('keydown', (e) => { if (e.key === 'Enter') open(); });
+  });
+}
 function renderNotifPanel() {
   // D24: teks tunggal + tag jenis + waktu relatif + dot belum dibaca.
   // Template teks notifikasi Fase 5 (server-side) belum ada — panel hanya
@@ -792,11 +818,7 @@ function renderNotifPanel() {
   if (!S.notifs.length) {
     html += `<div class="empty" style="padding:24px 12px;">${t('notifEmpty')}</div>`;
   } else {
-    html += S.notifs.map((n) => `<div class="notif-item${n.is_read ? '' : ' unread'}" data-notif="${esc(n.id)}" data-sig="${esc(n.signal_id || '')}" tabindex="0" role="button">`
-      + (n.is_read ? '' : '<span class="ndot" aria-hidden="true"></span>')
-      + `<div class="nt"><span class="tag">${esc(notifTypeLabel(n.type))}</span>${esc(n.title)}</div>`
-      + `<div class="nm">${esc(n.message)}</div>`
-      + `<div class="ntime">${esc(fmtRel(n.created_at))}</div></div>`).join('');
+    html += S.notifs.map(notifItemHtml).join('');
   }
   panel.innerHTML = html;
   const markAll = $('#notif-mark-all');
@@ -813,22 +835,7 @@ function renderNotifPanel() {
       }
     });
   }
-  $$('[data-notif]', panel).forEach((el) => {
-    const open = async () => {
-      // B4-05: klik notifikasi menandainya sebagai dibaca (seperti prototipe).
-      const id = el.dataset.notif;
-      const item = S.notifs.find((n) => String(n.id) === String(id));
-      if (item && !item.is_read) {
-        item.is_read = true;
-        try { await api.markNotificationRead(id); } catch (e) { /* abaikan */ }
-        paintNotifBadge();
-      }
-      setNotifPanel(false);
-      if (el.dataset.sig) openSignalDetail(el.dataset.sig);
-    };
-    el.addEventListener('click', open);
-    el.addEventListener('keydown', (e) => { if (e.key === 'Enter') open(); });
-  });
+  bindNotifItems(panel);
 }
 function setNotifPanel(open) {
   S.notifOpen = open;
@@ -978,7 +985,9 @@ async function doLogout() {
 
 // --------------------------------------------------------- tema & bahasa ---
 function getThemePref() {
-  try { return localStorage.getItem('ole-theme') || 'auto'; } catch (e) { return 'auto'; }
+  // R100: default GELAP (palet preview); pengaturan di Profil tetap
+  // menawarkan Otomatis/Terang/Gelap dan tetap berfungsi.
+  try { return localStorage.getItem('ole-theme') || 'dark'; } catch (e) { return 'dark'; }
 }
 function applyTheme() {
   const pref = getThemePref();
@@ -3995,6 +4004,10 @@ async function renderHome(force = false) {
     S.homeSignals = sigs;
     S.myFollows = follows;
     await ensureAllSignals();
+    // R100: isi S.mySignals dari cache supaya floating di kartu saldo
+    // (balanceCardHtml di rel Beranda) benar tanpa fetch tambahan.
+    // Office tetap memuat ulang dari API sebelum memakai daftar ini.
+    if (S.user) S.mySignals = S.allSignals.filter((s) => s.trader_id === S.user.id);
   } catch (e) {
     list.innerHTML = `<div class="empty"><strong>${esc(t('errNetwork'))}</strong></div>`;
     return;
@@ -4003,6 +4016,65 @@ async function renderHome(force = false) {
   }
   renderHomeFilters();
   renderHomeList();
+  renderHomeStats();
+  renderHomeRail();
+}
+
+// ---------------------------------------------------------- Beranda R100 --
+// Strip statistik akun + rel kanan (Papan Peringkat, Syarat Naik Level,
+// Aktivitas Terakhir). Semua nilai dari data yang sudah ada di S (tanpa
+// fetch baru, tanpa angka karangan); panel memakai renderer yang sudah ada
+// (boardCardHtml, balanceCardHtml, notifItemHtml).
+function renderHomeStats() {
+  const el = $('#home-stats');
+  if (!el) return;
+  const p = progressOf(S.trader);
+  const balance = p ? Number(p.balance_usd) : START_BALANCE_USD;
+  const net = balance - START_BALANCE_USD;
+  const totalR = S.user ? statsForTrader(S.user.id).totalR : 0;
+  const active = S.allSignals.filter((s) => S.user && s.trader_id === S.user.id && s.status === 'AKTIF').length;
+  const followed = (S.myFollows || []).length;
+  const cell = (key, val, cls) => `<div class="home-stat"><small>${esc(t(key))}</small><b class="${cls || ''}">${val}</b></div>`;
+  el.innerHTML = cell('homeStatBalance', esc(fmtUsd(balance)))
+    + cell('homeStatNetProfit', esc(fmtUsd(net)), net >= 0 ? 'pips-pos' : 'pips-neg')
+    + cell('homeStatTotalR', esc(fmtR(totalR)), totalR >= 0 ? 'pips-pos' : 'pips-neg')
+    + cell('homeStatMyActive', String(active))
+    + cell('homeStatFollowed', String(followed));
+}
+function renderHomeRail() {
+  const rail = $('#home-rail');
+  if (!rail) return;
+  const ranked = rankedTraders(S.traders, traderStatsMap()).slice(0, 5);
+  const boardHtml = ranked.length
+    ? `<div class="board-grid">` + ranked.map((r, i) => boardCardHtml(r, i + 1)).join('') + `</div>`
+    : '';
+  // balanceCardHtml dipakai ulang; id bal-guide-link diganti class supaya
+  // tidak duplikat dengan kartu yang sama di tab Profil Trader.
+  const levelHtml = balanceCardHtml().replace(
+    'class="guidelink" id="bal-guide-link"',
+    'class="guidelink bal-guide-link" data-guide="level"',
+  );
+  const notifs = (S.notifs || []).slice(0, 5);
+  const actHtml = notifs.length
+    ? notifs.map(notifItemHtml).join('')
+    : `<div class="empty" style="padding:24px 12px;">${t('notifEmpty')}</div>`;
+  rail.innerHTML = `<section class="rail-panel" aria-label="${esc(t('homeRailBoard'))}">`
+    + `<div class="rail-head"><h2>${esc(t('homeRailBoard'))}</h2><button class="guidelink" id="rail-board-all" type="button">${esc(t('homeRailSeeAll'))}</button></div>`
+    + boardHtml + `</section>`
+    + `<section class="rail-panel" aria-label="${esc(t('homeRailLevel'))}">`
+    + `<div class="rail-head"><h2>${esc(t('homeRailLevel'))}</h2></div>`
+    + levelHtml + `</section>`
+    + `<section class="rail-panel" aria-label="${esc(t('homeRailActivity'))}">`
+    + `<div class="rail-head"><h2>${esc(t('homeRailActivity'))}</h2><button class="guidelink" id="rail-activity-all" type="button">${esc(t('homeRailSeeAll'))}</button></div>`
+    + actHtml + `</section>`;
+  const boardAll = $('#rail-board-all');
+  if (boardAll) boardAll.addEventListener('click', () => { S.searchTab = 'board'; showView('search'); });
+  const actAll = $('#rail-activity-all');
+  if (actAll) actAll.addEventListener('click', () => setNotifPanel(true));
+  const guideLink = rail.querySelector('.bal-guide-link');
+  if (guideLink) guideLink.addEventListener('click', () => openGuideSection('level'));
+  bindBoardCards(rail);
+  bindNotifItems(rail);
 }
 
 // ------------------------------------------------------------------ Cari ---
@@ -4369,6 +4441,21 @@ function boardCardHtml(row, rank) {
     </div>
   </article>`;
 }
+// R100: binding kartu Peringkat, dipakai daftar Cari dan rel Beranda.
+function bindBoardCards(container) {
+  bindFollowSubscribe(container);
+  $$('[data-profile]', container).forEach((b) => {
+    b.addEventListener('click', (e) => {
+      e.stopPropagation();
+      openTraderProfile(b.dataset.profile);
+    });
+  });
+  $$('[data-trader]', container).forEach((el) => {
+    const open = () => openTraderProfile(el.dataset.trader);
+    el.addEventListener('click', open);
+    el.addEventListener('keydown', (e) => { if (e.key === 'Enter') open(); });
+  });
+}
 function renderBoardList() {
   const list = $('#search-list');
   if (!list) return;
@@ -4412,18 +4499,7 @@ function renderBoardList() {
       renderBoardList();
     });
   });
-  bindFollowSubscribe(list);
-  $$('[data-profile]', list).forEach((b) => {
-    b.addEventListener('click', (e) => {
-      e.stopPropagation();
-      openTraderProfile(b.dataset.profile);
-    });
-  });
-  $$('[data-trader]', list).forEach((el) => {
-    const open = () => openTraderProfile(el.dataset.trader);
-    el.addEventListener('click', open);
-    el.addEventListener('keydown', (e) => { if (e.key === 'Enter') open(); });
-  });
+  bindBoardCards(list);
 }
 function openGuideSection(id) {
   // R30: Panduan drill-in — buka langsung halaman detail seksi itu.
