@@ -171,3 +171,70 @@ export function validateCryptoSignal({ pair, direction, entry, sl, tp, notional,
   if (Math.round(distPts * 1e4) / 1e4 < MIN_PENDING_POINTS) return 'distance';
   return null;
 }
+
+// ------------------------------------------------------- Ronde 103a ------
+// Dialog Salin (Q9/Q10/Q11, keputusan user 2026-12-02 23:38-23:56 WIB dan
+// 2026-12-03 00:00 WIB). Satu-satunya tempat konstanta + validasi salinan
+// di klien; server (sql/50) tetap yang memutuskan.
+
+// Saldo acuan follower: min $100, maks $1.000.000, default $10.000 (Q11).
+export const COPY_REF_MIN = 100;
+export const COPY_REF_MAX = 1000000;
+export const COPY_REF_DEFAULT = 10000;
+
+// Notional efektif Q10: kuantitas dibulatkan ke BAWAH ke step_size, lalu
+// notional efektif = qty x entry, dibulatkan ke sen (cermin server
+// sql/50 langkah 10). stepSize null/<=0 (registry belum ada baris pair)
+// -> notional yang diminta apa adanya. null bila input tidak valid.
+export function calcEffectiveNotional(notional, entry, stepSize) {
+  if (!(notional > 0) || !(entry > 0)) return null;
+  if (!(stepSize > 0)) return Math.round(notional * 100) / 100;
+  const qty = Math.floor(notional / entry / stepSize) * stepSize;
+  return Math.round(qty * entry * 100) / 100;
+}
+
+// Validasi salinan meniru server (sql/50). Urutan cermin server:
+// notional -> leverage -> saldo acuan -> risiko (pada EFEKTIF) ->
+// min notional (pada EFEKTIF) -> guard -> maks leverage. TIDAK memeriksa
+// RR, entrytype, atau jarak 20 poin: sinyal sumber sudah lolos itu saat
+// posting (R-8). Kembalikan { ok, errors, effectiveNotional, riskUsd,
+// riskCapUsd, riskCapRatio } - errors berisi kode ('invalid' | 'risk' |
+// 'minnotional' | 'leverage' | 'maxleverage') dalam urutan server;
+// riskCapRatio = risiko / batas 1% (1,0 = tepat di batas).
+export function validateCopySignal({ entry, stopLoss, notional, leverage, refBalanceUsd, stepSize, minNotional, maxLeverage }) {
+  const errors = [];
+  const pushOnce = (code) => { if (!errors.includes(code)) errors.push(code); };
+  const eff = calcEffectiveNotional(notional, entry, stepSize);
+  const ref = Number(refBalanceUsd);
+  const refOk = Number.isFinite(ref) && ref >= COPY_REF_MIN && ref <= COPY_REF_MAX;
+  const pricesOk = Number.isFinite(entry) && entry > 0 && Number.isFinite(stopLoss) && stopLoss > 0;
+  if (!(typeof notional === 'number' && Number.isFinite(notional) && notional > 0)) pushOnce('invalid');
+  if (!(typeof leverage === 'number' && Number.isFinite(leverage) && Number.isInteger(leverage) && leverage >= 1)) pushOnce('invalid');
+  if (!refOk) pushOnce('invalid');
+  if (!pricesOk) pushOnce('invalid');
+  let riskUsd = null;
+  const riskCapUsd = refOk ? ref * 0.01 : null;
+  if (eff !== null && pricesOk && refOk) {
+    riskUsd = calcCryptoRisk({ entry, sl: stopLoss, notional: eff, refBalanceUsd: ref }).riskUsd;
+    // D-R35-1: bulatkan risiko ke sen sebelum membandingkan (cermin
+    // validateCryptoSignal + server numeric).
+    if ((Math.round(riskUsd * 100) / 100) / ref > 0.01) pushOnce('risk');
+  }
+  if (eff !== null && typeof minNotional === 'number' && Number.isFinite(minNotional)) {
+    if (eff <= 0 || eff < minNotional) pushOnce('minnotional');
+  } else if (eff !== null && eff <= 0) {
+    pushOnce('minnotional');
+  }
+  if (pricesOk && typeof leverage === 'number' && Number.isFinite(leverage) && Number.isInteger(leverage) && leverage >= 1) {
+    if (!calcCryptoLeverageGuard({ entry, sl: stopLoss, leverage }).ok) pushOnce('leverage');
+  }
+  if (Number.isFinite(maxLeverage) && typeof leverage === 'number' && Number.isFinite(leverage) && leverage > maxLeverage) pushOnce('maxleverage');
+  return {
+    ok: errors.length === 0,
+    errors,
+    effectiveNotional: eff,
+    riskUsd,
+    riskCapUsd,
+    riskCapRatio: (riskUsd !== null && riskCapUsd !== null && riskCapUsd > 0) ? riskUsd / riskCapUsd : null,
+  };
+}

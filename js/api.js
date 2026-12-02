@@ -79,7 +79,7 @@ export async function exchangeCodeForSession(code) {
 export async function getMyProfile(userId) {
   const { data, error } = await supabase
     .from('profiles')
-    .select('id, username, display_name, avatar_url, region, kyc_status, kyc_full_name, kyc_reference, kyc_reject_reason, display_name_changed_at, username_changed_at, created_at')
+    .select('id, username, display_name, avatar_url, region, kyc_status, kyc_full_name, kyc_reference, kyc_reject_reason, display_name_changed_at, username_changed_at, follower_ref_balance_usd, created_at')
     .eq('id', userId)
     .maybeSingle();
   if (error) throw error;
@@ -334,7 +334,7 @@ export async function listMyCopies(userId) {
   // null) supaya semua pemanggil tidak berubah.
   const { data, error } = await supabase
     .from('copies')
-    .select('id, signal_id, notional_usdt, leverage, status, created_at, signal_snapshot')
+    .select('id, signal_id, notional_usdt, leverage, ref_balance_usd, status, created_at, signal_snapshot')
     .eq('follower_id', userId)
     .order('created_at', { ascending: false });
   if (error) throw error;
@@ -520,13 +520,16 @@ export async function uncopy(copyId) {
 // Insert langsung ke copies dicabut server (revoke), satu-satunya jalan
 // tulis adalah RPC SECURITY DEFINER yang memakai auth.uid(), jadi userId
 // di sini hanya dipertahankan supaya tanda tangan pemanggil tidak berubah.
-// Jawaban RPC: {ok, code, duplicate, copy, message}. Kembalikan objek copy
-// bentuk {id, ...} seperti sebelumnya + teruskan ok/code/duplicate/message.
-export async function copySignal(userId, signalId, notionalUsdt) {
-  const { data, error } = await supabase.rpc('copy_signal', { p_signal_id: signalId, p_notional_usdt: notionalUsdt ?? null });
+// Ronde 103a (dialog Salin, sql/50): parameter leverage + saldo acuan
+// follower (keduanya null = nilai sumber / tersimpan). Jawaban RPC:
+// {ok, code, duplicate, copy, effective_notional_usd, ref_balance_usd,
+// message}. Kembalikan objek copy bentuk {id, ...} seperti sebelumnya +
+// teruskan ok/code/duplicate/message + effectiveNotionalUsd/refBalanceUsd.
+export async function copySignal(userId, signalId, notionalUsdt, leverage, refBalanceUsd) {
+  const { data, error } = await supabase.rpc('copy_signal', { p_signal_id: signalId, p_notional_usdt: notionalUsdt ?? null, p_leverage: leverage ?? null, p_ref_balance_usd: refBalanceUsd ?? null });
   if (error) throw error;
   const res = data || {};
-  return { ...(res.copy || {}), ok: res.ok, code: res.code, duplicate: !!res.duplicate, message: res.message };
+  return { ...(res.copy || {}), ok: res.ok, code: res.code, duplicate: !!res.duplicate, message: res.message, effectiveNotionalUsd: res.effective_notional_usd ?? res.copy?.notional_usdt ?? null, refBalanceUsd: res.ref_balance_usd ?? res.copy?.ref_balance_usd ?? null };
 }
 
 // ----------------------------------------------------------------- harga ---
