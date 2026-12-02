@@ -547,7 +547,7 @@ export async function getCryptoPairs() {
     .from('crypto_pairs')
     .select('symbol, price_precision, tick_size, step_size, min_notional, max_leverage, active')
     .eq('active', true)
-    .order('pair', { ascending: true });
+    .order('symbol', { ascending: true });
   if (error) throw error;
   return data || [];
 }
