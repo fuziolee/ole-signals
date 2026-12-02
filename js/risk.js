@@ -111,30 +111,6 @@ export function calcCryptoLeverageGuard({ entry, sl, leverage }) {
   return { ok: leverage < maxLeverage, maxLeverage, slFrac };
 }
 
-// Contoh harga untuk tombol "Isi contoh harga" (R102-fix14,
-// pengali dari preview Gemini yang disetujui user 2026-12-02).
-// Dihitung dari harga mark LIVE, bukan harga statis: jarak entry
-// dari mark 0,8-1% (290-363 poin, selalu > 20 poin minimum),
-// SL 0,8% dari entry, TP 2,2% dari entry -> RR 2,75.
-// Hanya mengisi entry/SL/TP; notional + leverage tidak diubah.
-// null bila mark tidak valid.
-export function cryptoExamplePrices({ mark, direction, entryType, decimals }) {
-  const m = Number(mark);
-  if (!Number.isFinite(m) || !(m > 0)) return null;
-  if (direction !== 'BUY' && direction !== 'SELL') return null;
-  if (entryType !== 'stop' && entryType !== 'limit') return null;
-  const d = Number.isFinite(decimals) && decimals >= 0 ? decimals : 2;
-  const f = Math.pow(10, d);
-  const round = (v) => Math.round(v * f) / f;
-  let entryMult;
-  if (direction === 'BUY') entryMult = entryType === 'limit' ? 0.990 : 1.008;
-  else entryMult = entryType === 'limit' ? 1.010 : 0.992;
-  const entry = round(m * entryMult);
-  const slMult = direction === 'BUY' ? 0.992 : 1.008;
-  const tpMult = direction === 'BUY' ? 1.022 : 0.978;
-  return { entry, sl: round(entry * slMult), tp: round(entry * tpMult) };
-}
-
 // Validasi client meniru aturan server (sql/45 7c2 + sql/46 guard 7c).
 // Kembalikan kode error pertama yang kena, atau null bila lolos. Server
 // tetap memeriksa ulang semuanya. Urutan cermin server: pair -> invalid

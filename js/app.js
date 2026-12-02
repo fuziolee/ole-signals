@@ -7,7 +7,7 @@ import { supabase } from './supabase.js';
 import { SUPABASE_URL } from './config.js';
 import { t, setLang, getLang } from './i18n.js';
 import { levelName, levelRef, nextLevelRef, downLevelRef, PAY_GATE_LEVEL, START_BALANCE_USD } from './levels.js';
-import { CRYPTO_PAIRS, calcRr, calcCryptoRisk, calcCryptoMargin, calcLiquidationEstimate, calcCryptoLeverageGuard, cryptoPendingDistancePoints, cryptoExamplePrices, validateCryptoSignal, decimalsForPair, CRYPTO_MIN_NOTIONAL, MIN_PENDING_POINTS } from './risk.js';
+import { CRYPTO_PAIRS, calcRr, calcCryptoRisk, calcCryptoMargin, calcLiquidationEstimate, calcCryptoLeverageGuard, cryptoPendingDistancePoints, validateCryptoSignal, decimalsForPair, CRYPTO_MIN_NOTIONAL, MIN_PENDING_POINTS } from './risk.js';
 import { computeStats, rankedTraders, pointSize, pointsPnl } from './stats.js';
 import * as api from './api.js';
 
@@ -4755,7 +4755,6 @@ function signalFormHtml(editing) {
   return `<div class="card sf-card">
     <div class="sf-head">
       <h2>${esc(editing ? t('formTitleEdit') : t('formTitleNew'))}</h2>
-      ${editing ? '' : `<button type="button" class="btn-ghost" id="sf-fill">${esc(t('sfFillExample'))}</button>`}
     </div>
     <div class="sf-pills">
       <span class="sf-pill">Level ${sfLevel} · <b>${esc(levelName(sfLevel, getLang()))}</b></span>
@@ -4854,7 +4853,6 @@ function signalFormHtml(editing) {
           ${editing ? `<button class="btn compact" type="button" id="sf-cancel-edit">${esc(t('cancelEdit'))}</button>` : ''}
         </div>
         <div class="err" id="sf-err" style="color:var(--sell); font-size:13px; min-height:1.2em; margin-bottom:8px;"></div>
-        <p class="sf-postnote">${esc(t('sfPostNote'))}</p>
       </aside>
       </div>
     </form>
@@ -5136,26 +5134,6 @@ function bindSignalForm(editing) {
   if (levRange) {
     levRange.addEventListener('input', () => {
       $('#sf-leverage').value = levRange.value;
-      refreshRiskBox();
-    });
-  }
-  // R102-fix14: "Isi contoh harga": isi entry/SL/TP dari mark LIVE
-  // (cryptoExamplePrices, js/risk.js); notional + leverage tidak diubah.
-  // Mode edit: tombol tidak dirender, harga sinyal yang diedit dipertahankan.
-  const fillBtn = $('#sf-fill');
-  if (fillBtn) {
-    fillBtn.addEventListener('click', () => {
-      const v = readSignalForm();
-      const rawMark = S.prices.get(v.pair);
-      const ex = cryptoExamplePrices({
-        mark: (typeof rawMark === 'number' && rawMark > 0) ? rawMark : null,
-        direction: v.direction, entryType: v.entryType,
-        decimals: decimalsForPair(v.pair, registryRow(v.pair)),
-      });
-      if (!ex) { toast(t('sfErrNoPrice'), true); return; }
-      $('#sf-entry').value = ex.entry;
-      $('#sf-sl').value = ex.sl;
-      $('#sf-tp').value = ex.tp;
       refreshRiskBox();
     });
   }
