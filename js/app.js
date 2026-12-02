@@ -4974,7 +4974,7 @@ function refreshRiskBox() {
   // Slider + input angka leverage: batas live per pair (fix11).
   const range = $('#sf-levrange');
   if (range) {
-    range.max = String(Math.min(50, maxLev ?? 50));
+    range.max = String(maxLev ?? 50);
     if (Number.isInteger(v.leverage) && v.leverage >= 1) range.value = String(v.leverage);
   }
   const levIn = $('#sf-leverage');
