@@ -347,6 +347,18 @@ h2, h3 { font-family: "Archivo", "Source Sans 3", system-ui, sans-serif; }
 .sf-warn { color: var(--sell-text); }
 .sf-errors { margin: 0 0 10px; padding: 0; list-style: none; }
 .sf-errors li { font-size: 12.5px; color: var(--sell-text); padding: 6px 8px; background: var(--sell-bg); border-radius: 8px; margin-bottom: 6px; }
+/* Ronde 103a: dialog Salin - grid 2 kolom (USDT + leverage), tumpuk di
+   bawah 560px; kotak hitungan memakai ulang .sf-calc/.sf-riskbox/
+   .sf-riskbar/.sf-stats/.sf-errors dari form posting. */
+.cp-sig { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-bottom: 12px; font-size: 13.5px; }
+.cp-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.cp-hint { font-size: 12px; color: var(--muted); margin-top: 5px; }
+.cp-note { font-size: 12.5px; color: var(--muted); background: var(--panel-2); border-radius: 8px; padding: 8px; margin-bottom: 10px; }
+.cp-warn { font-size: 12.5px; color: var(--amber); background: var(--panel-2); border-radius: 8px; padding: 8px; margin-bottom: 10px; }
+.cp-status { font-size: 12px; color: var(--muted); margin-top: 4px; }
+@media (max-width: 560px) {
+  .cp-grid { grid-template-columns: 1fr; }
+}
 .sf-oknote { font-size: 12.5px; color: var(--buy); background: var(--buy-bg); border-radius: 8px; padding: 8px; margin-bottom: 10px; }
 .sf-foot { display: grid; gap: 8px; }
 .sf-foot .btn.primary { min-height: 44px; }
