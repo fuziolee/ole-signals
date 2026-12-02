@@ -3586,8 +3586,8 @@ function monthTableHtml(months, surface) {
         // R26: bulan tanpa trade tertutup tampil "—" (bukan $0.00).
         if (!e) return `<tr><td class="mono" style="font-weight:700">${esc(mName)}</td><td class="num mono">—</td><td class="num mono">—</td><td class="num mono">0</td><td class="num mono">—</td></tr>`;
         return `<tr><td class="mono" style="font-weight:700">${esc(mName)}</td>`
-          + `<td class="num mono ${e.profit >= 0 ? 'pips-pos' : 'pips-neg'}">${esc(fmtUsd(e.profit))}</td>`
-          + `<td class="num mono ${e.points >= 0 ? 'pips-pos' : 'pips-neg'}">${e.points >= 0 ? '+' : ''}${Math.round(e.points)}</td>`
+          + `<td class="num mono ${e.profit > 0 ? 'pips-pos' : e.profit < 0 ? 'pips-neg' : ''}">${esc(fmtUsd(e.profit))}</td>`
+          + `<td class="num mono ${e.points > 0 ? 'pips-pos' : e.points < 0 ? 'pips-neg' : ''}">${e.points >= 0 ? '+' : ''}${Math.round(e.points)}</td>`
           + `<td class="num mono">${e.trades}</td>`
           + `<td class="num mono">${e.wr === null ? '—' : ds(e.wr.toFixed(1)) + '%'}</td></tr>`;
       }).join('');
@@ -3614,14 +3614,14 @@ function pairTableHtml(s, subKey = 'stPairSub') {
     return `<tr><td class="mono" style="font-weight:700">${esc(e.pair)}</td>`
       + `<td class="num mono">${e.trades}</td>`
       + `<td class="num mono">${e.wr === null ? '—' : ds(e.wr.toFixed(1)) + '%'}</td>`
-      + `<td class="num mono ${e.totalUSD >= 0 ? 'pips-pos' : 'pips-neg'}">${esc(fmtUsd(e.totalUSD, true))}</td>`
+      + `<td class="num mono ${e.totalUSD > 0 ? 'pips-pos' : e.totalUSD < 0 ? 'pips-neg' : ''}">${esc(fmtUsd(e.totalUSD, true))}</td>`
       + `<td class="num mono">${fmtPf(e.pf)}</td>`
-      + `<td class="num mono ${e.totalR >= 0 ? 'pips-pos' : 'pips-neg'}">${esc(fmtR(e.totalR))}</td>`
+      + `<td class="num mono ${e.totalR > 0 ? 'pips-pos' : e.totalR < 0 ? 'pips-neg' : ''}">${esc(fmtR(e.totalR))}</td>`
       + `<td class="num mono">${e.avgRR === null ? '\u2014' : esc(ds(e.avgRR.toFixed(2)))}</td>`
       + `<td class="num mono">${e.avgSL === null ? '—' : ds(e.avgSL.toFixed(1))}</td>`
       + `<td class="num mono">${e.avgTP === null ? '—' : ds(e.avgTP.toFixed(1))}</td>`
       + `<td class="num mono">${longTxt}</td>`
-      + `<td class="num mono pips-neg">${e.drawdown.usd > 0 ? '-' + esc(fmtUsd(e.drawdown.usd)) + ` (${e.drawdown.pct.toFixed(1)}%)` : '—'}</td>`
+      + `<td class="num mono ${e.drawdown.usd > 0 ? 'pips-neg' : ''}">${e.drawdown.usd > 0 ? '-' + esc(fmtUsd(e.drawdown.usd)) + ` (${e.drawdown.pct.toFixed(1)}%)` : '\u2014'}</td>`
       + `<td class="num mono">${fmtRf(e.recovery)}</td>`
       + `<td class="num mono">${fmtHold(e.avgHold)}</td></tr>`;
   }).join('') : `<tr><td colspan="13" style="color:var(--muted)">${esc(t('ppNoTrades'))}</td></tr>`;
@@ -3636,19 +3636,23 @@ function pairTableHtml(s, subKey = 'stPairSub') {
 // bawah .cols; helper ini dipakai di rail kanan. Hanya dipanggil
 // cabang Profil Trader, jadi tidak ada view lain yang berubah.
 function statsTableHtml(s) {
-  const row = (label, value) => `<div class="srow"><span>${esc(label)}</span><b>${esc(value)}</b></div>`;
+  // R102-fix12: angka untung hijau, angka rugi merah, nol netral.
+  // Max drawdown usd selalu >= 0 (besaran kerugian): merah bila > 0.
+  // Recovery null (tampil strip) netral; Infinity (> 0) hijau.
+  const signCls = (v) => (v > 0 ? 'pips-pos' : v < 0 ? 'pips-neg' : '');
+  const row = (label, value, cls = '') => `<div class="srow"><span>${esc(label)}</span><b class="${cls}">${esc(value)}</b></div>`;
   return row(t('stTotalSignals'), String(s.totalSignals))
     + row(t('stWinRate'), ds(s.wr.toFixed(1)) + '%')
-    + row(t('stProfitNet'), fmtUsdId(s.totalUSD))
-    + row(t('stTotalRRow'), ds(s.totalR.toFixed(2)))
+    + row(t('stProfitNet'), fmtUsdId(s.totalUSD), signCls(s.totalUSD))
+    + row(t('stTotalRRow'), ds(s.totalR.toFixed(2)), signCls(s.totalR))
     + row(t('stAvgRRow'), s.avgRR === null ? '\u2014' : ds(s.avgRR.toFixed(2)))
     + row(t('stProfitFactor'), ds(fmtPf(s.pf)))
-    + row(t('stMaxDDRow'), fmtUsdId(s.drawdown.usd) + ' (' + ds(s.drawdown.pct.toFixed(2)) + '%)')
-    + row(t('stRecovery'), ds(fmtRf(s.recovery)))
+    + row(t('stMaxDDRow'), fmtUsdId(s.drawdown.usd) + ' (' + ds(s.drawdown.pct.toFixed(2)) + '%)', s.drawdown.usd > 0 ? 'pips-neg' : '')
+    + row(t('stRecovery'), ds(fmtRf(s.recovery)), signCls(s.recovery))
     + row(t('stStreakWinLong'), String(s.streaks.longestWin))
     + row(t('stStreakLoseLong'), String(s.streaks.longestLose))
     + row(t('stHoldAvgRow'), fmtHold(s.avgHold))
-    + row(t('stTotalPoints'), fmtPointsSigned(s.totalPoints));
+    + row(t('stTotalPoints'), fmtPointsSigned(s.totalPoints), signCls(s.totalPoints));
 }
 function statsSectionHtml(s, titleKey, subKey = null) {
   return `<div class="subcard stat-table"><h3>${esc(t(titleKey))}</h3>`
@@ -4538,6 +4542,19 @@ async function renderTraderProfile() {
     if (b) b.innerHTML = `<div class="empty"><strong>${esc(t('errNetwork'))}</strong></div>`;
   }
 }
+// R102-fix12: kartu saldo kecil untuk profil PUBLIK (bukan
+// balanceCardHtml: kartu itu memakai S.trader + S.mySignals +
+// syarat level akun sendiri). Sumber + formatter SAMA dengan kartu
+// workspace: trader_progress.balance_usd, fmtUsd.
+function publicBalanceCardHtml(traderId) {
+  const tr = S.traders.find((x) => x.profile_id === traderId);
+  const p = progressOf(tr);
+  const balance = p ? Number(p.balance_usd) : START_BALANCE_USD;
+  return `<div class="balance-card"><div class="balance-top"><div>`
+    + `<div style="font-size:12.5px;color:var(--muted);text-transform:uppercase;letter-spacing:.06em;">${esc(t('publicBalanceCard'))}</div>`
+    + `<div class="amt">${esc(fmtUsd(balance))}</div>`
+    + `</div></div></div>`;
+}
 function renderTraderProfileBody(traderId) {
   const box = $('#trader-profile-body');
   if (!box) return;
@@ -4553,6 +4570,7 @@ function renderTraderProfileBody(traderId) {
       + monthTableHtml(st.months, 'profile')
       + pairTableHtml(st, 'stPairSubAbove')
       + `</div><div>`
+      + publicBalanceCardHtml(traderId)
       + statsSectionHtml(st, 'officeStatsTitle', null)
       + `</div></div>`;
     bindMonthYear('profile', () => renderTraderProfileBody(traderId));
