@@ -4542,18 +4542,12 @@ async function renderTraderProfile() {
     if (b) b.innerHTML = `<div class="empty"><strong>${esc(t('errNetwork'))}</strong></div>`;
   }
 }
-// R102-fix12: kartu saldo kecil untuk profil PUBLIK (bukan
-// balanceCardHtml: kartu itu memakai S.trader + S.mySignals +
-// syarat level akun sendiri). Sumber + formatter SAMA dengan kartu
-// workspace: trader_progress.balance_usd, fmtUsd.
+// R102-fix13: kartu publik kini kartu Saldo LENGKAP (saldo + progres
+// level), dihitung untuk trader yang dilihat, bukan akun login.
 function publicBalanceCardHtml(traderId) {
   const tr = S.traders.find((x) => x.profile_id === traderId);
-  const p = progressOf(tr);
-  const balance = p ? Number(p.balance_usd) : START_BALANCE_USD;
-  return `<div class="balance-card"><div class="balance-top"><div>`
-    + `<div style="font-size:12.5px;color:var(--muted);text-transform:uppercase;letter-spacing:.06em;">${esc(t('publicBalanceCard'))}</div>`
-    + `<div class="amt">${esc(fmtUsd(balance))}</div>`
-    + `</div></div></div>`;
+  const aktif = S.traderSignals.filter((s) => s.trader_id === traderId && s.status === 'AKTIF');
+  return balanceCardHtmlFor(tr, { labelKey: 'publicBalanceCard', floatingFromKey: 'balFloatingFromPublic', aktif });
 }
 function renderTraderProfileBody(traderId) {
   const box = $('#trader-profile-body');
@@ -4575,6 +4569,9 @@ function renderTraderProfileBody(traderId) {
       + `</div></div>`;
     bindMonthYear('profile', () => renderTraderProfileBody(traderId));
     bindChartYear('profile', () => renderTraderProfileBody(traderId), chartYearPoints(st));
+    // R102-fix13: tombol panduan di kartu Saldo publik (sama seperti workspace).
+    const balGuide = $('#bal-guide-link');
+    if (balGuide) balGuide.addEventListener('click', () => openGuideSection('level'));
     updateBoardScrollHints(box);
     return;
   }
@@ -4622,8 +4619,12 @@ function renderTraderProfileBody(traderId) {
 }
 
 // ------------------------------------------------- Trader: saldo & statistik ---
-function balanceCardHtml() {
-  const p = progressOf(S.trader);
+// R102-fix13: kartu Saldo lengkap untuk trader APAPUN. Workspace
+// memanggilnya dengan S.trader + sinyal AKTIF sendiri; profil publik
+// memanggilnya dengan trader yang dilihat + sinyal AKTIF trader itu.
+// Satu sumber rendering, tidak ada duplikasi blok.
+function balanceCardHtmlFor(trader, opts) {
+  const p = progressOf(trader);
   const level = p ? Number(p.level) || 1 : 1;
   const balance = p ? Number(p.balance_usd) : START_BALANCE_USD;
   const r = p ? Number(p.r_since_level) || 0 : 0;
@@ -4633,8 +4634,8 @@ function balanceCardHtml() {
   const downRef = downLevelRef(level);
   const cumProfit = balance - START_BALANCE_USD;
   const pctStart = ((balance - START_BALANCE_USD) / START_BALANCE_USD) * 100;
-  // Floating dari sinyal AKTIF saya (butuh harga live; "—" bila tak ada).
-  const aktif = S.mySignals.filter((s) => s.status === 'AKTIF');
+  // Floating dari sinyal AKTIF trader ini (butuh harga live; strip bila tak ada).
+  const aktif = opts.aktif || [];
   let floating = null;
   if (aktif.length === 0) floating = 0;
   else {
@@ -4698,14 +4699,14 @@ function balanceCardHtml() {
   return `<div class="balance-card">
     <div class="balance-top">
       <div>
-        <div style="font-size:12.5px;color:var(--muted);text-transform:uppercase;letter-spacing:.06em;">${esc(t('balanceCard'))}</div>
+        <div style="font-size:12.5px;color:var(--muted);text-transform:uppercase;letter-spacing:.06em;">${esc(t(opts.labelKey))}</div>
         <div class="amt">${esc(fmtUsd(balance))}</div>
       </div>
     </div>
     <div class="sig-facts" style="margin-top:0;">
       <span>${esc(t('balStartPrefix'))}${esc(t('balCumProfit'))}: <b>${esc(fmtUsd(cumProfit))}</b> (${pctStart >= 0 ? '+' : ''}${ds(pctStart.toFixed(1))}% ${esc(t('balPctStart'))})</span>
       <span>${esc(t('balEquity'))}: <b>${equity !== null ? esc(fmtUsd(equity)) : '—'}</b></span>
-      <span>${esc(t('balFloating'))}: <b>${floating !== null ? esc(fmtUsd(floating)) : '—'}</b>${esc(t('balFloatingFrom'))}</span>
+      <span>${esc(t('balFloating'))}: <b>${floating !== null ? esc(fmtUsd(floating)) : '\u2014'}</b>${esc(t(opts.floatingFromKey || 'balFloatingFrom'))}</span>
     </div>
     <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
       <span class="pill gold">Level ${level} · ${esc(levelName(level, getLang()))}</span>
@@ -4729,6 +4730,9 @@ function balanceCardHtml() {
     </div>
     <button class="guidelink" id="bal-guide-link" type="button" style="padding-top:0;">${esc(t('balGuide'))}<span aria-hidden="true"> ${ICONS.arrow}</span></button>
   </div>`;
+}
+function balanceCardHtml() {
+  return balanceCardHtmlFor(S.trader, { labelKey: 'balanceCard', floatingFromKey: 'balFloatingFrom', aktif: S.mySignals.filter((s) => s.status === 'AKTIF') });
 }
 
 // ------------------------------------------------------------- form sinyal ---
