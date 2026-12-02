@@ -7,7 +7,7 @@ import { supabase } from './supabase.js';
 import { SUPABASE_URL } from './config.js';
 import { t, setLang, getLang } from './i18n.js';
 import { levelName, levelRef, nextLevelRef, downLevelRef, PAY_GATE_LEVEL, START_BALANCE_USD } from './levels.js';
-import { CRYPTO_PAIRS, calcRr, calcCryptoRisk, calcCryptoMargin, calcLiquidationEstimate, cryptoPendingDistancePoints, validateCryptoSignal, decimalsForPair, CRYPTO_MIN_NOTIONAL } from './risk.js';
+import { CRYPTO_PAIRS, calcRr, calcCryptoRisk, calcCryptoMargin, calcLiquidationEstimate, calcCryptoLeverageGuard, cryptoPendingDistancePoints, cryptoExamplePrices, validateCryptoSignal, decimalsForPair, CRYPTO_MIN_NOTIONAL, MIN_PENDING_POINTS } from './risk.js';
 import { computeStats, rankedTraders, pointSize, pointsPnl } from './stats.js';
 import * as api from './api.js';
 
@@ -2138,6 +2138,10 @@ function repaintVisibleSignalLists() {
   // 1 menit + reset daftar) dan JANGAN renderOffice (refetch sinyal +
   // form edit tab Trader bisa terhapus); kartu office diperbarui saat
   // navigasi (showView) seperti sebelumnya.
+  // R102-fix14: form posting ikut disegarkan tiap poll harga; hanya
+  // teks/hitungan di rail (refreshRiskBox tidak pernah menyentuh nilai
+  // input), jadi form edit tidak terhapus seperti renderTraderWork.
+  if ($('#sig-form')) refreshRiskBox();
   // R83: jangan repaint saat layar reset (R64), konten #app sedang hidden.
   if (S.authScreen === 'reset' || S.authScreen === 'resetDone') return;
   if (S.view === 'home') { renderHomeList(); return; }
@@ -4742,16 +4746,36 @@ function signalFormHtml(editing) {
   // paintPostUsernameWarn) — banner + tombol submit dinonaktifkan supaya
   // pengguna tidak mengisi form dengan sia-sia.
   const needUsername = !S.trader?.username;
-  return `<div class="card">
-    <h2>${esc(editing ? t('formTitleEdit') : t('formTitleNew'))}</h2>
+  // R102-fix14: pills header dari nilai live (level + saldo acuan).
+  const prog = progressOf(S.trader);
+  const sfLevel = prog ? Number(prog.level) || 1 : 1;
+  const sfRef = prog && Number(prog.level_ref_balance) > 0
+    ? Number(prog.level_ref_balance) : START_BALANCE_USD;
+  const sfMaxRisk = sfRef * 0.01;
+  return `<div class="card sf-card">
+    <div class="sf-head">
+      <h2>${esc(editing ? t('formTitleEdit') : t('formTitleNew'))}</h2>
+      ${editing ? '' : `<button type="button" class="btn-ghost" id="sf-fill">${esc(t('sfFillExample'))}</button>`}
+    </div>
+    <div class="sf-pills">
+      <span class="sf-pill">Level ${sfLevel} · <b>${esc(levelName(sfLevel, getLang()))}</b></span>
+      <span class="sf-pill">${esc(t('sfRefLbl'))}: <b>${esc(fmtUsd(sfRef))}</b></span>
+      <span class="sf-pill">Margin: <b>ISOLATED</b></span>
+      <span class="sf-pill">${esc(t('sfTriggerLbl'))}: <b>Mark Price</b></span>
+    </div>
     <div class="risk-note"><span>${t('formRisk')}</span></div>
     ${needUsername ? `<div class="risk-note" role="alert"><span><strong>${esc(t('postUsernameWarnTitle'))}</strong> ${esc(t('postUsernameWarn'))} <button type="button" class="linkbtn" id="sf-username-cta">${esc(t('postUsernameWarnCta'))}</button></span></div>` : ''}
     <form id="sig-form">
-      <div class="fgrid">
+      <div class="sf-layout">
+      <section class="sf-form">
+      <div class="sf-pairbar">
         <div class="field">
           <label for="sf-pair">${esc(t('formPairLbl'))}</label>
           ${dropdownHtml('sf-pair', CRYPTO_PAIRS.map((p) => [p, p]), sig ? sig.pair : null)}
         </div>
+        <div class="sf-lastprice"><span class="sf-lastprice-lbl">${esc(t('sfLastPrice'))}</span><span class="sf-lastprice-val num" id="sf-lastprice">\u2014</span></div>
+      </div>
+      <div class="sf-row2">
         <div class="field">
           <label>${esc(t('direction'))}</label>
           <div class="dir-toggle" role="group">
@@ -4759,8 +4783,6 @@ function signalFormHtml(editing) {
             <button type="button" class="sell" id="sf-sell" aria-pressed="${sig ? String(sig.direction === 'SELL') : 'false'}">${esc(t('sell'))}</button>
           </div>
         </div>
-      </div>
-      <div class="fgrid">
         <div class="field">
           <label>${esc(t('formEntryTypeLbl'))}</label>
           <div class="dir-toggle" role="group">
@@ -4768,40 +4790,83 @@ function signalFormHtml(editing) {
             <button type="button" id="sf-limit" aria-pressed="${sig ? String(sig.entry_type === 'limit') : 'false'}">${esc(t('entryLimit'))}</button>
           </div>
         </div>
-        <div class="field">
-          <label for="sf-notional">${esc(t('formNotionalLbl'))}</label>
-          <input id="sf-notional" type="number" step="any" min="0" required value="${sig ? esc(sig.notional_usdt) : '100'}" />
-          <span class="hint" id="sf-minnotional-hint"></span>
-        </div>
       </div>
-      <div class="fgrid">
-        <div class="field">
-          <label for="sf-entry">${esc(t('formEntryLbl'))}</label>
-          <input id="sf-entry" type="number" step="any" min="0" required value="${sig ? esc(sig.entry) : ''}" />
-          <span class="hint">${esc(t('formEntryDistHint'))}</span>
-        </div>
-        <div class="field">
-          <label for="sf-tp">${esc(t('takeProfit'))}</label>
-          <input id="sf-tp" type="number" step="any" min="0" required value="${sig ? esc(sig.take_profit) : ''}" />
-        </div>
+      <div class="field">
+        <label for="sf-notional">${esc(t('formNotionalLbl'))}</label>
+        <div class="sf-suffix"><input id="sf-notional" type="number" step="any" min="0" required value="${sig ? esc(sig.notional_usdt) : '100'}" /><span class="sf-unit">USDT</span></div>
+        <div class="sf-chips" role="group" aria-label="${esc(t('formNotionalLbl'))}">${[500, 1000, 2500, 5000, 10000].map((n) => `<button type="button" data-sf-usdt="${n}" aria-pressed="false">${esc(n.toLocaleString(getLang() === 'en' ? 'en-US' : 'id-ID'))}</button>`).join('')}</div>
+        <span class="hint" id="sf-minnotional-hint"></span>
       </div>
-      <div class="fgrid">
-        <div class="field">
-          <label for="sf-sl">${esc(t('stopLoss'))}</label>
-          <input id="sf-sl" type="number" step="any" min="0" required value="${sig ? esc(sig.stop_loss) : ''}" />
+      <div class="field">
+        <div class="sf-row3">
+          <div>
+            <label for="sf-entry" id="sf-entry-label">${esc(t('formEntryLbl'))}</label>
+            <input id="sf-entry" type="number" step="any" min="0" required value="${sig ? esc(sig.entry) : ''}" />
+          </div>
+          <div>
+            <label for="sf-sl">${esc(t('stopLoss'))} <span class="sf-tag-sl num" id="sf-sltag"></span></label>
+            <input id="sf-sl" type="number" step="any" min="0" required value="${sig ? esc(sig.stop_loss) : ''}" />
+          </div>
+          <div>
+            <label for="sf-tp">${esc(t('takeProfit'))} <span class="sf-tag-tp num" id="sf-tptag"></span></label>
+            <input id="sf-tp" type="number" step="any" min="0" required value="${sig ? esc(sig.take_profit) : ''}" />
+          </div>
         </div>
-        <div class="field">
-          <label for="sf-leverage">${esc(t('formLeverageLbl'))}</label>
-          <input id="sf-leverage" type="number" step="1" min="1" required value="${sig ? esc(sig.leverage) : '10'}" />
+        <span class="hint" id="sf-entry-hint">${esc(t('formEntryDistHint'))}</span>
+      </div>
+      <div class="field">
+        <label for="sf-leverage">${esc(t('formLeverageLbl'))}</label>
+        <div class="sf-levrow">
+          <input type="range" id="sf-levrange" min="1" max="50" step="1" value="${sig ? esc(sig.leverage) : '10'}" aria-label="${esc(t('formLeverageLbl'))}" />
+          <div class="sf-suffix small"><input id="sf-leverage" type="number" step="1" min="1" required value="${sig ? esc(sig.leverage) : '10'}" /><span class="sf-unit">x</span></div>
         </div>
+        <div class="sf-chips" role="group" aria-label="${esc(t('formLeverageLbl'))}">${[3, 5, 10, 20, 25, 50].map((n) => `<button type="button" data-sf-lev="${n}" aria-pressed="false">${n}x</button>`).join('')}</div>
+        <span class="hint" id="sf-maxlev-hint"></span>
       </div>
-      <div id="sf-risk"></div>
-      <div class="err" id="sf-err" style="color:var(--sell); font-size:13px; min-height:1.2em; margin-bottom:8px;"></div>
-      <div class="row">
-        <button class="btn primary compact" type="submit" id="sf-submit"${needUsername ? ' disabled' : ''}><span aria-hidden="true">${ICONS.lock}</span>${editing ? esc(t('submitEdit')) : esc(t('postSignal'))}</button>
+      </section>
+      <aside class="sf-calc" aria-label="${esc(t('sfCalcTitle'))}">
+        <div class="sf-calc-head">
+          <h3>${esc(t('sfCalcTitle'))}</h3>
+          <span class="sf-badge" id="sf-dirbadge">${esc(t('buy'))}</span>
+        </div>
+        <div class="sf-riskbox">
+          <div class="sf-risk-top"><span>${esc(t('sfRiskSl'))}</span><b class="num" id="sf-riskval">\u2014</b></div>
+          <div class="sf-riskbar" aria-hidden="true"><div id="sf-riskfill"></div></div>
+          <div class="sf-riskcap" id="sf-riskcap"></div>
+        </div>
+        <dl class="sf-stats">
+          <div class="sf-stat"><dt>${esc(t('sfMarginLbl'))}</dt><dd class="num" id="sf-stat-margin">\u2014</dd></div>
+          <div class="sf-stat"><dt>${esc(t('sfProfitLbl'))}</dt><dd class="num" id="sf-stat-profit">\u2014</dd></div>
+          <div class="sf-stat"><dt>${esc(t('riskReward'))}</dt><dd class="num" id="sf-stat-rr">\u2014</dd></div>
+          <div class="sf-stat"><dt>${esc(t('sfLiqLbl'))}</dt><dd class="num" id="sf-stat-liq">\u2014</dd></div>
+          <div class="sf-stat"><dt>${esc(t('sfDistLbl'))}</dt><dd class="num" id="sf-stat-dist">\u2014</dd></div>
+          <div class="sf-stat"><dt>${esc(t('sfStatusLbl'))}</dt><dd><span class="sf-badge sf-badge-pending">PENDING</span></dd></div>
+        </dl>
+        <div class="sf-quota" id="sf-quota"></div>
+        <div class="sf-note" id="sf-entrynote"></div>
+        <div class="sf-rrnote" id="sf-rrnote"></div>
+        <div class="sf-warn" id="sf-marginwarn"></div>
+        <div class="sf-warn" id="sf-resetwarn"></div>
+        <ul class="sf-errors" id="sf-errors"></ul>
+        <div class="sf-oknote" id="sf-oknote">${esc(t('sfOkNote'))}</div>
+        <div class="sf-foot">
+          <button class="btn primary" type="submit" id="sf-submit"${needUsername ? ' disabled' : ''}><span aria-hidden="true">${ICONS.lock}</span>${editing ? esc(t('submitEdit')) : esc(t('postSignal'))}</button>
+          ${editing ? `<button class="btn compact" type="button" id="sf-cancel-edit">${esc(t('cancelEdit'))}</button>` : ''}
+        </div>
+        <div class="err" id="sf-err" style="color:var(--sell); font-size:13px; min-height:1.2em; margin-bottom:8px;"></div>
+        <p class="sf-postnote">${esc(t('sfPostNote'))}</p>
+      </aside>
       </div>
-      ${editing ? `<div class="row"><button class="btn compact" type="button" id="sf-cancel-edit">${esc(t('cancelEdit'))}</button></div>` : ''}
     </form>
+  </div>
+  <div class="sf-rules">
+    <strong>${esc(t('sfRulesTitle'))}</strong>
+    <ul>
+      <li>${esc(t('sfRuleRisk', { level: sfLevel, bal: fmtUsd(sfRef), max: fmtUsd(sfMaxRisk) }))}</li>
+      <li>${esc(t('sfRuleRr'))}</li>
+      <li>${esc(t('sfRuleTypes'))}</li>
+      <li>${esc(t('sfRuleQuota'))}</li>
+    </ul>
   </div>`;
 }
 
@@ -4820,9 +4885,63 @@ function readSignalForm() {
   };
 }
 
+// R102-fix14: daftar kesalahan tampilan saja (display-only) untuk rail
+// "Hitungan langsung". Cerminan validateCryptoSignal di js/risk.js:
+// predikat dan urutan SAMA dengan gate (invalid -> invalid-order -> rr
+// -> risk -> minnotional -> leverage/guard -> maxleverage -> entrytype
+// -> distance; mark hilang = 'invalid' di tahap entrytype). Tiap cek
+// hanya dievaluasi bila inputnya cukup valid untuk dihitung (mis. RR
+// dilewati bila SL = entry, karena itu sudah dilaporkan errOrder).
+// INVARIAN: gate (validateCryptoSignal) === null <==> daftar ini kosong.
+// Quota per pair, masa jeda reset, dan username BUKAN bagian gate:
+// ketiganya hanya menonaktifkan tombol submit (lihat refreshRiskBox).
+// collectFormErrors tidak pernah dipakai untuk memutuskan validasi;
+// ia hanya merender daftar.
+function collectFormErrors(v, ctx) {
+  const errors = [];
+  const finPos = (x) => Number.isFinite(x) && x > 0;
+  const pricesOk = finPos(v.entry) && finPos(v.sl) && finPos(v.tp);
+  if (!finPos(v.entry)) errors.push({ key: 'sfErrEntryInvalid', text: t('sfErrEntryInvalid') });
+  if (!finPos(v.sl)) errors.push({ key: 'sfErrSlInvalid', text: t('sfErrSlInvalid') });
+  if (!finPos(v.tp)) errors.push({ key: 'sfErrTpInvalid', text: t('sfErrTpInvalid') });
+  if (!finPos(v.notional)) errors.push({ key: 'sfErrNotionalInvalid', text: t('sfErrNotionalInvalid') });
+  if (!Number.isInteger(v.leverage) || !(v.leverage >= 1)) errors.push({ key: 'sfErrLevInvalid', text: t('sfErrLevInvalid') });
+  if (pricesOk) {
+    const orderOk = v.direction === 'BUY'
+      ? (v.sl < v.entry && v.entry < v.tp)
+      : (v.tp < v.entry && v.entry < v.sl);
+    if (!orderOk) errors.push({ key: 'errOrder', text: t('errOrder') });
+    else {
+      const rr = calcRr(v.entry, v.sl, v.tp);
+      if (rr !== null && Math.round(rr * 1e6) / 1e6 < 1) errors.push({ key: 'errRr', text: t('errRr') });
+    }
+  }
+  if (finPos(v.entry) && finPos(v.sl) && finPos(v.notional)) {
+    const risk = calcCryptoRisk({ entry: v.entry, sl: v.sl, notional: v.notional, refBalanceUsd: ctx.refBalance });
+    if (ctx.refBalance > 0 && (Math.round(risk.riskUsd * 100) / 100) / ctx.refBalance > 0.01) errors.push({ key: 'errRisk', text: t('errRisk') });
+  }
+  if (finPos(v.notional) && v.notional < ctx.minNotional) errors.push({ key: 'errMinNotional', text: t('errMinNotional', { min: ctx.minNotional, pair: v.pair }) });
+  if (finPos(v.entry) && finPos(v.sl) && v.sl !== v.entry && Number.isInteger(v.leverage) && v.leverage >= 1) {
+    const guard = calcCryptoLeverageGuard({ entry: v.entry, sl: v.sl, leverage: v.leverage });
+    if (!guard.ok) errors.push({ key: 'errLeverage', text: t('errLeverage') });
+  }
+  if (Number.isInteger(v.leverage) && v.leverage >= 1 && ctx.maxLev !== null && v.leverage > ctx.maxLev) errors.push({ key: 'errMaxLeverage', text: t('errMaxLeverage', { pair: v.pair, max: ctx.maxLev }) });
+  if (ctx.mark === null) errors.push({ key: 'sfErrNoPrice', text: t('sfErrNoPrice') });
+  if (ctx.mark !== null && finPos(v.entry)) {
+    const sideOk = v.entryType === 'limit'
+      ? (v.direction === 'BUY' ? v.entry < ctx.mark : v.entry > ctx.mark)
+      : (v.direction === 'BUY' ? v.entry > ctx.mark : v.entry < ctx.mark);
+    if (!sideOk) errors.push({ key: 'errEntryType', text: t('errEntryType', { type: t(v.entryType === 'stop' ? 'entryStop' : 'entryLimit') }) });
+    const dist = cryptoPendingDistancePoints(v.entry, ctx.mark);
+    if (dist !== null && Math.round(dist * 1e4) / 1e4 < MIN_PENDING_POINTS) errors.push({ key: 'errDistance', text: t('errDistance') });
+  }
+  return errors;
+}
+
 function refreshRiskBox() {
-  const box = $('#sf-risk');
-  if (!box) return;
+  // R102-fix14: #sf-risk (kotak lama) sudah tidak ada; penjaga sekarang
+  // #sig-form, yang hanya ada bila form posting sedang dirender.
+  if (!$('#sig-form')) return;
   const v = readSignalForm();
   // Ronde 35: risiko dihitung dari SALDO ACUAN LEVEL ref(level), bukan
   // saldo simulasi aktual. level_ref_balance dirawat recalc/reset;
@@ -4837,62 +4956,137 @@ function refreshRiskBox() {
   // B2-08: nonaktifkan tombol posting saat pair sudah penuh (2 terbuka).
   // Sinyal yang sedang diedit tidak dihitung — mengedit salah satu dari
   // 2 sinyal itu tetap diizinkan (server tetap menegakkan batasnya).
-  // (R10: teks catatan kuota dihapus; batas tetap ditegakkan di sini.)
   const nExcl = S.mySignals.filter((s) => s.pair === v.pair && (s.status === 'PENDING' || s.status === 'AKTIF') && s.id !== S.editingId).length;
   const full = nExcl >= 2;
-  const submitBtn = $('#sf-submit');
-  // R9-6: tombol juga nonaktif bila username trader belum dibuat
-  // (banner postUsernameWarn) — jangan timpa disabled itu dengan `full`
-  // saja; kedua kondisi digabung.
-  if (submitBtn) submitBtn.disabled = full || !S.trader?.username || inResetCd;
   const maxLev = registryRow(v.pair)?.max_leverage ?? null;
-  const err = validateCryptoSignal({ ...v, refBalanceUsd: refBalance, prices: S.prices, maxLeverage: maxLev });
-  const rr = calcRr(v.entry, v.sl, v.tp);
+  const minNotional = CRYPTO_MIN_NOTIONAL[v.pair] ?? 5;
+  // S.prices adalah Map<pair, mark> (angka), bukan objek {mark}.
+  const rawMark = S.prices.get(v.pair);
+  const mark = (typeof rawMark === 'number' && rawMark > 0) ? rawMark : null;
+  const ctx = { refBalance, maxLev, minNotional, mark };
+  const dec = decimalsForPair(v.pair, registryRow(v.pair));
+  const fmtPrice = (x) => fmtNum(x, dec);
+  // Harga terakhir (live mark) + hint min notional / maks leverage.
+  const lp = $('#sf-lastprice');
+  if (lp) lp.textContent = mark !== null ? fmtPrice(mark) : '\u2014';
+  const mnh = $('#sf-minnotional-hint');
+  if (mnh) mnh.textContent = t('formNotionalHint', { min: minNotional });
+  const mlh = $('#sf-maxlev-hint');
+  if (mlh) mlh.textContent = Number.isFinite(maxLev) ? t('binLevHint', { max: maxLev, pair: v.pair }) : '';
+  // Slider + input angka leverage: batas live per pair (fix11).
+  const range = $('#sf-levrange');
+  if (range) {
+    range.max = String(Math.min(50, maxLev ?? 50));
+    if (Number.isInteger(v.leverage) && v.leverage >= 1) range.value = String(v.leverage);
+  }
+  const levIn = $('#sf-leverage');
+  if (levIn) levIn.max = String(maxLev ?? 125);
+  // Chip USDT + chip leverage: tekan yang cocok dengan nilai saat ini.
+  document.querySelectorAll('#sig-form [data-sf-usdt]').forEach((b) => {
+    b.setAttribute('aria-pressed', String(Number.isFinite(v.notional) && Number(b.dataset.sfUsdt) === v.notional));
+  });
+  document.querySelectorAll('#sig-form [data-sf-lev]').forEach((b) => {
+    b.setAttribute('aria-pressed', String(Number.isInteger(v.leverage) && Number(b.dataset.sfLev) === v.leverage));
+  });
+  // Label entry berubah menurut tipe (stop = trigger, limit = entry).
+  const entryLbl = $('#sf-entry-label');
+  if (entryLbl) entryLbl.textContent = t(v.entryType === 'stop' ? 'sfEntryTriggerLbl' : 'sfEntryLimitLbl');
+  // Badge arah di rail.
+  const badge = $('#sf-dirbadge');
+  if (badge) {
+    badge.textContent = v.direction === 'BUY' ? t('buy') : t('sell');
+    badge.classList.toggle('buy', v.direction === 'BUY');
+    badge.classList.toggle('sell', v.direction === 'SELL');
+  }
+  // Tag jarak SL / TP dalam poin (Q4).
   const slPoints = (Number.isFinite(v.entry) && Number.isFinite(v.sl)) ? Math.abs(v.entry - v.sl) / pointSize(v.entry) : null;
   const tpPoints = (Number.isFinite(v.entry) && Number.isFinite(v.tp)) ? Math.abs(v.tp - v.entry) / pointSize(v.entry) : null;
+  const slTag = $('#sf-sltag');
+  if (slTag) slTag.textContent = slPoints === null ? '' : `(${fmtNum(Math.round(slPoints), 0)} poin)`;
+  const tpTag = $('#sf-tptag');
+  if (tpTag) tpTag.textContent = tpPoints === null ? '' : `(${fmtNum(Math.round(tpPoints), 0)} poin)`;
+  // Hint jarak entry dari mark live (poin); tanpa mark, hint statis saja.
+  const hint = $('#sf-entry-hint');
+  if (hint) {
+    const d = (Number.isFinite(v.entry) && mark !== null) ? cryptoPendingDistancePoints(v.entry, mark) : null;
+    hint.textContent = d === null
+      ? t('formEntryDistHint')
+      : `${t('formEntryDistHint')} ${t('sfEntryDistNow', { n: Math.round(d), mark: fmtPrice(mark) })}`;
+  }
+  // Hitungan utama dari rumus live (js/risk.js): risiko, margin, profit,
+  // RR, likuidasi (m = 0,004). Masing-masing '--' bila input belum lengkap.
+  const rr = (Number.isFinite(v.entry) && Number.isFinite(v.sl) && Number.isFinite(v.tp)) ? calcRr(v.entry, v.sl, v.tp) : null;
   const risk = ([v.entry, v.sl, v.notional].every((x) => Number.isFinite(x) && x > 0))
     ? calcCryptoRisk({ entry: v.entry, sl: v.sl, notional: v.notional, refBalanceUsd: refBalance })
     : null;
-  // R99: hint minimum notional Binance per pair (Q18; server menegakkan).
-  const minHint = $('#sf-minnotional-hint');
-  if (minHint) minHint.textContent = t('formNotionalHint', { min: CRYPTO_MIN_NOTIONAL[v.pair] || 5 });
-  let html = '';
-  if (risk && slPoints !== null && tpPoints !== null && rr !== null && Number.isFinite(rr)) {
-    const profit = risk.riskUsd * rr;
-    const margin = calcCryptoMargin(v.notional, v.leverage);
-    const liq = calcLiquidationEstimate(v.direction, v.entry, v.leverage);
-    html = `<div class="calc"><span>${t('calcNotional', { v: fmtUsd(v.notional), lev: v.leverage })}</span><span class="sep">·</span>`
-      + `<span>${t('calcRisk', { amt: fmtUsd(risk.riskUsd), pct: risk.riskPct !== null ? risk.riskPct.toFixed(2) : '-', bal: fmtUsd(refBalance), points: Math.round(slPoints) })}</span><span class="sep">·</span>`
-      + `<span>${t('calcProfit', { amt: fmtUsd(profit), points: Math.round(tpPoints) })}</span><span class="sep">·</span>`
-      + `<span>R:R <b>1:${rr.toFixed(2)}</b></span></div>`
-      + `<div class="note">${esc(rr >= 5 ? t('calcRR5') : t('calcRRN', { rr: rr.toFixed(2) }))}</div>`;
-    if (margin !== null) {
-      html += `<div class="note">${t('calcMargin', { margin: fmtUsd(margin), liq: liq !== null ? fmtNum(liq, decimalsForPair(v.pair, registryRow(v.pair))) : '-' })}</div>`;
-      if (margin / refBalance > 0.01) html += `<div style="color:var(--sell);">${esc(t('calcMarginWarn'))}</div>`;
-    }
-    // R102: hint maks leverage Binance pair itu (registry, bila terisi).
-    if (Number.isFinite(maxLev)) html += `<div class="note">${esc(t('binLevHint', { max: maxLev, pair: v.pair }))}</div>`;
+  const margin = calcCryptoMargin(v.notional, v.leverage);
+  const profit = (risk && rr !== null && Number.isFinite(rr)) ? risk.riskUsd * rr : null;
+  const liq = calcLiquidationEstimate(v.direction, v.entry, v.leverage);
+  const set = (id, val, color) => {
+    const n = $(id);
+    if (!n) return;
+    n.textContent = val;
+    if (color !== undefined) n.style.color = color;
+  };
+  const riskVal = $('#sf-riskval');
+  if (riskVal) {
+    riskVal.textContent = risk === null ? '\u2014' : fmtUsd(risk.riskUsd);
+    riskVal.style.color = risk === null ? '' : (risk.riskUsd > refBalance * 0.01 ? 'var(--sell)' : 'var(--buy)');
   }
+  const fill = $('#sf-riskfill');
+  if (fill) {
+    const pct = risk === null ? 0 : Math.min(100, (risk.riskUsd / (refBalance * 0.01)) * 100);
+    fill.style.width = `${pct}%`;
+    fill.classList.toggle('over', risk !== null && risk.riskUsd > refBalance * 0.01);
+  }
+  const cap = $('#sf-riskcap');
+  if (cap) {
+    cap.textContent = risk === null
+      ? t('sfRiskCapEmpty', { max: fmtUsd(refBalance * 0.01), bal: fmtUsd(refBalance) })
+      : t('sfRiskCap', { max: fmtUsd(refBalance * 0.01), pct: fmtNum((risk.riskUsd / (refBalance * 0.01)) * 100, 1) });
+  }
+  set('#sf-stat-margin', margin === null ? '\u2014' : fmtUsd(margin));
+  set('#sf-stat-profit', profit === null ? '\u2014' : fmtUsd(profit), profit === null ? undefined : 'var(--buy)');
+  set('#sf-stat-rr', rr === null ? '\u2014' : (Number.isFinite(rr) ? `1:${fmtNum(rr, 2)}` : '\u2014'));
+  set('#sf-stat-liq', liq === null ? '\u2014' : fmtPrice(liq));
+  set('#sf-stat-dist', (slPoints === null || tpPoints === null) ? '\u2014' : `${fmtNum(Math.round(slPoints), 0)} / ${fmtNum(Math.round(tpPoints), 0)} poin`);
+  // Kuota per pair (maks 2 sinyal terbuka; R10: hanya angka, tanpa teks).
+  const quota = $('#sf-quota');
+  if (quota) quota.textContent = t('sfQuotaLbl', { pair: v.pair, used: nExcl });
   // Ronde 99: jenis entry DIPILIH trader (Stop/Limit), bukan disimpulkan
   // dari harga live. Catatan menjelaskan arah harga yang dibutuhkan jenis
   // yang dipilih; tanpa entry, catatan tidak ditampilkan.
-  if (Number.isFinite(v.entry)) {
-    // Stop BUY + Limit SELL: harga harus NAIK ke entry; selainnya TURUN.
-    const verb = (v.direction === 'BUY') === (v.entryType === 'stop') ? t('entryVerbRise') : t('entryVerbFall');
-    html += `<div class="note">${esc(t('entryTypeNote', { type: t(v.entryType === 'stop' ? 'entryStop' : 'entryLimit'), verb, entry: fmtNum(v.entry, decimalsForPair(v.pair, registryRow(v.pair))) }))}</div>`;
+  const entryNote = $('#sf-entrynote');
+  if (entryNote) {
+    entryNote.textContent = Number.isFinite(v.entry)
+      ? t('entryTypeNote', { type: t(v.entryType === 'stop' ? 'entryStop' : 'entryLimit'), verb: (v.direction === 'BUY') === (v.entryType === 'stop') ? t('entryVerbRise') : t('entryVerbFall'), entry: fmtPrice(v.entry) })
+      : '';
   }
-  if (inResetCd) {
-    html += `<div style="color:var(--sell);">${esc(t('resetCooldownWarn', { date: fmtDate(prog.reset_cooldown_until) }))}</div>`;
+  // Notifikasi RR / margin / masa jeda reset (tetap pakai kunci lama).
+  const rrNote = $('#sf-rrnote');
+  if (rrNote) rrNote.textContent = (rr === null || !Number.isFinite(rr)) ? '' : (rr >= 5 ? t('calcRR5', { rr: fmtNum(rr, 2) }) : t('calcRRN', { rr: fmtNum(rr, 2) }));
+  const marginWarn = $('#sf-marginwarn');
+  if (marginWarn) marginWarn.textContent = (margin !== null && margin / refBalance > 0.01) ? t('calcMarginWarn') : '';
+  const resetWarn = $('#sf-resetwarn');
+  if (resetWarn) resetWarn.textContent = inResetCd ? t('resetCooldownWarn', { date: fmtDate(prog.reset_cooldown_until) }) : '';
+  // Daftar error tampilan + ok-note + gate tombol (preview: tombol
+  // Terbitkan nonaktif saat ada error; handler submit tetap menjadi
+  // penjaga kedua bila harga bergerak di antara refresh).
+  const errors = collectFormErrors(v, ctx);
+  const errList = $('#sf-errors');
+  if (errList) {
+    errList.innerHTML = errors.map((e) => `<li>${esc(e.text)}</li>`).join('');
+    errList.hidden = errors.length === 0;
   }
-  if (err === 'invalid-order') html += `<div style="color:var(--sell);">${esc(t('errOrder'))}</div>`;
-  if (err === 'rr') html += `<div style="color:var(--sell);">${esc(t('errRr'))}</div>`;
-  if (err === 'risk') html += `<div style="color:var(--sell);">${esc(t('errRisk'))}</div>`;
-  if (err === 'distance') html += `<div style="color:var(--sell);">${esc(t('errDistance'))}</div>`;
-  if (err === 'minnotional') html += `<div style="color:var(--sell);">${esc(t('errMinNotional', { min: CRYPTO_MIN_NOTIONAL[v.pair] || 5, pair: v.pair }))}</div>`;
-  if (err === 'leverage') html += `<div style="color:var(--sell);">${esc(t('errLeverage'))}</div>`;
-  if (err === 'maxleverage') html += `<div style="color:var(--sell);">${esc(t('errMaxLeverage', { pair: v.pair, max: maxLev }))}</div>`;
-  if (err === 'entrytype') html += `<div style="color:var(--sell);">${esc(t('errEntryType', { type: t(v.entryType === 'stop' ? 'entryStop' : 'entryLimit') }))}</div>`;
-  box.innerHTML = html;
+  const okNote = $('#sf-oknote');
+  if (okNote) okNote.hidden = errors.length > 0 || full || inResetCd;
+  const submitBtn = $('#sf-submit');
+  if (submitBtn) {
+    // R9-6: tombol juga nonaktif bila username trader belum dibuat
+    // (banner postUsernameWarn); semua kondisi digabung.
+    submitBtn.disabled = full || !S.trader?.username || inResetCd || errors.length > 0;
+    submitBtn.title = full ? t('errPairlimit', { pair: v.pair }) : '';
+  }
 }
 
 function bindSignalForm(editing) {
@@ -4925,6 +5119,46 @@ function bindSignalForm(editing) {
   };
   stopBtn.addEventListener('click', () => setEntryType('stop'));
   limitBtn.addEventListener('click', () => setEntryType('limit'));
+  // R102-fix14: chip USDT cepat + chip leverage + slider leverage.
+  document.querySelectorAll('#sig-form [data-sf-usdt]').forEach((b) => {
+    b.addEventListener('click', () => {
+      $('#sf-notional').value = b.dataset.sfUsdt;
+      refreshRiskBox();
+    });
+  });
+  document.querySelectorAll('#sig-form [data-sf-lev]').forEach((b) => {
+    b.addEventListener('click', () => {
+      $('#sf-leverage').value = b.dataset.sfLev;
+      refreshRiskBox();
+    });
+  });
+  const levRange = $('#sf-levrange');
+  if (levRange) {
+    levRange.addEventListener('input', () => {
+      $('#sf-leverage').value = levRange.value;
+      refreshRiskBox();
+    });
+  }
+  // R102-fix14: "Isi contoh harga": isi entry/SL/TP dari mark LIVE
+  // (cryptoExamplePrices, js/risk.js); notional + leverage tidak diubah.
+  // Mode edit: tombol tidak dirender, harga sinyal yang diedit dipertahankan.
+  const fillBtn = $('#sf-fill');
+  if (fillBtn) {
+    fillBtn.addEventListener('click', () => {
+      const v = readSignalForm();
+      const rawMark = S.prices.get(v.pair);
+      const ex = cryptoExamplePrices({
+        mark: (typeof rawMark === 'number' && rawMark > 0) ? rawMark : null,
+        direction: v.direction, entryType: v.entryType,
+        decimals: decimalsForPair(v.pair, registryRow(v.pair)),
+      });
+      if (!ex) { toast(t('sfErrNoPrice'), true); return; }
+      $('#sf-entry').value = ex.entry;
+      $('#sf-sl').value = ex.sl;
+      $('#sf-tp').value = ex.tp;
+      refreshRiskBox();
+    });
+  }
   ['sf-pair', 'sf-entry', 'sf-sl', 'sf-tp', 'sf-notional', 'sf-leverage'].forEach((id) => {
     $('#' + id).addEventListener('input', refreshRiskBox);
   });
@@ -4948,10 +5182,11 @@ function bindSignalForm(editing) {
     const prog = progressOf(S.trader);
     const refBalance = prog && Number(prog.level_ref_balance) > 0 ? Number(prog.level_ref_balance) : START_BALANCE_USD;
     const code = validateCryptoSignal({ ...v, refBalanceUsd: refBalance, prices: S.prices, maxLeverage: registryRow(v.pair)?.max_leverage ?? null });
-    // Ronde 59: kode yang sudah ditampilkan di kotak risiko (#sf-risk)
-    // JANGAN diulang di #sf-err — kalimat yang sama dua kali berurutan
-    // adalah cacat (prinsip tanpa-teks-berulang, R57). refreshRiskBox()
-    // dipanggil ulang supaya pesannya sinkron dengan harga terbaru.
+    // Ronde 59: kode yang sudah ditampilkan di rail Hitungan langsung
+    // (#sf-errors) JANGAN diulang di #sf-err: kalimat yang sama dua
+    // kali berurutan adalah cacat (prinsip tanpa-teks-berulang, R57).
+    // refreshRiskBox() dipanggil ulang supaya pesannya sinkron dengan
+    // harga terbaru.
     if (code === 'invalid-order' || code === 'rr' || code === 'risk' || code === 'distance' || code === 'minnotional' || code === 'leverage' || code === 'maxleverage' || code === 'entrytype') {
       refreshRiskBox();
       return;
