@@ -297,12 +297,73 @@ h2, h3 { font-family: "Archivo", "Source Sans 3", system-ui, sans-serif; }
 .btn.primary.compact { min-height: 36px; font-size: 13.5px; box-shadow: 0 4px 12px -6px color-mix(in srgb, var(--teal) 70%, transparent); }
 .field { margin-bottom: 12px; }
 .field label { display: block; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); margin-bottom: 5px; }
-/* R9-6: grid 2 kolom form posting seperti prototipe (.fgrid) — label/input
-   selalu sejajar dari atas, bukan terpusat vertikal seperti .row
-   (align-items:center membuat TP/SL miring bila pasangannya punya hint).
-   1 kolom di layar sempit (lihat @media 760px di bawah). */
-.fgrid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 12px; align-items: start; }
-.fgrid .field { min-width: 0; }
+/* R102-fix14: form posting dua kolom seperti preview Gemini: kolom kiri
+   isian, kolom kanan rail "Hitungan langsung". Token live (teal), bukan
+   emas preview. Layout menumpuk di bawah 860px (rail di bawah form). */
+.sf-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.sf-head h2 { margin: 0; }
+.sf-pills { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 12px; }
+.sf-pill { font-size: 12px; color: var(--muted); background: var(--panel-2); border: 1px solid var(--line); border-radius: 999px; padding: 4px 10px; }
+.sf-pill b { color: var(--ink); font-weight: 700; }
+.sf-layout { display: grid; grid-template-columns: minmax(0, 1fr) 320px; gap: 16px; align-items: start; margin-top: 12px; }
+.sf-form { min-width: 0; }
+.sf-pairbar { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 12px; align-items: start; }
+.sf-lastprice { display: flex; flex-direction: column; gap: 5px; text-align: right; }
+.sf-lastprice-lbl { font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
+.sf-lastprice-val { display: flex; align-items: center; justify-content: flex-end; min-height: 2.375rem; font-size: 15px; font-weight: 700; color: var(--ink); }
+.sf-row2 { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.sf-row3 { display: grid; grid-template-columns: 1fr 1fr 1fr; gap: 12px; }
+.sf-tag-sl, .sf-tag-tp { text-transform: none; letter-spacing: 0; font-weight: 400; font-size: 11px; }
+.sf-tag-sl { color: var(--sell-text); }
+.sf-tag-tp { color: var(--tp-text); }
+.sf-suffix { display: flex; align-items: stretch; }
+.sf-suffix input { flex: 1; min-width: 0; border-top-right-radius: 0; border-bottom-right-radius: 0; }
+.sf-unit { display: flex; align-items: center; padding: 0 10px; font-size: 13px; font-weight: 700; color: var(--muted); background: var(--panel-2); border: 1px solid var(--line-2); border-left: 0; border-radius: 0 var(--radius-sm) var(--radius-sm) 0; }
+.sf-chips { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
+.sf-chips button { min-height: 36px; padding: 6px 12px; font-size: 12.5px; font-weight: 600; color: var(--ink); background: var(--panel-2); border: 1px solid var(--line); border-radius: 999px; cursor: pointer; }
+.sf-chips button:hover { border-color: var(--teal); }
+.sf-chips button[aria-pressed="true"] { background: var(--teal-soft); border-color: var(--teal); color: var(--teal); }
+.sf-levrow { display: grid; grid-template-columns: minmax(0, 1fr) 110px; gap: 12px; align-items: center; }
+.sf-levrow input[type="range"] { width: 100%; min-height: 0; accent-color: var(--teal); background: transparent; border: 0; padding: 0; }
+.sf-calc { background: var(--panel-2); border: 1px solid var(--line); border-radius: 12px; padding: 14px; }
+.sf-calc-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 10px; }
+.sf-calc-head h3 { margin: 0; font-size: 14px; }
+.sf-badge { font-size: 11px; font-weight: 800; letter-spacing: .04em; padding: 3px 8px; border-radius: 999px; background: var(--panel-3); border: 1px solid var(--line-2); color: var(--ink); white-space: nowrap; }
+.sf-badge.buy { background: var(--buy-bg); border-color: var(--buy); color: var(--buy); }
+.sf-badge.sell { background: var(--sell-bg); border-color: var(--sell); color: var(--sell-text); }
+.sf-badge-pending { background: var(--gold-bg); border-color: var(--gold); color: var(--gold); }
+.sf-riskbox { margin-bottom: 12px; }
+.sf-risk-top { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; font-size: 12.5px; color: var(--muted); }
+.sf-risk-top b { font-size: 16px; color: var(--ink); }
+.sf-riskbar { height: 8px; border-radius: 999px; background: var(--line-2); overflow: hidden; margin: 8px 0 6px; }
+.sf-riskbar > div { height: 100%; width: 0; border-radius: 999px; background: var(--buy); transition: width .2s ease; }
+.sf-riskbar > div.over { background: var(--sell); }
+.sf-riskcap { font-size: 12px; color: var(--muted); }
+.sf-stats { margin: 0 0 10px; display: grid; }
+.sf-stat { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; padding: 7px 0; border-top: 1px solid var(--line); font-size: 13px; }
+.sf-stat dt { color: var(--muted); }
+.sf-stat dd { margin: 0; font-weight: 700; color: var(--ink); text-align: right; }
+.sf-quota, .sf-note, .sf-rrnote, .sf-warn { font-size: 12.5px; color: var(--muted); margin: 0 0 8px; }
+.sf-warn { color: var(--sell-text); }
+.sf-errors { margin: 0 0 10px; padding: 0; list-style: none; }
+.sf-errors li { font-size: 12.5px; color: var(--sell-text); padding: 6px 8px; background: var(--sell-bg); border-radius: 8px; margin-bottom: 6px; }
+.sf-oknote { font-size: 12.5px; color: var(--buy); background: var(--buy-bg); border-radius: 8px; padding: 8px; margin-bottom: 10px; }
+.sf-foot { display: grid; gap: 8px; }
+.sf-foot .btn.primary { min-height: 44px; }
+.sf-postnote { font-size: 12px; color: var(--muted-2); margin: 10px 0 0; }
+.sf-rules { margin-top: 12px; font-size: 12.5px; color: var(--muted); }
+.sf-rules strong { color: var(--ink); font-size: 13px; }
+.sf-rules ul { margin: 6px 0 0; padding-left: 18px; }
+.sf-rules li { margin-bottom: 4px; }
+@media (max-width: 860px) {
+  .sf-layout { grid-template-columns: 1fr; }
+}
+@media (max-width: 560px) {
+  .sf-row3 { grid-template-columns: 1fr; }
+  .sf-pairbar { grid-template-columns: 1fr; }
+  .sf-lastprice { text-align: left; }
+  .sf-lastprice-val { justify-content: flex-start; }
+}
 /* R9-6: sembunyikan spinner number di form posting — keempat input sama
    (sebelumnya spinner muncul hanya saat hover/fokus, terlihat tidak konsisten). */
 #sig-form input[type="number"]::-webkit-outer-spin-button,
@@ -957,7 +1018,6 @@ table.board td.num, table.board th.num { text-align: right; }
   .search-grid { grid-template-columns: 1fr 1fr; }
   /* R43: field Username trader selebar 2 kolom (input panjang). */
   .search-grid .field:first-child { grid-column: span 2; }
-  .fgrid { grid-template-columns: 1fr; }
 }
 
 @media (max-width: 560px) {
