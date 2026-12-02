@@ -158,21 +158,53 @@ Deno.serve(async (req) => {
   // pertama). Gagal di langkah ini TIDAK membatalkan koneksi yang
   // sudah tersimpan - client tetap mendapat status tersambung,
   // dengan leverage yang tidak terisi (fail-open di form).
+  // fix9: langkah ini me-log ringkasan + tiap kegagalan ke console
+  // (tag "[binance-connect leverage]") supaya penyebab gagal
+  // diam-diam bisa dibaca di Logs. Logging TIDAK mengubah respons
+  // atau logika apa pun; key/secret TIDAK PERNAH dilog.
   const serviceClient = createClient(supabaseUrl, serviceRoleKey);
   let leverage: Record<string, number> = {};
   let leverageUpdated: string[] = [];
   let leverageError: string | null = null;
+  let levStage = "signedGet";
+  let levRawCount = 0;
+  let levParsedCount = 0;
+  let levInvalid: string[] = [];
+  let levWantedCount = 0;
+  let levFailed: Array<{ symbol: string; message: string }> = [];
   try {
     const raw = await signedGet(LEVERAGE_BRACKET_URL);
+    levRawCount = Array.isArray(raw) ? raw.length : 0;
+    levStage = "parse";
     const parsed = parseLeverageBracket(raw);
     if (!parsed.ok) {
+      console.error(
+        "[binance-connect leverage] parse gagal",
+        JSON.stringify({
+          error: parsed.error,
+          rawType: typeof raw,
+          rawLength: Array.isArray(raw) ? raw.length : null,
+          rawKeys: Array.isArray(raw)
+            ? null
+            : Object.keys((raw ?? {}) as Record<string, unknown>),
+        }),
+      );
       leverageError = parsed.error;
     } else {
+      levParsedCount = Object.keys(parsed.bySymbol).length;
+      levInvalid = parsed.invalid;
+      levStage = "registry";
       const { data: registry, error: regError } = await serviceClient
         .from("crypto_pairs")
         .select("symbol")
         .eq("active", true);
       if (regError || !registry) {
+        console.error(
+          "[binance-connect leverage] registry gagal",
+          JSON.stringify({
+            message: regError?.message ?? "registry null",
+          }),
+        );
         leverageError = "gagal membaca registry crypto_pairs";
       } else {
         const wanted = new Set(
@@ -181,22 +213,60 @@ Deno.serve(async (req) => {
         leverage = Object.fromEntries(
           Object.entries(parsed.bySymbol).filter(([s]) => wanted.has(s)),
         );
+        levWantedCount = Object.keys(leverage).length;
+        levStage = "update";
         for (const [symbol, max] of Object.entries(leverage)) {
           const { error } = await serviceClient
             .from("crypto_pairs")
             .update({ max_leverage: max })
             .eq("symbol", symbol);
-          if (!error) leverageUpdated.push(symbol);
+          if (!error) {
+            leverageUpdated.push(symbol);
+          } else {
+            levFailed.push({ symbol, message: error.message ?? "?" });
+          }
         }
       }
     }
   } catch (e) {
-    if (e instanceof Error && "binanceCode" in e) {
-      leverageError = `binance ${String((e as { binanceCode?: unknown }).binanceCode ?? "?")}`;
+    const hasBinanceCode = e instanceof Error && "binanceCode" in e;
+    const binanceCode = hasBinanceCode
+      ? (e as { binanceCode?: unknown }).binanceCode ?? "?"
+      : null;
+    const kind = hasBinanceCode
+      ? "binance"
+      : e instanceof Error && e.name === "TimeoutError"
+      ? "timeout"
+      : e instanceof Error
+      ? "network"
+      : "unknown";
+    console.error(
+      "[binance-connect leverage] langkah 4 gagal",
+      JSON.stringify({
+        stage: levStage,
+        kind,
+        binanceCode,
+        name: e instanceof Error ? e.name : "-",
+      }),
+    );
+    if (hasBinanceCode) {
+      leverageError = `binance ${String(binanceCode)}`;
     } else {
       leverageError = "network";
     }
   }
+  console.log(
+    "[binance-connect leverage] ringkasan",
+    JSON.stringify({
+      raw: levRawCount,
+      parsed: levParsedCount,
+      invalid: levInvalid,
+      wanted: levWantedCount,
+      updated: leverageUpdated.length,
+      failed: levFailed,
+      error: leverageError,
+    }),
+  );
 
   return json({
     ok: true,
