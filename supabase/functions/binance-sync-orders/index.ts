@@ -5,7 +5,18 @@
 // Per putaran (maks 50 salinan, synced_at tertua dulu):
 //   1. Klaim 'sending' basi (> 5 menit, tanpa id order) -> 'failed'
 //      supaya retry bisa jalan.
-//   2. Sinkron status order: entry NEW -> tetap; PARTIALLY_FILLED ->
+//   2b. Replace paket (R103b-fix5, Q2-A lengkap): salinan yang
+//      ditandai 'replacing' (update_signal saat trader mengedit
+//      sinyal, update_copy saat follower mengedit risiko) diganti
+//      lewat helper bersama performReplaceCopyOrders: batalkan
+//      paket lama + tempatkan ulang di level baru. Gerbang umur
+//      90 detik sejak penandaan (edit beruntun collapse jadi satu
+//      replace). Sinyal yang sudah berakhir TIDAK diganti: paket
+//      lamanya dipetakan ke cancel pass dari keadaan entry live.
+//      Gagal sebelum batal -> tetap 'replacing' (paket lama masih
+//      live); gagal sesudah batal -> 'failed' (tidak ada yang
+//      live); blokir risiko ('risk') -> tetap 'replacing' dan
+//      dihitung replace_blocked.
 //      'partial' + kuantitas terisi + SL/TP disesuaikan ke kuantitas
 //      terisi (Q7); FILLED -> 'filled' + filled_at + kuantitas terisi
 //      + harga likuidasi dari positionRisk; CANCELED/EXPIRED ->
@@ -35,6 +46,7 @@ import {
   cancelOrdersForEndedSignals,
   fetchAlgoFill,
   fetchEntryState,
+  performReplaceCopyOrders,
   placeMissingCloseLegs,
   type BinanceError,
   type EndedCopyRow,
@@ -42,6 +54,7 @@ import {
 
 const BATCH_LIMIT = 50;
 const STALE_SENDING_MINUTES = 5;
+const STALE_REPLACING_SECONDS = 90;
 
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -57,6 +70,7 @@ interface CopyRow {
   status: string;
   notional_usdt: number;
   leverage: number;
+  ref_balance_usd: number | null;
   binance_order_id: string | null;
   binance_sl_order_id: string | null;
   binance_tp_order_id: string | null;
@@ -106,6 +120,8 @@ Deno.serve(async (req) => {
     cancelled: 0,
     closed: 0,
     revoked_cancelled: 0,
+    replaced: 0,
+    replace_blocked: 0,
     stale_reset: 0,
     skipped_disconnected: 0,
     errors: [] as string[],
@@ -142,12 +158,18 @@ Deno.serve(async (req) => {
     ((signals ?? []) as unknown as SignalRow[]).map((s) => [s.id, s]),
   );
   const { data: pairs } = await serviceClient
-    .from("crypto_pairs").select("symbol,tick_size,step_size");
+    .from("crypto_pairs").select("symbol,tick_size,step_size,min_notional,max_leverage");
   const tickBySymbol = new Map<string, number>(
     ((pairs ?? []) as { symbol: string; tick_size: number }[]).map((p) => [p.symbol, p.tick_size]),
   );
   const stepBySymbol = new Map<string, number>(
     ((pairs ?? []) as { symbol: string; step_size: number }[]).map((p) => [p.symbol, p.step_size]),
+  );
+  const minNotionalBySymbol = new Map<string, number>(
+    ((pairs ?? []) as { symbol: string; min_notional: number }[]).map((p) => [p.symbol, p.min_notional]),
+  );
+  const maxLeverageBySymbol = new Map<string, number | null>(
+    ((pairs ?? []) as { symbol: string; max_leverage: number | null }[]).map((p) => [p.symbol, p.max_leverage]),
   );
 
   // R103b-fix4 (opsi B): tempatkan kaki SL/TP yang masih hilang untuk
@@ -313,6 +335,198 @@ Deno.serve(async (req) => {
       continue;
     }
 
+    // (2b) Replace paket (R103b-fix5, Q2-A lengkap): salinan yang
+    // ditandai 'replacing' (update_signal saat trader mengedit
+    // sinyal, update_copy saat follower mengedit risiko) diganti
+    // lewat helper bersama performReplaceCopyOrders: batalkan paket
+    // lama + tempatkan ulang di level baru. Komentar parent race
+    // fix yang dulu di cabang NEW (2) pindah ke sini: cabang NEW
+    // tidak lagi menyentuh 'replacing' karena baris itu ditangani
+    // di cabang ini, bukan di sana. Alasan race fix R103b tetap
+    // berlaku: klaim idempotensi replace di binance-send-order
+    // hanya menerima 'replacing'; bila sync menimpa di jendela
+    // antara penandaan dan panggilan replace, klaim gagal
+    // 'not_replacing' dan edit gagal padahal order lama masih
+    // jalan. Dengan cabang ini, balapan itu mustahil secara
+    // struktural (semua 'replacing' dicegat di sini).
+    if (row.order_status === "replacing") {
+      if (!row.binance_order_id) {
+        // Tidak ada paket live yang bisa diganti (seharusnya tidak
+        // terjadi: penandaan mensyaratkan order id); tandai gagal
+        // supaya tidak macet di batch. Invarian 'failed' = tidak
+        // ada paket live tetap terjaga.
+        await updateCopy(row.id, { order_status: "failed", order_error: "no_order" });
+        continue;
+      }
+
+      // R103b-fix5 §2.7: sinyal berakhir dulu, SEBELUM gerbang
+      // umur: jangan ganti paket sinyal yang sudah WIN/LOSS/
+      // CANCELLED/EXPIRED. Petakan dari keadaan entry LIVE ke
+      // endedRows supaya cancel pass membatalkan paket lama (atau
+      // menyesuaikannya bila entry terisi sebagian); JANGAN
+      // teruskan 'replacing' mentah (helper cancel akan batalkan
+      // kaki posisi yang sudah terisi). Gerbang umur tidak berlaku
+      // di jalur ini.
+      if (["WIN", "LOSS", "CANCELLED", "EXPIRED"].includes(sig.status)) {
+        const client = await getClient(row.follower_id);
+        if (!client) {
+          result.skipped_disconnected++;
+          continue;
+        }
+        const baseEnded: EndedCopyRow = {
+          copyId: row.id,
+          symbol: sig.pair,
+          entryOrderId: Number(row.binance_order_id),
+          slOrderId: row.binance_sl_order_id ? Number(row.binance_sl_order_id) : null,
+          tpOrderId: row.binance_tp_order_id ? Number(row.binance_tp_order_id) : null,
+          orderStatus: "sent",
+          filledQty: row.binance_filled_qty,
+          stopLoss: sig.stop_loss,
+          takeProfit: sig.take_profit,
+          tickSize,
+          stepSize: stepBySymbol.get(sig.pair) ?? 0.001,
+          entryType: sig.entry_type,
+        };
+        try {
+          const st = await fetchEntryState(client, sig.pair, Number(row.binance_order_id), sig.entry_type);
+          if (st.status === "FILLED" || st.status === "PARTIALLY_FILLED") {
+            baseEnded.orderStatus = st.status === "FILLED" ? "filled" : "partial";
+            baseEnded.filledQty = st.executedQty;
+          }
+          endedRows.push(baseEnded);
+        } catch (e) {
+          const err = e as BinanceError;
+          if (err.code === -2011) {
+            // Entry sudah tiada (batal manual / kadaluarsa): paket
+            // dianggap berakhir; cancel pass membersihkan sisanya.
+            endedRows.push(baseEnded);
+          } else {
+            result.errors.push(row.id + ": " + (e as Error).message);
+          }
+        }
+        continue;
+      }
+
+      // Gerbang umur 90 detik: edit yang ditandai < 90 detik lalu
+      // dilewati TANPA TULISAN apa pun (fast path tidak tersentuh).
+      // synced_at NULL = langsung proses.
+      if (row.synced_at) {
+        const ageMs = Date.now() - Date.parse(row.synced_at);
+        if (ageMs < STALE_REPLACING_SECONDS * 1000) continue;
+      }
+
+      // Klaim atomik 'replacing' -> 'sending': 0 baris = pemenang
+      // lain (klien replace atau putaran lain), lewati diam-diam.
+      const { data: claimedRows, error: claimError } = await serviceClient
+        .from("copies").update({
+          order_status: "sending",
+          synced_at: new Date().toISOString(),
+        })
+        .eq("id", row.id)
+        .eq("order_status", "replacing")
+        .select("id");
+      if (claimError || !claimedRows || (claimedRows as unknown[]).length === 0) continue;
+
+      const client = await getClient(row.follower_id);
+      if (!client) {
+        // KOREKSI PARENT (2026-12-03, menyimpang dari plan §2.2):
+        // kembalikan synced_at ke nilai SEBELUM klaim (dari objek
+        // baris loop, yang memegang synced_at asli), supaya gerbang
+        // 90 detik tetap dihitung dari penandaan awal, bukan dari
+        // klaim; tanpa ini retry saat terputus melambat jadi
+        // ~2 menit. Lepas klaim -> 'replacing' lagi.
+        await serviceClient.from("copies").update({
+          order_status: "replacing",
+          synced_at: row.synced_at,
+        }).eq("id", row.id);
+        result.skipped_disconnected++;
+        continue;
+      }
+
+      try {
+        const res = await performReplaceCopyOrders(client, {
+          copy: {
+            id: row.id,
+            notional_usdt: row.notional_usdt,
+            leverage: row.leverage,
+            ref_balance_usd: row.ref_balance_usd,
+            binance_order_id: row.binance_order_id,
+            binance_sl_order_id: row.binance_sl_order_id,
+            binance_tp_order_id: row.binance_tp_order_id,
+            binance_filled_qty: row.binance_filled_qty,
+            filled_at: row.filled_at,
+          },
+          signal: {
+            pair: sig.pair,
+            direction: sig.direction,
+            entry: sig.entry,
+            stop_loss: sig.stop_loss,
+            take_profit: sig.take_profit,
+            entry_type: sig.entry_type,
+          },
+          registry: {
+            tickSize: tickBySymbol.get(sig.pair) ?? 0.01,
+            stepSize: stepBySymbol.get(sig.pair) ?? 0.001,
+            minNotional: minNotionalBySymbol.get(sig.pair) ?? 5,
+            maxLeverage: maxLeverageBySymbol.get(sig.pair) ?? null,
+          },
+          idSuffix: "rpl" + String(Date.now()).slice(-4),
+        });
+        if (!res.ok) {
+          if (res.stage === "pre_cancel") {
+            // Paket lama masih live: tetap 'replacing' + order_error
+            // (JANGAN 'failed': baris 'failed' keluar dari batch
+            // sync dan paket lama jadi orphan; retry-as-send tanpa
+            // replace akan double-place). Gagal di sini memulai
+            // back-off: synced_at = now() (retry setelah 90 detik).
+            // 'risk' yang terblokir dihitung terpisah supaya
+            // terlihat di ringkasan.
+            await serviceClient.from("copies").update({
+              order_status: "replacing",
+              order_error: res.code ?? "unknown",
+              synced_at: new Date().toISOString(),
+            }).eq("id", row.id);
+            if (res.code === "risk") result.replace_blocked++;
+            else result.errors.push(row.id + ": replace " + (res.code ?? "unknown"));
+          } else {
+            // post_cancel: paket lama sudah dibatalkan, boleh
+            // 'failed'; retry-as-send aman (tidak ada yang live).
+            await updateCopy(row.id, { order_status: "failed", order_error: res.code ?? "unknown" });
+          }
+          continue;
+        }
+        if (res.outcome === "sent") {
+          await updateCopy(row.id, {
+            binance_order_id: res.orderId,
+            binance_sl_order_id: res.slOrderId == null ? null : String(res.slOrderId),
+            binance_tp_order_id: res.tpOrderId == null ? null : String(res.tpOrderId),
+            order_status: "sent",
+            order_error: null,
+          });
+        } else {
+          await updateCopy(row.id, {
+            binance_sl_order_id: res.slOrderId == null ? null : String(res.slOrderId),
+            binance_tp_order_id: res.tpOrderId == null ? null : String(res.tpOrderId),
+            order_status: res.outcome,
+            binance_filled_qty: res.filledQty,
+            filled_at: res.filledAt,
+            order_error: res.orderError ?? null,
+          });
+        }
+        result.replaced++;
+      } catch (e) {
+        // Galat tak terduga: kembalikan synced_at ke nilai SEBELUM
+        // klaim (koreksi parent, lihat di atas) supaya gerbang umur
+        // dihitung dari penandaan awal.
+        await serviceClient.from("copies").update({
+          order_status: "replacing",
+          synced_at: row.synced_at,
+        }).eq("id", row.id);
+        result.errors.push(row.id + ": " + (e as Error).message);
+      }
+      continue;
+    }
+
     // (2) Sinkron status order.
     if (!row.binance_order_id) continue;
     if (row.order_status === "cancelled" || row.order_status === "failed" || row.order_status === "rejected") continue;
@@ -327,14 +541,12 @@ Deno.serve(async (req) => {
       // tidak berubah.
       const entry = await fetchEntryState(client, sig.pair, Number(row.binance_order_id), sig.entry_type);
       if (entry.status === "NEW") {
-        // R103b parent fix: baris 'replacing' JANGAN ditimpa jadi
-        // 'sent', karena klaim idempotensi replace di binance-send-order
-        // hanya menerima 'replacing'; bila sync menimpa
-        // di jendela antara update_copy dan panggilan replace, klaim
-        // gagal 'not_replacing' dan edit gagal padahal order lama
-        // masih jalan. Sentuh synced_at saja; pemulihan bila klien
-        // mati di tengah replace tetap ada lewat tombol "Coba kirim
-        // lagi" di ringkasan (canRetry mencakup 'replacing').
+        // Pertahanan (parent review fix5): baris 'replacing'
+        // seharusnya tidak sampai ke sini (ditangani cabang (2b)
+        // di atas, yang selalu continue); bila sampai karena
+        // perubahan alur di masa depan, JANGAN timpa statusnya
+        // menjadi 'sent' (klaim replace klien/sync akan gagal
+        // 'not_replacing'); sentuh synced_at saja.
         if (row.order_status === "replacing") {
           await updateCopy(row.id, {});
         } else if (row.order_status !== "sent") {
