@@ -46,6 +46,7 @@ import {
   cancelOrdersForEndedSignals,
   fetchAlgoFill,
   fetchEntryState,
+  formatSyncSummary,
   performReplaceCopyOrders,
   placeMissingCloseLegs,
   type BinanceError,
@@ -586,6 +587,19 @@ Deno.serve(async (req) => {
           copyId: row.id,
           idSuffix: "adj" + String(Date.now()).slice(-4),
         });
+        // R103b-fix6 (D2, A1 tulis-dulu): catat ID kaki + qty terisi
+        // SEGERA sesudah helper kembali, SEBELUM cancelEntryOrder /
+        // patch status akhir: exception di antaranya tidak boleh
+        // menghilangkan ID kaki yang sudah terpasang. Patch akhir di
+        // bawah menulis nilai yang sama (idempotent), kecuali jalur
+        // legs.closed yang mengubah status + mengosongkan ID kaki.
+        await updateCopy(row.id, {
+          order_status: "partial",
+          binance_filled_qty: filled,
+          binance_sl_order_id: legs.slOrderId == null ? null : String(legs.slOrderId),
+          binance_tp_order_id: legs.tpOrderId == null ? null : String(legs.tpOrderId),
+          ...(legs.error ? { order_error: legs.error } : { order_error: null }),
+        });
         if (legs.closed) {
           await cancelEntryOrder(client, sig.pair, Number(row.binance_order_id), sig.entry_type);
           await updateCopy(row.id, {
@@ -622,6 +636,22 @@ Deno.serve(async (req) => {
           });
           result.closed++;
           continue;
+        }
+        // R103b-fix6 (D2, A1 tulis-dulu): catat ID kaki + qty terisi
+        // SEGERA sesudah helper kembali, SEBELUM fetchAlgoFill /
+        // getPositionRisk: exception di cek fill tidak boleh lagi
+        // menghilangkan ID kaki yang sudah terpasang (varian V1).
+        // Bila cek sesudahnya menemukan sl_hit/tp_hit, patch kedua
+        // di bawah mengubah statusnya (penulisan ini idempotent).
+        if (legs) {
+          await updateCopy(row.id, {
+            order_status: "filled",
+            binance_filled_qty: entry.executedQty,
+            filled_at: row.filled_at ?? new Date().toISOString(),
+            binance_sl_order_id: legs.slOrderId == null ? null : String(legs.slOrderId),
+            binance_tp_order_id: legs.tpOrderId == null ? null : String(legs.tpOrderId),
+            ...(legs.error ? { order_error: legs.error } : { order_error: null }),
+          });
         }
         const slId = legs ? legs.slOrderId : (row.binance_sl_order_id ? Number(row.binance_sl_order_id) : null);
         const tpId = legs ? legs.tpOrderId : (row.binance_tp_order_id ? Number(row.binance_tp_order_id) : null);
@@ -722,5 +752,8 @@ Deno.serve(async (req) => {
     result.cancelled = before;
   }
 
+  // R103b-fix6 (D4, aturan R4): SATU baris log per putaran, tepat
+  // sebelum return. Tanpa log per baris salinan, tanpa secret.
+  console.log("sync " + formatSyncSummary(result));
   return json(result);
 });
