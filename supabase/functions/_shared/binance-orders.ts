@@ -666,6 +666,237 @@ export async function cancelEntryOrder(
   // CANCELED/EXPIRED/REJECTED/FINISHED tanpa order aktual: sudah tiada.
 }
 
+// --- Replace paket salinan (R103b-fix5, Q2-A lengkap) -----------------------
+// Satu implementasi replace yang dipakai binance-send-order (jalur
+// action replace, fast path klien) dan binance-sync-orders (cabang
+// replace untuk baris 'replacing' yang ditandai update_signal saat
+// trader mengedit sinyal, atau update_copy saat follower mengedit
+// risiko). Cermin langkah (8)-(13) send-order untuk action replace,
+// tanpa auth/klaim/tulis DB: pemanggil yang menulis status.
+// Kontrak hasil:
+// - pre_cancel: gagal SEBELUM paket lama dibatalkan (pre-flight,
+//   validasi, fetchEntryState, batal gagal). Paket lama masih live:
+//   pemanggil MENULIS 'replacing' + order_error, JANGAN 'failed'
+//   (baris 'failed' keluar dari batch sync dan paket lama jadi
+//   orphan; retry-as-send tanpa replace akan double-place).
+// - post_cancel: gagal SESUDAH paket lama dibatalkan (entry baru
+//   gagal, atau kaki baru gagal non--2021). Tidak ada yang live:
+//   pemanggil boleh markFailed ('failed'), retry-as-send aman.
+// - ok: 'sent' (paket penuh baru) atau 'filled'/'partial' (entry
+//   sudah terisi: hanya SL/TP diganti untuk executedQty; kaki yang
+//   gagal kode apa pun DITUNDA (NULL + orderError), bukan gagal,
+//   mengikuti aturan (12a) fix4).
+export interface ReplaceCopyInput {
+  copy: {
+    id: string;
+    notional_usdt: number;
+    leverage: number;
+    ref_balance_usd: number | null;
+    binance_order_id: string | null;
+    binance_sl_order_id: string | null;
+    binance_tp_order_id: string | null;
+    binance_filled_qty: number | null;
+    filled_at: string | null;
+  };
+  signal: {
+    pair: string;
+    direction: "BUY" | "SELL";
+    entry: number;
+    stop_loss: number;
+    take_profit: number;
+    entry_type: "stop" | "limit";
+  };
+  registry: { tickSize: number; stepSize: number; minNotional: number; maxLeverage: number | null };
+  idSuffix: string;
+}
+
+export interface ReplaceCopyResult {
+  ok: boolean;
+  code?: string;
+  stage?: "pre_cancel" | "post_cancel";
+  outcome?: "sent" | "filled" | "partial";
+  orderId?: string;
+  slOrderId?: number | null;
+  tpOrderId?: number | null;
+  filledQty?: number;
+  filledAt?: string | null;
+  refExceedsBalance?: boolean;
+  availableBalance?: number;
+  orderError?: string | null;
+}
+
+export async function performReplaceCopyOrders(
+  client: BinanceClient,
+  input: ReplaceCopyInput,
+): Promise<ReplaceCopyResult> {
+  const c = input.copy;
+  const s = input.signal;
+  const reg = input.registry;
+  const refBalance = c.ref_balance_usd ?? 10000;
+  const margin = c.notional_usdt / c.leverage;
+  const preFail = (code: string): ReplaceCopyResult => ({ ok: false, code, stage: "pre_cancel" });
+
+  // 1. Pre-flight: canTrade + saldo tersedia >= margin (R-9).
+  let availableBalance = 0;
+  let refExceedsBalance = false;
+  try {
+    const account = await client.getAccount() as { canTrade?: boolean; availableBalance?: number };
+    if (account.canTrade !== true) return preFail("no_trade");
+    availableBalance = Number(account.availableBalance ?? 0);
+    refExceedsBalance = refBalance > availableBalance;
+    if (availableBalance < margin) return preFail("insufficient_balance");
+  } catch (e) {
+    const err = e as BinanceError;
+    return preFail(err.code !== undefined ? mapBinanceCode(err.code) : "network");
+  }
+
+  // 2. Validasi ulang dari nilai tersimpan (cermin langkah (10) send-order).
+  if (!Number.isInteger(c.leverage) || c.leverage < 1) return preFail("invalid");
+  const slFrac = Math.abs(s.entry - s.stop_loss) / s.entry;
+  const risk = c.notional_usdt * slFrac;
+  if (risk > 0.01 * refBalance) return preFail("risk");
+  if (!(c.leverage < 1 / (slFrac + 0.004))) return preFail("leverage");
+  if (reg.maxLeverage != null && c.leverage > reg.maxLeverage) return preFail("maxleverage");
+  const qty = calcQty(c.notional_usdt, s.entry, reg.stepSize);
+  const effNotional = qty * s.entry;
+  if (qty <= 0 || effNotional < reg.minNotional) return preFail("minnotional");
+  if (effNotional * slFrac > 0.01 * refBalance) return preFail("risk");
+
+  // 3. Status entry (cermin langkah (11) send-order).
+  let entryFilled = false;
+  let entryFilledStatus: "FILLED" | "PARTIALLY_FILLED" | null = null;
+  let entryExecutedQty = 0;
+  if (c.binance_order_id) {
+    try {
+      const st = await fetchEntryState(client, s.pair, Number(c.binance_order_id), s.entry_type);
+      if (st.status === "FILLED" || st.status === "PARTIALLY_FILLED") {
+        entryFilled = true;
+        entryFilledStatus = st.status;
+        entryExecutedQty = st.executedQty;
+      }
+    } catch (e) {
+      const err = e as BinanceError;
+      if (err.code === -2011) {
+        // order sudah tiada: anggap NEW, batal di bawah menelannya juga
+      } else {
+        return preFail(err.code !== undefined ? mapBinanceCode(err.code) : "network");
+      }
+    }
+  }
+
+  // 4. Batalkan paket lama (SL/TP dulu, lalu entry bila belum terisi).
+  const closeSide = s.direction === "BUY" ? "SELL" : "BUY";
+  try {
+    if (c.binance_sl_order_id) {
+      try { await client.cancelAlgoOrder(Number(c.binance_sl_order_id)); } catch (e) {
+        if ((e as BinanceError).code !== -2011) throw e;
+      }
+    }
+    if (c.binance_tp_order_id) {
+      try { await client.cancelAlgoOrder(Number(c.binance_tp_order_id)); } catch (e) {
+        if ((e as BinanceError).code !== -2011) throw e;
+      }
+    }
+    if (!entryFilled && c.binance_order_id) {
+      await cancelEntryOrder(client, s.pair, Number(c.binance_order_id), s.entry_type);
+    }
+  } catch (e) {
+    const err = e as BinanceError;
+    return preFail(err.code !== undefined ? mapBinanceCode(err.code) : "network");
+  }
+
+  const ids = clientOrderIds(c.id, input.idSuffix);
+
+  // 5a. Entry sudah terisi: ganti SL/TP saja untuk kuantitas terisi.
+  // Kaki yang gagal (kode apa pun, termasuk -2021) DITUNDA (NULL +
+  // orderError), BUKAN gagal: posisi sudah terbuka dan baris 'failed'
+  // tidak masuk batch sync (aturan (12a) fix4).
+  if (entryFilled) {
+    const legs = await placeCloseLegsBestEffort(client, {
+      symbol: s.pair,
+      closeSide,
+      qty: roundToStep(entryExecutedQty, reg.stepSize),
+      stopLoss: s.stop_loss,
+      takeProfit: s.take_profit,
+      tickSize: reg.tickSize,
+      ids,
+    });
+    const orderError = legs.failedErr
+      ? (legs.failedErr.code !== undefined ? mapBinanceCode(legs.failedErr.code, legs.failedErr.message) : "network")
+      : null;
+    return {
+      ok: true,
+      outcome: entryFilledStatus === "FILLED" ? "filled" : "partial",
+      orderId: c.binance_order_id ?? undefined,
+      slOrderId: legs.slOrderId,
+      tpOrderId: legs.tpOrderId,
+      filledQty: entryExecutedQty,
+      filledAt: c.filled_at ?? new Date().toISOString(),
+      refExceedsBalance,
+      availableBalance,
+      orderError,
+    };
+  }
+
+  // 5b. Entry NEW: tempatkan entry baru, lalu SL/TP best effort (opsi B).
+  const entryParams = buildEntryParams({
+    symbol: s.pair,
+    side: s.direction,
+    entry: s.entry,
+    stopLoss: s.stop_loss,
+    takeProfit: s.take_profit,
+    qty,
+    entryType: s.entry_type,
+    tickSize: reg.tickSize,
+  }, ids.entry);
+  let entryOrderId: number;
+  try {
+    if (s.entry_type === "stop") {
+      const placed = await client.placeAlgoOrder(entryParams);
+      entryOrderId = Number(placed.algoId);
+    } else {
+      const placed = await client.placeOrder(entryParams);
+      entryOrderId = Number((placed as Record<string, unknown>).orderId);
+    }
+  } catch (e) {
+    const err = e as BinanceError;
+    return { ok: false, code: err.code !== undefined ? mapBinanceCode(err.code, err.message) : "network", stage: "post_cancel" };
+  }
+  const legs = await placeCloseLegsBestEffort(client, {
+    symbol: s.pair,
+    closeSide,
+    qty,
+    stopLoss: s.stop_loss,
+    takeProfit: s.take_profit,
+    tickSize: reg.tickSize,
+    ids,
+  });
+  if (legs.failedLeg) {
+    // Batalkan entry baru + kaki baru yang sempat terpasang, lalu gagal.
+    try {
+      if (legs.slOrderId) await client.cancelAlgoOrder(legs.slOrderId);
+    } catch { /* abaikan: yang penting entry baru dibatalkan */ }
+    try {
+      if (legs.tpOrderId) await client.cancelAlgoOrder(legs.tpOrderId);
+    } catch { /* abaikan */ }
+    try {
+      await cancelEntryOrder(client, s.pair, entryOrderId, s.entry_type);
+    } catch { /* entry mungkin sudah terisi sebagian; sync yang urus */ }
+    const err = legs.failedErr as BinanceError;
+    return { ok: false, code: err.code !== undefined ? mapBinanceCode(err.code, err.message) : "network", stage: "post_cancel" };
+  }
+  return {
+    ok: true,
+    outcome: "sent",
+    orderId: String(entryOrderId),
+    slOrderId: legs.slOrderId,
+    tpOrderId: legs.tpOrderId,
+    refExceedsBalance,
+    availableBalance,
+    orderError: null,
+  };
+}
+
 // --- Cancel pass Q6 (dipakai settle-signals + binance-sync-orders) ---------
 // Untuk setiap salinan yang sinyalnya sudah berakhir (WIN/LOSS/CANCELLED/
 // EXPIRED): entry NEW -> batalkan entry + kaki yang sudah terpasang
