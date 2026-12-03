@@ -457,11 +457,13 @@ Deno.serve(async (req) => {
 
   const legs = await placeCloseLegsBestEffort(bclient, {
     symbol: s.pair,
+    copyId,
     closeSide,
     qty,
     stopLoss: s.stop_loss,
     takeProfit: s.take_profit,
     tickSize,
+    stepSize,
     ids,
   });
   if (legs.failedLeg) {
