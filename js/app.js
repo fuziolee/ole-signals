@@ -2418,6 +2418,9 @@ function sendErrorMessage(res) {
     invalid_state: 'cpErrSendInvalidState', signal_active: 'cpErrSendActive',
     risk: 'cpErrRisk', minnotional: 'cpErrMinNotional', leverage: 'cpErrLeverage',
     maxleverage: 'cpErrMaxLeverage', notfound: 'cpErrSendNotFound',
+    signature: 'cpErrSendSignature', rate_limit: 'cpErrSendRateLimit',
+    invalid_order: 'cpErrSendInvalidOrder', params_not_read: 'cpErrSendParamsNotRead',
+    precision: 'cpErrSendPrecision',
   };
   if (res.code && map[res.code]) return t(map[res.code]);
   return t('binErrUnknown');
