@@ -2403,6 +2403,14 @@ function copyOrderStatusText(copy) {
   return map[st] ? t(map[st]) : copyDeliveryStatus();
 }
 
+// Ronde 103b-fix4 (opsi B): kaki SL/TP yang tertunda (ID NULL)
+// dipasang otomatis saat entry terisi. Catatan itu tampil bila entry
+// sudah terkirim tapi salah satu kaki belum terpasang.
+function copyHasPendingLegs(copy) {
+  return !!copy && !!copy.binance_order_id && copy.order_status === 'sent'
+    && (!copy.binance_sl_order_id || !copy.binance_tp_order_id);
+}
+
 // Ronde 103b: pesan galat pengiriman order (binance-send-order) per
 // kode. Kode tanpa pemetaan -> binErrUnknown (generik, tidak berbohong).
 function sendErrorMessage(res) {
@@ -2672,6 +2680,7 @@ function openCopySuccess(sig, res, connected, copiedText, sendRes = null) {
     + `</dl>`
     + (failed ? `<div class="cp-note">${esc(sendErrorMessage(sendRes))}</div>` : '')
     + `<div class="cp-note">${esc(connected ? t('cpNoteWaiting') : t('cpNoteManual'))}</div>`
+    + (!failed && copyHasPendingLegs(copy) ? `<div class="cp-note">${esc(t('cpOrderAutoLegs'))}</div>` : '')
     + (copiedText ? `<div class="cp-note">${esc(t('cpCopiedText'))}</div>` : '')
     + `<div class="detail-actions">${failed ? `<button class="btn primary" id="cp-retry" type="button">${esc(t('cpRetrySend'))}</button>` : ''}<button class="btn ${failed ? '' : 'primary'}" id="cp-view" type="button">${esc(t('cpViewCopies'))}</button><button class="btn" id="cp-close" type="button">${esc(t('close'))}</button></div>`);
   $('#ov-close2').onclick = closeOverlay;
@@ -2731,6 +2740,7 @@ async function openCopySummary(signalId) {
     + row('Status', copyOrderStatusText(copy))
     + `</dl>`
     + (revoked ? `<div class="cp-note">${esc(t('cpRevokedNote'))}</div>` : `<div class="cp-note">${esc(t('cpEditHint'))}</div>`)
+    + (copyHasPendingLegs(copy) ? `<div class="cp-note">${esc(t('cpOrderAutoLegs'))}</div>` : '')
     + `<div class="detail-actions">${sig.status === 'PENDING' && copy.status === 'copied' ? `<button class="btn" id="cp-edit" type="button">${esc(t('cpEditBtn'))}</button>` : ''}${canRetry ? `<button class="btn primary" id="cp-retry" type="button">${esc(t('cpRetrySend'))}</button>` : ''}<button class="btn ${canRetry ? '' : 'primary'}" id="cp-view" type="button">${esc(t('cpViewCopies'))}</button>${revoked ? '' : `<button class="btn" id="cp-uncopy" type="button">${esc(t('uncopyBtn'))}</button>`}</div>`);
   $('#ov-close2').onclick = closeOverlay;
   // Ronde 103a-fix1: tombol Ubah risiko di ringkasan salinan PENDING.

@@ -232,6 +232,7 @@ const STR = {
     cpStatusManual: 'Manual - belum terkirim ke Binance',
     cpNoteWaiting: 'Order dikirim ke Binance (testnet). Status disinkronkan tiap 1 menit.',
     cpNoteManual: 'Hubungkan Binance untuk pengiriman otomatis.',
+    cpOrderAutoLegs: 'SL/TP terpasang otomatis saat entry terisi.',
     // Ronde 103b: status pengiriman order (kolom order DB) + galat kirim.
     cpOrderId: 'Order ID',
     cpLiqPrice: 'Harga likuidasi',
@@ -1120,6 +1121,7 @@ const STR = {
     cpStatusManual: 'Manual - not sent to Binance yet',
     cpNoteWaiting: 'Order sent to Binance (testnet). Status syncs every 1 minute.',
     cpNoteManual: 'Connect Binance for automatic delivery.',
+    cpOrderAutoLegs: 'SL/TP are placed automatically when the entry fills.',
     // Ronde 103b: status pengiriman order (kolom order DB) + galat kirim.
     cpOrderId: 'Order ID',
     cpLiqPrice: 'Liquidation price',
