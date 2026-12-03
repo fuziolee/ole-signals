@@ -2386,8 +2386,47 @@ function copyDeliveryStatus() {
   return S.binanceConnected === true ? t('cpStatusWaiting') : t('cpStatusManual');
 }
 
+// Ronde 103a: dialog Salin. Ronde 103a-fix1: bentuk dialog yang sama
+// dipakai ulang untuk mode edit (openCopyEdit) lewat openCopyForm;
+// openCopyDialog tetap jalur salin baru.
 async function openCopyDialog(signalId) {
   const sig = findSignal(signalId);
+  if (!sig || !S.user) return;
+  openCopyForm(sig, {
+    mode: 'copy',
+    notionalDefault: Number(sig.notional_usdt) || 0,
+    levDefault: Number(sig.leverage) || 10,
+    refDefault: Number(S.profile?.follower_ref_balance_usd) || COPY_REF_DEFAULT,
+    titleKey: 'cpTitle',
+  });
+}
+
+// Ronde 103a-fix1: buka dialog edit risiko untuk salinan PENDING.
+// Hanya salinan status 'copied' dari sinyal masih PENDING yang bisa
+// diubah; pair/arah/entry/SL/TP sinyal sumber tidak bisa diubah.
+async function openCopyEdit(copyId) {
+  if (!S.user) { showAuth(); return; }
+  const copy = (S.myCopies || []).find((c) => c.id === copyId);
+  if (!copy) { toast(t('errNetwork'), true); return; }
+  const sig = findSignal(copy.signal_id);
+  if (!sig || sig.status !== 'PENDING' || copy.status !== 'copied') {
+    toast(t('cpErrNotEditable'), true);
+    return;
+  }
+  openCopyForm(sig, {
+    mode: 'edit',
+    copy,
+    notionalDefault: Number(copy.notional_usdt) || 0,
+    levDefault: Number(copy.leverage) || 10,
+    refDefault: Number(copy.ref_balance_usd) || Number(S.profile?.follower_ref_balance_usd) || COPY_REF_DEFAULT,
+    titleKey: 'cpEditTitle',
+  });
+}
+
+// Satu bentuk dialog untuk salin baru dan edit risiko (mode 'copy' |
+// 'edit'). o: { mode, copy?, notionalDefault, levDefault, refDefault,
+// titleKey }.
+async function openCopyForm(sig, o) {
   if (!sig || !S.user) return;
   // Status Binance (label tombol + status sukses). Gagal baca -> anggap
   // belum terhubung (fail-safe jujur: jangan klaim menunggu pengiriman
@@ -2400,12 +2439,12 @@ async function openCopyDialog(signalId) {
   const stepSize = Number(reg.step_size) || null;
   const minNotional = Number(reg.min_notional) || CRYPTO_MIN_NOTIONAL[sig.pair] || null;
   const maxLev = Number(reg.max_leverage) || null;
-  const refDefault = Number(S.profile?.follower_ref_balance_usd) || COPY_REF_DEFAULT;
-  const notionalDefault = Number(sig.notional_usdt) || minNotional || 0;
-  const levDefault = Number(sig.leverage) || 10;
+  const refDefault = o.refDefault;
+  const notionalDefault = o.notionalDefault;
+  const levDefault = o.levDefault;
   const entry = Number(sig.entry);
   const sl = Number(sig.stop_loss);
-  openOverlay(`<div class="overlay-head"><h2>${esc(t('cpTitle'))}</h2><span class="spacer"></span><button class="btn" id="ov-close2" type="button">${esc(t('close'))}</button></div>`
+  openOverlay(`<div class="overlay-head"><h2>${esc(t(o.titleKey))}</h2><span class="spacer"></span><button class="btn" id="ov-close2" type="button">${esc(t('close'))}</button></div>`
     + `<div class="cp-sig"><span class="p mono">${esc(sig.pair)}</span> <span class="dir ${sig.direction === 'BUY' ? 'buy' : 'sell'}" style="font-size:11px;padding:3px 9px">${esc(sig.direction)}</span><span style="color:var(--muted)">Entry ${esc(fmtNum(entry, d))} · SL ${esc(fmtNum(sl, d))} · TP ${esc(fmtNum(Number(sig.take_profit), d))}</span></div>`
     + `<div class="cp-grid"><div class="field"><label for="cp-notional">${esc(t('cpNotional'))}</label><input id="cp-notional" type="number" min="0" step="any" inputmode="decimal" value="${esc(String(notionalDefault))}"></div>`
     + `<div class="field"><label for="cp-leverage">${esc(t('cpLeverage'))}</label><input id="cp-leverage" type="number" min="1" step="1" inputmode="numeric" value="${esc(String(levDefault))}"></div></div>`
@@ -2413,7 +2452,7 @@ async function openCopyDialog(signalId) {
     + `<div class="sf-calc"><div class="sf-riskbox"><div class="sf-risk-top"><span>${esc(t('cpRisk'))}</span><b class="num" id="cp-riskval">\u2014</b></div><div class="sf-riskbar"><div id="cp-riskfill"></div></div><div class="sf-riskcap" id="cp-riskcap"></div></div>`
     + `<dl class="sf-stats"><div class="sf-stat"><dt>${esc(t('cpEffective'))}</dt><dd id="cp-eff">\u2014</dd></div><div class="sf-stat"><dt>${esc(t('cpMargin'))}</dt><dd id="cp-margin">\u2014</dd></div><div class="sf-stat"><dt>${esc(t('cpLiq'))}</dt><dd id="cp-liq">\u2014</dd></div></dl></div>`
     + `<ul class="sf-errors" id="cp-errors"></ul><div class="cp-warn" id="cp-warn" hidden></div>`
-    + `<div class="detail-actions"><button class="btn primary" id="cp-confirm" type="button">${esc(connected ? t('cpConfirm') : t('cpConfirmManual'))}</button></div>`);
+    + `<div class="detail-actions"><button class="btn primary" id="cp-confirm" type="button">${esc(o.mode === 'edit' ? t('cpEditConfirm') : (connected ? t('cpConfirm') : t('cpConfirmManual')))}</button></div>`);
   $('#ov-close2').onclick = closeOverlay;
   const readInputs = () => ({
     notional: parseFloat($('#cp-notional').value),
@@ -2473,7 +2512,11 @@ async function openCopyDialog(signalId) {
     if (!v.ok) { paint(); return; }
     btn.disabled = true;
     try {
-      const res = await api.copySignal(S.user.id, sig.id, inp.notional, inp.leverage, inp.ref);
+      // Ronde 103a-fix1: mode edit memanggil update_copy (sql/51),
+      // bukan copy_signal (yang idempoten dan mengembalikan baris lama).
+      const res = o.mode === 'edit'
+        ? await api.updateCopy(o.copy.id, inp.notional, inp.leverage, inp.ref)
+        : await api.copySignal(S.user.id, sig.id, inp.notional, inp.leverage, inp.ref);
       if (!res.ok) {
         // Pesan server diutamakan (ramah + memuat angka $); fallback
         // ke pesan generik per kode.
@@ -2494,6 +2537,9 @@ async function openCopyDialog(signalId) {
       } catch (e) { /* daftar dimuat ulang saat membuka menu Follower */ }
       paintCopyButtons(sig.id);
       if (S.view === 'office-follower') renderOfficeFollowerTab();
+      // Ronde 103a-fix1: edit sukses kembali ke ringkasan salinan
+      // (nilai baru langsung terlihat), bukan sheet sukses salin baru.
+      if (o.mode === 'edit') { openCopySummary(sig.id); return; }
       // Tulis clipboard best-effort: JANGAN ditunggu tanpa batas, tanpa
       // izin clipboard promise-nya bisa menggantung selamanya (headless)
       // dan sheet sukses tidak pernah tampil. Batas 1,5 detik.
@@ -2567,8 +2613,11 @@ async function openCopySummary(signalId) {
     + row('Status', copyDeliveryStatus())
     + `</dl>`
     + `<div class="cp-note">${esc(t('cpEditHint'))}</div>`
-    + `<div class="detail-actions"><button class="btn primary" id="cp-view" type="button">${esc(t('cpViewCopies'))}</button><button class="btn" id="cp-uncopy" type="button">${esc(t('uncopyBtn'))}</button></div>`);
+    + `<div class="detail-actions">${sig.status === 'PENDING' && copy.status === 'copied' ? `<button class="btn" id="cp-edit" type="button">${esc(t('cpEditBtn'))}</button>` : ''}<button class="btn primary" id="cp-view" type="button">${esc(t('cpViewCopies'))}</button><button class="btn" id="cp-uncopy" type="button">${esc(t('uncopyBtn'))}</button></div>`);
   $('#ov-close2').onclick = closeOverlay;
+  // Ronde 103a-fix1: tombol Ubah risiko di ringkasan salinan PENDING.
+  const editBtn = $('#cp-edit');
+  if (editBtn) editBtn.onclick = () => openCopyEdit(copy.id);
   $('#cp-view').onclick = () => {
     closeOverlay();
     S.followerTab = 'signals';
@@ -3960,6 +4009,13 @@ function journalRowHtml(sig, opts = {}) {
   }
   if (opts.isCopy && opts.copyId) {
     if (sig.status === 'PENDING') {
+      // Ronde 103a-fix1: ubah risiko salinan PENDING. Hanya salinan
+      // status 'copied' yang mendapat tombol (baris riwayat tidak
+      // punya copyId, salinan 'closed'/'revoked' tidak punya
+      // copyStatus 'copied'); AKTIF terkunci.
+      if (opts.copyStatus === 'copied') {
+        extraBtns += `<button class="btn" type="button" data-cpedit="${esc(opts.copyId)}" style="min-height:34px;padding:6px 12px;font-size:12.5px;">${esc(t('cpEditBtn'))}</button>`;
+      }
       extraBtns += `<button class="iconbtn trashbtn" type="button" data-uncopy="${esc(opts.copyId)}" aria-label="${esc(t('uncopyBtn'))}" style="width:34px;height:34px;font-size:14px;">${ICONS.trash}</button>`;
     } else if (sig.status === 'AKTIF') {
       extraBtns += `<button class="iconbtn" type="button" disabled title="${esc(t('jrnlNoDeleteActive'))}" style="width:34px;height:34px;font-size:14px;">${ICONS.trash}</button>`;
@@ -4000,6 +4056,10 @@ function bindJournalRows(root) {
       const sg = findSignal(b.dataset.jshare);
       if (sg) downloadShareCard(sg);
     });
+  });
+  // Ronde 103a-fix1: tombol Ubah risiko di baris Salinan aktif.
+  $$('[data-cpedit]', root).forEach((b) => {
+    b.addEventListener('click', () => openCopyEdit(b.dataset.cpedit));
   });
   $$('[data-uncopy]', root).forEach((b) => {
     b.addEventListener('click', async () => {
@@ -5384,6 +5444,12 @@ function bindSignalForm(editing) {
     if (code === 'invalid') { errBox.textContent = t('errInvalid'); return; }
     const btn = $('#sf-submit');
     btn.disabled = true;
+    // Ronde 103a-fix1: status loading pola tombol Masuk R91 (hanya
+    // spinner, tanpa teks); isi tombol dikembalikan persis di finally
+    // (termasuk ikon kunci saat perlu username).
+    const prevBtnHtml = btn.innerHTML;
+    btn.innerHTML = '<span class="r91-spinner" aria-hidden="true"></span>';
+    btn.setAttribute('aria-label', t('loading'));
     try {
       let res;
       if (editing) {
@@ -5411,6 +5477,8 @@ function bindSignalForm(editing) {
     } catch (err) {
       errBox.textContent = t('errNetwork');
     } finally {
+      btn.innerHTML = prevBtnHtml;
+      btn.removeAttribute('aria-label');
       btn.disabled = false;
     }
   });
@@ -6023,15 +6091,16 @@ function renderOfficeFollowerTab() {
   // (elemen pertama, seperti saat masih jadi tab sendiri).
   // Tanpa bind tambahan: bindSignalCards di bawah sudah memanggil
   // bindFollowSubscribe (tombol Langganan baris terkunci), dan
-  // bindJournalRows mengikat tombol batal (data-uncopy) + Detail.
+  // bindJournalRows mengikat tombol batal (data-uncopy) + Ubah risiko
+  // (data-cpedit) + Detail.
   let html = '';
   if (f !== 'HISTORY') {
     const activeCopies = S.myCopies
-      .map((c) => ({ sig: one(c.signals) || c.signal_snapshot, copyId: c.id, copyCreatedAt: c.created_at }))
+      .map((c) => ({ sig: one(c.signals) || c.signal_snapshot, copyId: c.id, copyStatus: c.status, copyCreatedAt: c.created_at }))
       .filter((x) => x.sig && (x.sig.status === 'PENDING' || x.sig.status === 'AKTIF'));
     html += `<h2 style="font-size:16px; margin: 6px 0 10px;">${esc(t('officeActiveCopies'))} (${activeCopies.length})</h2>`
       + (activeCopies.length
-        ? `<div class="hist journal-scroll" tabindex="0">` + activeCopies.map((x) => journalRowHtml(x.sig, { showTrader: true, isCopy: true, copyId: x.copyId, copyCreatedAt: x.copyCreatedAt })).join('') + `</div>`
+        ? `<div class="hist journal-scroll" tabindex="0">` + activeCopies.map((x) => journalRowHtml(x.sig, { showTrader: true, isCopy: true, copyId: x.copyId, copyStatus: x.copyStatus, copyCreatedAt: x.copyCreatedAt })).join('') + `</div>`
         : `<div class="empty"><strong>${S.myCopies.length === 0 ? t('jrnlEmpty') : t('jrnlNoActive')}</strong></div>`);
   }
   // H2 Sinyal: margin atas 22px (ritme pemisah seksi) bila seksi

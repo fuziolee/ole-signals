@@ -532,6 +532,18 @@ export async function copySignal(userId, signalId, notionalUsdt, leverage, refBa
   return { ...(res.copy || {}), ok: res.ok, code: res.code, duplicate: !!res.duplicate, message: res.message, effectiveNotionalUsd: res.effective_notional_usd ?? res.copy?.notional_usdt ?? null, refBalanceUsd: res.ref_balance_usd ?? res.copy?.ref_balance_usd ?? null };
 }
 
+// Ronde 103a-fix1 (ubah risiko salinan PENDING, sql/51): parameter
+// null = pertahankan nilai tersimpan. Jawaban RPC sama seperti
+// copySignal: {ok, code, copy, effective_notional_usd, ref_balance_usd,
+// message}. Kembalikan objek copy bentuk {id, ...} + teruskan
+// ok/code/message + effectiveNotionalUsd/refBalanceUsd.
+export async function updateCopy(copyId, notionalUsdt, leverage, refBalanceUsd) {
+  const { data, error } = await supabase.rpc('update_copy', { p_copy_id: copyId, p_notional_usdt: notionalUsdt ?? null, p_leverage: leverage ?? null, p_ref_balance_usd: refBalanceUsd ?? null });
+  if (error) throw error;
+  const res = data || {};
+  return { ...(res.copy || {}), ok: res.ok, code: res.code, message: res.message, effectiveNotionalUsd: res.effective_notional_usd ?? res.copy?.notional_usdt ?? null, refBalanceUsd: res.ref_balance_usd ?? res.copy?.ref_balance_usd ?? null };
+}
+
 // ----------------------------------------------------------------- harga ---
 // Ronde 99: harga crypto = MARK price Binance dari tabel binance_prices
 // (diisi Edge Function fetch-binance-prices tiap 1 menit, R98). Dipakai
