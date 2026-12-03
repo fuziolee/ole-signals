@@ -62,7 +62,7 @@ Deno.serve(async (req) => {
   try {
     const { data: ended, error: endedError } = await supabase
       .from("copies")
-      .select("id,signal_id,follower_id,order_status,binance_filled_qty,binance_order_id,binance_sl_order_id,binance_tp_order_id,signals!inner(pair,stop_loss,take_profit,status)")
+      .select("id,signal_id,follower_id,order_status,binance_filled_qty,binance_order_id,binance_sl_order_id,binance_tp_order_id,signals!inner(pair,stop_loss,take_profit,status,entry_type)")
       .in("order_status", ["sent", "partial"])
       .not("binance_order_id", "is", null)
       .in("signals.status", ["WIN", "LOSS", "CANCELLED", "EXPIRED"])
@@ -79,7 +79,7 @@ Deno.serve(async (req) => {
       const rows: EndedCopyRow[] = (ended as unknown as {
         id: string; follower_id: string; order_status: string; binance_filled_qty: number | null;
         binance_order_id: string; binance_sl_order_id: string | null; binance_tp_order_id: string | null;
-        signals: { pair: string; stop_loss: number; take_profit: number; status: string };
+        signals: { pair: string; stop_loss: number; take_profit: number; status: string; entry_type: "stop" | "limit" };
       }[]).map((c) => ({
         copyId: c.id,
         symbol: c.signals.pair,
@@ -91,6 +91,7 @@ Deno.serve(async (req) => {
         stopLoss: c.signals.stop_loss,
         takeProfit: c.signals.take_profit,
         tickSize: tickBySymbol.get(c.signals.pair) ?? 0.01,
+        entryType: c.signals.entry_type,
       }));
       const byFollower = new Map<string, EndedCopyRow[]>();
       const followerOf = new Map<string, string>();
