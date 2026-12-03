@@ -2417,7 +2417,7 @@ function sendErrorMessage(res) {
     sending: 'cpErrSendSending', not_replacing: 'cpErrSendNotReplacing',
     invalid_state: 'cpErrSendInvalidState', signal_active: 'cpErrSendActive',
     risk: 'cpErrRisk', minnotional: 'cpErrMinNotional', leverage: 'cpErrLeverage',
-    maxleverage: 'cpErrMaxLeverage',
+    maxleverage: 'cpErrMaxLeverage', notfound: 'cpErrSendNotFound',
   };
   if (res.code && map[res.code]) return t(map[res.code]);
   return t('binErrUnknown');
