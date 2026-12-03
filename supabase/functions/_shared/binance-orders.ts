@@ -15,31 +15,59 @@
 //   (POST/GET/DELETE /fapi/v1/algoOrder, algoType=CONDITIONAL,
 //   triggerPrice bukan stopPrice, clientAlgoId bukan newClientOrderId,
 //   ID yang disimpan = algoId). Entry LIMIT tetap /fapi/v1/order.
-// - Q1 reduceOnly: SL/TP reduceOnly DIKIRIM bersama entry. Dokumen
-//   Binance menyatakan tidak ada margin check sebelum order algo
-//   terpicu, jadi penolakan -2022 saat penempatan kemungkinan tidak
-//   terjadi; bila terjadi, pemanggil mengembalikan
-//   'reduce_only_rejected' (JANGAN memutuskan sendiri opsi A/B/C).
-//   Uji live yang membuktikan.
+// - Q1 reduceOnly (R103b-fix4, opsi B diputuskan user 2026-12-03):
+//   SL/TP yang BISA dipasang dipasang bersama entry; kaki yang
+//   ditolak -2021 (trigger sudah terlewat pasar) DITUNDA, ID-nya
+//   tetap NULL, dan sync menempatkannya saat entry terisi (saat
+//   terisi, harga ada di entry sehingga kaki tidak mungkin
+//   terlewat lagi). -2022 tetap kegagalan, bukan ditunda.
+//   Bila kaki tertunda gagal -2021 LAGI di sync (harga lewat
+//   trigger antara fill dan sync), posisi DITUTUP DI MARKET
+//   (lihat placeMissingCloseLegs).
 import { signBinance } from "./binance.ts";
 
 // --- Pembulatan harga/kuantitas (cermin risk.js + sql/50 Q10) -------------
+// R103b-fix4 (-1111): aritmetika float mentah menghasilkan ekor
+// desimal (roundToTick(52280.57, 0.10) = 52280.600000000006;
+// 93 * 0.0001 = 0.009300000000000001) yang ditolak Binance.
+// Semua angka kirim HARUS lewat helper di bawah: hitung dalam
+// satuan tick/step bulat, lalu format ke jumlah desimal tick/step
+// persis dengan toFixed sebelum dikembalikan sebagai number.
+function decimalsOf(step: number): number {
+  const s = String(step);
+  if (s.includes("e") || s.includes("E")) {
+    const [mant, exp] = s.split(/[eE]/);
+    const mDec = (mant.split(".")[1] || "").length;
+    return Math.max(0, mDec - Number(exp));
+  }
+  return (s.split(".")[1] || "").length;
+}
+
 export function roundToTick(price: number, tickSize: number): number {
   const ticks = Math.round(price / tickSize);
-  return ticks * tickSize;
+  return Number((ticks * tickSize).toFixed(decimalsOf(tickSize)));
 }
 
 // qty = floor(notional / entry / step) * step (bulat ke BAWAH, Q10).
 export function calcQty(notional: number, entry: number, stepSize: number): number {
   const raw = notional / entry / stepSize;
   const floored = Math.floor(raw + 1e-9);
-  return floored * stepSize;
+  return Number((floored * stepSize).toFixed(decimalsOf(stepSize)));
+}
+
+// Kuantitas yang sudah terisi (executedQty dari Binance) dibulatkan
+// ke step TERDEKAT: nilainya sudah kelipatan step menurut Binance,
+// round hanya membersihkan noise float, bukan mengubah nilai.
+export function roundToStep(qty: number, stepSize: number): number {
+  const steps = Math.round(qty / stepSize);
+  return Number((steps * stepSize).toFixed(decimalsOf(stepSize)));
 }
 
 // id klien deterministik: "ole" + 31 hex dari uuid + huruf peran
-// (e/s/t) = 35 karakter. Sama untuk retry pengiriman yang sama
-// (idempotensi sisi Binance), BARU untuk replace.
-export function clientOrderIds(copyId: string, suffix?: string): { entry: string; sl: string; tp: string } {
+// (e/s/t/c) = 35 karakter. Sama untuk retry pengiriman yang sama
+// (idempotensi sisi Binance), BARU untuk replace. 'c' = order tutup
+// market (R103b-fix4).
+export function clientOrderIds(copyId: string, suffix?: string): { entry: string; sl: string; tp: string; close: string } {
   const hex = copyId.replace(/-/g, "").slice(0, 31);
   const s = suffix ? suffix.slice(0, 8) : "";
   const base = ("ole" + hex).slice(0, 34 - s.length);
@@ -47,6 +75,7 @@ export function clientOrderIds(copyId: string, suffix?: string): { entry: string
     entry: base + "e" + s,
     sl: base + "s" + s,
     tp: base + "t" + s,
+    close: base + "c" + s,
   };
 }
 
@@ -327,23 +356,21 @@ export function buildCloseParams(
   };
 }
 
-export function buildOrderParams(spec: CopyOrderSpec, ids: { entry: string; sl: string; tp: string }): {
-  entry: Record<string, string | number | boolean>;
-  sl: Record<string, string | number | boolean>;
-  tp: Record<string, string | number | boolean>;
-} {
+// R103b-fix4: bentuk param entry saja (dipakai send-order opsi B;
+// kaki dibangun terpisah oleh placeCloseLegsBestEffort).
+export function buildEntryParams(spec: CopyOrderSpec, entryId: string): Record<string, string | number | boolean> {
   const entryPrice = roundToTick(spec.entry, spec.tickSize);
   // R103b-fix3: entry Stop -> bentuk algo (placeAlgoOrder, baca
   // algoId); entry Limit -> bentuk reguler (placeOrder, baca
-  // orderId). SL/TP selalu bentuk algo (buildCloseParams).
-  const entry = spec.entryType === "stop"
+  // orderId).
+  return spec.entryType === "stop"
     ? algoParams({
       symbol: spec.symbol,
       side: spec.side,
       type: "STOP_MARKET",
       quantity: spec.qty,
       triggerPrice: entryPrice,
-      clientAlgoId: ids.entry,
+      clientAlgoId: entryId,
       reduceOnly: false,
     })
     : {
@@ -352,14 +379,185 @@ export function buildOrderParams(spec: CopyOrderSpec, ids: { entry: string; sl: 
       type: "LIMIT",
       quantity: spec.qty,
       price: entryPrice,
-      newClientOrderId: ids.entry,
+      newClientOrderId: entryId,
       timeInForce: "GTC",
     };
+}
+
+export function buildOrderParams(spec: CopyOrderSpec, ids: { entry: string; sl: string; tp: string }): {
+  entry: Record<string, string | number | boolean>;
+  sl: Record<string, string | number | boolean>;
+  tp: Record<string, string | number | boolean>;
+} {
+  const entry = buildEntryParams(spec, ids.entry);
   const closeSide = spec.side === "BUY" ? "SELL" : "BUY";
   const { sl, tp } = buildCloseParams(
     spec.symbol, closeSide, spec.qty, spec.stopLoss, spec.takeProfit, spec.tickSize, ids,
   );
   return { entry, sl, tp };
+}
+
+// --- Penempatan kaki SL/TP (R103b-fix4, opsi B) ----------------------------
+// Best effort untuk send-order: coba SL lalu TP. Kaki yang ditolak
+// -2021 (trigger sudah terlewat pasar) DITUNDA (null; sync
+// menempatkannya saat entry terisi), bukan kegagalan. Kaki yang
+// ditolak kode lain (termasuk -2022) MENGHENTIKAN pengiriman:
+// pemanggil membatalkan entry + kaki yang sempat terpasang lalu
+// markFailed dengan kode itu.
+export interface BestEffortLegs {
+  slOrderId: number | null;
+  tpOrderId: number | null;
+  failedLeg: "sl" | "tp" | null;
+  failedErr: BinanceError | null;
+}
+
+export async function placeCloseLegsBestEffort(
+  client: BinanceClient,
+  input: {
+    symbol: string;
+    closeSide: "BUY" | "SELL";
+    qty: number;
+    stopLoss: number;
+    takeProfit: number;
+    tickSize: number;
+    ids: { sl: string; tp: string };
+  },
+): Promise<BestEffortLegs> {
+  const close = buildCloseParams(input.symbol, input.closeSide, input.qty, input.stopLoss, input.takeProfit, input.tickSize, input.ids);
+  let slOrderId: number | null = null;
+  try {
+    slOrderId = Number((await client.placeAlgoOrder(close.sl)).algoId);
+  } catch (e) {
+    const err = e as BinanceError;
+    if (err.code === -2021) {
+      // ditunda sampai entry terisi; lanjut ke TP
+    } else {
+      return { slOrderId: null, tpOrderId: null, failedLeg: "sl", failedErr: err };
+    }
+  }
+  let tpOrderId: number | null = null;
+  try {
+    tpOrderId = Number((await client.placeAlgoOrder(close.tp)).algoId);
+  } catch (e) {
+    const err = e as BinanceError;
+    if (err.code === -2021) {
+      // ditunda sampai entry terisi
+    } else {
+      return { slOrderId, tpOrderId: null, failedLeg: "tp", failedErr: err };
+    }
+  }
+  return { slOrderId, tpOrderId, failedLeg: null, failedErr: null };
+}
+
+// Penempatan kaki yang masih hilang untuk posisi yang sudah terisi
+// (sync + cancel pass). Bila penempatan kaki gagal -2021 (harga sudah
+// lewat trigger antara fill dan sync), posisi DITUTUP DI MARKET:
+// trigger yang terlewat berarti syarat keluar sudah terpenuhi, dan
+// order itu akan langsung terpicu seandainya sudah terpasang.
+// Menunggu menit berikut ditolak: selama harga tetap di seberang
+// trigger, kaki tidak akan pernah bisa dipasang, dan posisi berjalan
+// tanpa perlindungan. Sebelum tutup market, kaki yang sudah terpasang
+// dibatalkan supaya tidak ada order reduceOnly yatim. Bila tutup
+// market gagal, kembalikan error 'close_failed' tanpa status tutup;
+// pemanggil membiarkan kaki tetap NULL supaya dicoba lagi menit
+// berikut. Bila penempatan gagal kode lain (termasuk -2022),
+// kembalikan error terpetakan tanpa tutup market: -2022 bukan syarat
+// keluar yang terpenuhi, melainkan penolakan validitas.
+export interface MissingLegsInput {
+  symbol: string;
+  closeSide: "BUY" | "SELL";
+  filledQty: number;
+  stopLoss: number;
+  takeProfit: number;
+  tickSize: number;
+  stepSize: number;
+  slOrderId: number | null;
+  tpOrderId: number | null;
+  copyId: string;
+  idSuffix: string;
+}
+
+export interface MissingLegsResult {
+  slOrderId: number | null;
+  tpOrderId: number | null;
+  closed: "sl" | "tp" | null;
+  closeOrderId?: number;
+  error?: string;
+}
+
+export async function placeMissingCloseLegs(
+  client: BinanceClient,
+  input: MissingLegsInput,
+): Promise<MissingLegsResult> {
+  const qty = roundToStep(input.filledQty, input.stepSize);
+  const ids = clientOrderIds(input.copyId, input.idSuffix);
+  const close = buildCloseParams(input.symbol, input.closeSide, qty, input.stopLoss, input.takeProfit, input.tickSize, ids);
+  let sl = input.slOrderId;
+  let tp = input.tpOrderId;
+  // Kaki mana yang batalnya sudah dipastikan (dipakai bila tutup
+  // market gagal, supaya ID yang dikembalikan tidak menunjuk order
+  // yang sudah tiada).
+  const cancelled = { sl: false, tp: false };
+  const cancelKnown = async () => {
+    if (sl != null) {
+      try {
+        await client.cancelAlgoOrder(sl);
+        cancelled.sl = true;
+      } catch (e) {
+        if ((e as BinanceError).code === -2011) cancelled.sl = true;
+        else throw e;
+      }
+    }
+    if (tp != null) {
+      try {
+        await client.cancelAlgoOrder(tp);
+        cancelled.tp = true;
+      } catch (e) {
+        if ((e as BinanceError).code === -2011) cancelled.tp = true;
+        else throw e;
+      }
+    }
+  };
+  const marketClose = async (closed: "sl" | "tp"): Promise<MissingLegsResult> => {
+    try {
+      await cancelKnown();
+      const placed = await client.placeOrder({
+        symbol: input.symbol,
+        side: input.closeSide,
+        type: "MARKET",
+        quantity: qty,
+        reduceOnly: true,
+        newClientOrderId: ids.close,
+      });
+      return { slOrderId: null, tpOrderId: null, closed, closeOrderId: Number((placed as Record<string, unknown>).orderId) };
+    } catch {
+      return {
+        slOrderId: cancelled.sl ? null : sl,
+        tpOrderId: cancelled.tp ? null : tp,
+        closed: null,
+        error: "close_failed",
+      };
+    }
+  };
+  if (sl == null) {
+    try {
+      sl = Number((await client.placeAlgoOrder(close.sl)).algoId);
+    } catch (e) {
+      const err = e as BinanceError;
+      if (err.code === -2021) return await marketClose("sl");
+      return { slOrderId: sl, tpOrderId: tp, closed: null, error: err.code !== undefined ? mapBinanceCode(err.code, err.message) : "network" };
+    }
+  }
+  if (tp == null) {
+    try {
+      tp = Number((await client.placeAlgoOrder(close.tp)).algoId);
+    } catch (e) {
+      const err = e as BinanceError;
+      if (err.code === -2021) return await marketClose("tp");
+      return { slOrderId: sl, tpOrderId: tp, closed: null, error: err.code !== undefined ? mapBinanceCode(err.code, err.message) : "network" };
+    }
+  }
+  return { slOrderId: sl, tpOrderId: tp, closed: null };
 }
 
 // --- Status entry ternormalisasi (R103b-fix3) ------------------------------
@@ -470,12 +668,16 @@ export async function cancelEntryOrder(
 
 // --- Cancel pass Q6 (dipakai settle-signals + binance-sync-orders) ---------
 // Untuk setiap salinan yang sinyalnya sudah berakhir (WIN/LOSS/CANCELLED/
-// EXPIRED) dan order entry-nya masih NEW: batalkan entry + SL + TP.
-// Entry PARTIALLY_FILLED: batalkan sisa entry + sesuaikan SL/TP ke
-// kuantitas terisi (Q7). Entry FILLED: JANGAN batalkan apa pun (Q9.2,
-// posisi dibiarkan jalan).
+// EXPIRED): entry NEW -> batalkan entry + kaki yang sudah terpasang
+// (kaki tertunda tidak pernah ada); entry PARTIALLY_FILLED -> batalkan
+// sisa entry + sesuaikan SL/TP ke kuantitas terisi (Q7); entry FILLED
+// -> tempatkan dulu kaki yang masih tertunda (Q9.2 berpelindung),
+// lalu biarkan posisi jalan.
 // R103b-fix3: entryType menentukan jalur entry (limit = order biasa,
 // stop = algo); SL/TP SELALU algo (cancelAlgoOrder + placeAlgoOrder).
+// R103b-fix4 (opsi B): penempatan kaki lewat placeMissingCloseLegs;
+// bila kaki gagal -2021 lagi, posisi ditutup di market (aksi
+// "closed", status sl_hit/tp_hit), bukan dibiarkan tanpa perlindungan.
 export interface EndedCopyRow {
   copyId: string;
   symbol: string;
@@ -487,12 +689,13 @@ export interface EndedCopyRow {
   stopLoss: number;
   takeProfit: number;
   tickSize: number;
+  stepSize: number;
   entryType: "stop" | "limit";
 }
 
 export interface CancelPassResult {
   copyId: string;
-  action: "cancelled" | "adjusted" | "left_running" | "failed";
+  action: "cancelled" | "adjusted" | "left_running" | "closed" | "failed";
   detail?: string;
 }
 
@@ -509,6 +712,37 @@ export async function cancelOrdersForEndedSignals(
         continue;
       }
       if (row.orderStatus === "filled" || row.orderStatus === "tp_hit" || row.orderStatus === "sl_hit") {
+        // Posisi berjalan (Q9.2): bila ada kaki tertunda, tempatkan
+        // dulu supaya berpelindung. Sisi penutup + kuantitas terisi
+        // dibaca dari entry (status entry juga memastikan posisi
+        // masih ada).
+        if (!row.slOrderId || !row.tpOrderId) {
+          const entry = await fetchEntryState(client, row.symbol, row.entryOrderId, row.entryType);
+          const filled = row.filledQty ?? entry.executedQty;
+          if (filled > 0 && entry.status === "FILLED") {
+            const legs = await placeMissingCloseLegs(client, {
+              symbol: row.symbol,
+              closeSide: entry.side === "BUY" ? "SELL" : "BUY",
+              filledQty: filled,
+              stopLoss: row.stopLoss,
+              takeProfit: row.takeProfit,
+              tickSize: row.tickSize,
+              stepSize: row.stepSize,
+              slOrderId: row.slOrderId,
+              tpOrderId: row.tpOrderId,
+              copyId: row.copyId,
+              idSuffix: "fil" + String(Date.now()).slice(-4),
+            });
+            if (legs.closed) {
+              await onUpdate(row.copyId, { orderStatus: legs.closed === "sl" ? "sl_hit" : "tp_hit", slOrderId: null, tpOrderId: null });
+              out.push({ copyId: row.copyId, action: "closed", detail: "market close (" + legs.closed + ")" });
+              continue;
+            }
+            await onUpdate(row.copyId, { orderStatus: "filled", slOrderId: legs.slOrderId, tpOrderId: legs.tpOrderId });
+            out.push({ copyId: row.copyId, action: "left_running", detail: "legs placed" });
+            continue;
+          }
+        }
         out.push({ copyId: row.copyId, action: "left_running", detail: "position open" });
         continue;
       }
@@ -516,21 +750,46 @@ export async function cancelOrdersForEndedSignals(
         const entry = await fetchEntryState(client, row.symbol, row.entryOrderId, row.entryType);
         const filled = entry.executedQty;
         await cancelEntryOrder(client, row.symbol, row.entryOrderId, row.entryType);
-        let newSl: number | null = null;
-        let newTp: number | null = null;
-        if (row.slOrderId) await client.cancelAlgoOrder(row.slOrderId);
-        if (row.tpOrderId) await client.cancelAlgoOrder(row.tpOrderId);
-        if (filled > 0) {
-          const ids = clientOrderIds(row.copyId, "adj" + String(Date.now()).slice(-4));
-          const closeSide = entry.side === "BUY" ? "SELL" : "BUY";
-          const close = buildCloseParams(row.symbol, closeSide, filled, row.stopLoss, row.takeProfit, row.tickSize, ids);
-          const sl = await client.placeAlgoOrder(close.sl);
-          newSl = Number(sl.algoId);
-          const tp = await client.placeAlgoOrder(close.tp);
-          newTp = Number(tp.algoId);
+        if (row.slOrderId) {
+          try { await client.cancelAlgoOrder(row.slOrderId); } catch (e) {
+            if ((e as BinanceError).code !== -2011) throw e;
+          }
         }
-        await onUpdate(row.copyId, { orderStatus: "cancelled_signal", slOrderId: newSl, tpOrderId: newTp });
-        out.push({ copyId: row.copyId, action: "adjusted", detail: "filled=" + filled });
+        if (row.tpOrderId) {
+          try { await client.cancelAlgoOrder(row.tpOrderId); } catch (e) {
+            if ((e as BinanceError).code !== -2011) throw e;
+          }
+        }
+        if (filled > 0) {
+          const legs = await placeMissingCloseLegs(client, {
+            symbol: row.symbol,
+            closeSide: entry.side === "BUY" ? "SELL" : "BUY",
+            filledQty: filled,
+            stopLoss: row.stopLoss,
+            takeProfit: row.takeProfit,
+            tickSize: row.tickSize,
+            stepSize: row.stepSize,
+            slOrderId: null,
+            tpOrderId: null,
+            copyId: row.copyId,
+            idSuffix: "adj" + String(Date.now()).slice(-4),
+          });
+          if (legs.closed) {
+            await onUpdate(row.copyId, { orderStatus: legs.closed === "sl" ? "sl_hit" : "tp_hit", slOrderId: null, tpOrderId: null });
+            out.push({ copyId: row.copyId, action: "closed", detail: "market close (" + legs.closed + "), filled=" + filled });
+            continue;
+          }
+          if (legs.error) {
+            await onUpdate(row.copyId, { orderStatus: "partial", slOrderId: legs.slOrderId, tpOrderId: legs.tpOrderId });
+            out.push({ copyId: row.copyId, action: "failed", detail: legs.error });
+            continue;
+          }
+          await onUpdate(row.copyId, { orderStatus: "cancelled_signal", slOrderId: legs.slOrderId, tpOrderId: legs.tpOrderId });
+          out.push({ copyId: row.copyId, action: "adjusted", detail: "filled=" + filled });
+          continue;
+        }
+        await onUpdate(row.copyId, { orderStatus: "cancelled_signal", slOrderId: null, tpOrderId: null });
+        out.push({ copyId: row.copyId, action: "adjusted", detail: "filled=0" });
         continue;
       }
       if (row.slOrderId) await client.cancelAlgoOrder(row.slOrderId);
