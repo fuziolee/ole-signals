@@ -276,6 +276,15 @@ h2, h3 { font-family: "Archivo", "Source Sans 3", system-ui, sans-serif; }
 .row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .spacer { flex: 1; }
 
+/* Ronde 103a-fix1: header overlay (judul + spacer + tombol/pill kanan)
+   satu baris, tombol sejajar tengah judul. Sebelumnya .overlay-head
+   tidak punya aturan, jadi h2 blok penuh dan tombol jatuh ke baris
+   berikut di kiri. Berlaku untuk semua pemakai pola: form username,
+   dialog Salin/sukses/ringkasan, dialog KYC. */
+.overlay-head { display: flex; align-items: center; gap: 10px; }
+.overlay-head h2 { margin: 0; }
+.overlay-head .btn, .overlay-head .pill { flex-shrink: 0; }
+
 /* ---- tombol, input, kartu ---- */
 .btn {
   appearance: none; border: 1px solid var(--line); background: var(--panel);
