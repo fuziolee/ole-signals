@@ -8,7 +8,11 @@
 // salinan yang sinyalnya baru berakhir (WIN/LOSS/CANCELLED/EXPIRED)
 // dan order entry-nya masih NEW: batalkan entry + SL + TP di Binance.
 // Entry PARTIALLY_FILLED: batalkan sisa entry + sesuaikan SL/TP ke
-// kuantitas terisi (Q7). Entry FILLED: JANGAN batalkan apa pun (Q9.2).
+// kuantitas terisi (Q7). Entry FILLED: tempatkan dulu kaki SL/TP
+// yang masih tertunda (R103b-fix4, opsi B), lalu JANGAN batalkan
+// apa pun (Q9.2, posisi dibiarkan jalan berpelindung). Bila kaki
+// tertunda gagal -2021 lagi, posisi ditutup di market (aksi
+// "closed", status sl_hit/tp_hit).
 // Query ini membersihkan diri sendiri: sesudah dibatalkan,
 // order_status jadi 'cancelled_signal' sehingga putaran berikut tidak
 // mengambilnya lagi; yang gagal batal tetap 'sent'/'partial' dan
@@ -58,12 +62,12 @@ Deno.serve(async (req) => {
   }
 
   // --- R103b Q6: cancel pass langsung (bukan pg_net, bukan sync loop) ---
-  const cancelSummary = { checked: 0, cancelled: 0, left_running: 0, errors: [] as string[] };
+  const cancelSummary = { checked: 0, cancelled: 0, closed: 0, left_running: 0, errors: [] as string[] };
   try {
     const { data: ended, error: endedError } = await supabase
       .from("copies")
       .select("id,signal_id,follower_id,order_status,binance_filled_qty,binance_order_id,binance_sl_order_id,binance_tp_order_id,signals!inner(pair,stop_loss,take_profit,status,entry_type)")
-      .in("order_status", ["sent", "partial"])
+      .in("order_status", ["sent", "partial", "filled"])
       .not("binance_order_id", "is", null)
       .in("signals.status", ["WIN", "LOSS", "CANCELLED", "EXPIRED"])
       .limit(50);
@@ -72,9 +76,12 @@ Deno.serve(async (req) => {
     } else if (ended && ended.length > 0) {
       cancelSummary.checked = ended.length;
       const { data: pairs } = await supabase
-        .from("crypto_pairs").select("symbol,tick_size");
+        .from("crypto_pairs").select("symbol,tick_size,step_size");
       const tickBySymbol = new Map<string, number>(
         ((pairs ?? []) as { symbol: string; tick_size: number }[]).map((p) => [p.symbol, p.tick_size]),
+      );
+      const stepBySymbol = new Map<string, number>(
+        ((pairs ?? []) as { symbol: string; step_size: number }[]).map((p) => [p.symbol, p.step_size]),
       );
       const rows: EndedCopyRow[] = (ended as unknown as {
         id: string; follower_id: string; order_status: string; binance_filled_qty: number | null;
@@ -91,6 +98,7 @@ Deno.serve(async (req) => {
         stopLoss: c.signals.stop_loss,
         takeProfit: c.signals.take_profit,
         tickSize: tickBySymbol.get(c.signals.pair) ?? 0.01,
+        stepSize: stepBySymbol.get(c.signals.pair) ?? 0.001,
         entryType: c.signals.entry_type,
       }));
       const byFollower = new Map<string, EndedCopyRow[]>();
@@ -127,6 +135,7 @@ Deno.serve(async (req) => {
         });
         for (const o of outs) {
           if (o.action === "cancelled" || o.action === "adjusted") cancelSummary.cancelled++;
+          else if (o.action === "closed") cancelSummary.closed++;
           else if (o.action === "left_running") cancelSummary.left_running++;
           else cancelSummary.errors.push(o.copyId + ": " + (o.detail ?? "cancel gagal"));
         }
