@@ -182,6 +182,38 @@ export function parseAlgoOrder(raw: Record<string, unknown>): ParsedAlgo {
   };
 }
 
+// --- Bentuk order algo terbuka (R103b-fix6, D2) ----------------------------
+// Entri daftar GET /fapi/v1/openAlgoOrders. Bentuk respons endpoint ini
+// TIDAK sepenuhnya terkonfirmasi dari dokumen resmi (halaman USD-M
+// tidak termuat saat verifikasi 2026-12-03; yang terkonfirmasi dari
+// konektor JS resmi: endpoint ada, symbol opsional, bobot 1/40).
+// Karena itu parse defensif: tanpa algoId yang valid -> null (entri
+// dilewati); field lain yang hilang/tipe salah -> nilai netral yang
+// TIDAK PERNAH cocok di findExistingLeg (fail-safe: tempatkan baru).
+export interface OpenAlgoOrder {
+  algoId: number;
+  clientAlgoId: string;
+  side: string;
+  triggerPrice: number;
+  quantity: number;
+  reduceOnly: boolean;
+  algoStatus: string;
+}
+
+export function parseOpenAlgoOrder(raw: Record<string, unknown>): OpenAlgoOrder | null {
+  const algoId = Number(raw.algoId);
+  if (!Number.isFinite(algoId)) return null;
+  return {
+    algoId,
+    clientAlgoId: typeof raw.clientAlgoId === "string" ? raw.clientAlgoId : "",
+    side: typeof raw.side === "string" ? raw.side : "",
+    triggerPrice: Number(raw.triggerPrice ?? NaN),
+    quantity: Number(raw.quantity ?? NaN),
+    reduceOnly: raw.reduceOnly === true,
+    algoStatus: typeof raw.algoStatus === "string" ? raw.algoStatus : "",
+  };
+}
+
 // --- Klien Binance (signed, fetch bisa di-inject untuk tes) ---------------
 export interface BinanceCredentials {
   apiKey: string;
@@ -269,6 +301,24 @@ export class BinanceClient {
 
   getAlgoOrder(algoId: number): Promise<ParsedAlgo> {
     return this.signed<Record<string, unknown>>("GET", "/fapi/v1/algoOrder", { algoId }).then(parseAlgoOrder);
+  }
+
+  // R103b-fix6 (D2, A2): daftar order algo TERBUKA untuk satu symbol.
+  // Parameter symbol OPSIONAL menurut dokumen resmi Binance (konektor
+  // JS resmi: bobot 1 bila symbol dikirim, 40 bila tidak; "If the
+  // symbol is not sent, orders for all symbols will be returned").
+  // Kami SELALU mengirim symbol (bobot 1 + daftar sudah tersaring).
+  // Respons BUKAN array -> [] (pemanggil fail-safe: adopsi luput,
+  // tempatkan baru). Entri yang tidak bisa diparse dilewati.
+  async listOpenAlgoOrders(symbol: string): Promise<OpenAlgoOrder[]> {
+    const raw = await this.signed<unknown>("GET", "/fapi/v1/openAlgoOrders", { symbol });
+    if (!Array.isArray(raw)) return [];
+    const out: OpenAlgoOrder[] = [];
+    for (const item of raw) {
+      const parsed = parseOpenAlgoOrder(item as Record<string, unknown>);
+      if (parsed) out.push(parsed);
+    }
+    return out;
   }
 
   getPositionRisk(symbol: string): Promise<Record<string, unknown>[]> {
@@ -397,6 +447,51 @@ export function buildOrderParams(spec: CopyOrderSpec, ids: { entry: string; sl: 
   return { entry, sl, tp };
 }
 
+// --- Adopsi kaki yang sudah ada (R103b-fix6, D2, A2, aturan R2) --------
+// Cari kaki penutup yang SUDAH ADA di Binance sebelum menempatkan yang
+// baru. Adopsi bila DAN hanya bila SEMUA benar: order ada di daftar
+// open algo symbol itu; clientAlgoId diawali "ole" + 20 hex pertama
+// copyId (prefix yang sama dipakai clientOrderIds untuk SEMUA peran
+// kaki/entry salinan ini); side sama dengan closeSide; triggerPrice
+// sama sesudah dibulatkan ke tick; quantity sama sesudah dibulatkan
+// ke step; reduceOnly true. Peran kaki dibedakan oleh trigger (SL vs
+// TP punya trigger berbeda) + pencocokan per kaki. Bila dua order
+// cocok (tidak boleh terjadi), ambil algoId terkecil. Bila daftar
+// gagal dibaca, kembalikan null (tempatkan baru, JANGAN lempar),
+// supaya kegagalan baca tidak memblokir penempatan kaki.
+export async function findExistingLeg(
+  client: BinanceClient,
+  input: {
+    symbol: string;
+    copyId: string;
+    closeSide: "BUY" | "SELL";
+    triggerPrice: number;
+    qty: number;
+    tickSize: number;
+    stepSize: number;
+  },
+): Promise<number | null> {
+  let open: OpenAlgoOrder[];
+  try {
+    open = await client.listOpenAlgoOrders(input.symbol);
+  } catch {
+    return null;
+  }
+  const prefix = "ole" + input.copyId.replace(/-/g, "").slice(0, 20);
+  const wantTrigger = roundToTick(input.triggerPrice, input.tickSize);
+  const wantQty = roundToStep(input.qty, input.stepSize);
+  let best: number | null = null;
+  for (const o of open) {
+    if (!o.clientAlgoId.startsWith(prefix)) continue;
+    if (o.side !== input.closeSide) continue;
+    if (roundToTick(o.triggerPrice, input.tickSize) !== wantTrigger) continue;
+    if (roundToStep(o.quantity, input.stepSize) !== wantQty) continue;
+    if (o.reduceOnly !== true) continue;
+    if (best === null || o.algoId < best) best = o.algoId;
+  }
+  return best;
+}
+
 // --- Penempatan kaki SL/TP (R103b-fix4, opsi B) ----------------------------
 // Best effort untuk send-order: coba SL lalu TP. Kaki yang ditolak
 // -2021 (trigger sudah terlewat pasar) DITUNDA (null; sync
@@ -415,35 +510,55 @@ export async function placeCloseLegsBestEffort(
   client: BinanceClient,
   input: {
     symbol: string;
+    copyId: string;
     closeSide: "BUY" | "SELL";
     qty: number;
     stopLoss: number;
     takeProfit: number;
     tickSize: number;
+    stepSize: number;
     ids: { sl: string; tp: string };
   },
 ): Promise<BestEffortLegs> {
   const close = buildCloseParams(input.symbol, input.closeSide, input.qty, input.stopLoss, input.takeProfit, input.tickSize, input.ids);
   let slOrderId: number | null = null;
-  try {
-    slOrderId = Number((await client.placeAlgoOrder(close.sl)).algoId);
-  } catch (e) {
-    const err = e as BinanceError;
-    if (err.code === -2021) {
-      // ditunda sampai entry terisi; lanjut ke TP
-    } else {
-      return { slOrderId: null, tpOrderId: null, failedLeg: "sl", failedErr: err };
+  // R103b-fix6 (D2, A2): adopsi SL yang sudah ada sebelum menempatkan.
+  const adoptedSl = await findExistingLeg(client, {
+    symbol: input.symbol, copyId: input.copyId, closeSide: input.closeSide,
+    triggerPrice: input.stopLoss, qty: input.qty, tickSize: input.tickSize, stepSize: input.stepSize,
+  });
+  if (adoptedSl != null) {
+    slOrderId = adoptedSl;
+  } else {
+    try {
+      slOrderId = Number((await client.placeAlgoOrder(close.sl)).algoId);
+    } catch (e) {
+      const err = e as BinanceError;
+      if (err.code === -2021) {
+        // ditunda sampai entry terisi; lanjut ke TP
+      } else {
+        return { slOrderId: null, tpOrderId: null, failedLeg: "sl", failedErr: err };
+      }
     }
   }
   let tpOrderId: number | null = null;
-  try {
-    tpOrderId = Number((await client.placeAlgoOrder(close.tp)).algoId);
-  } catch (e) {
-    const err = e as BinanceError;
-    if (err.code === -2021) {
-      // ditunda sampai entry terisi
-    } else {
-      return { slOrderId, tpOrderId: null, failedLeg: "tp", failedErr: err };
+  // R103b-fix6 (D2, A2): adopsi TP yang sudah ada sebelum menempatkan.
+  const adoptedTp = await findExistingLeg(client, {
+    symbol: input.symbol, copyId: input.copyId, closeSide: input.closeSide,
+    triggerPrice: input.takeProfit, qty: input.qty, tickSize: input.tickSize, stepSize: input.stepSize,
+  });
+  if (adoptedTp != null) {
+    tpOrderId = adoptedTp;
+  } else {
+    try {
+      tpOrderId = Number((await client.placeAlgoOrder(close.tp)).algoId);
+    } catch (e) {
+      const err = e as BinanceError;
+      if (err.code === -2021) {
+        // ditunda sampai entry terisi
+      } else {
+        return { slOrderId, tpOrderId: null, failedLeg: "tp", failedErr: err };
+      }
     }
   }
   return { slOrderId, tpOrderId, failedLeg: null, failedErr: null };
@@ -540,21 +655,41 @@ export async function placeMissingCloseLegs(
     }
   };
   if (sl == null) {
-    try {
-      sl = Number((await client.placeAlgoOrder(close.sl)).algoId);
-    } catch (e) {
-      const err = e as BinanceError;
-      if (err.code === -2021) return await marketClose("sl");
-      return { slOrderId: sl, tpOrderId: tp, closed: null, error: err.code !== undefined ? mapBinanceCode(err.code, err.message) : "network" };
+    // R103b-fix6 (D2, A2): adopsi SL yang sudah ada di Binance (mis.
+    // penempatan sebelumnya yang ID-nya tidak sempat tercatat) sebelum
+    // menempatkan yang baru.
+    const adoptedSl = await findExistingLeg(client, {
+      symbol: input.symbol, copyId: input.copyId, closeSide: input.closeSide,
+      triggerPrice: input.stopLoss, qty, tickSize: input.tickSize, stepSize: input.stepSize,
+    });
+    if (adoptedSl != null) {
+      sl = adoptedSl;
+    } else {
+      try {
+        sl = Number((await client.placeAlgoOrder(close.sl)).algoId);
+      } catch (e) {
+        const err = e as BinanceError;
+        if (err.code === -2021) return await marketClose("sl");
+        return { slOrderId: sl, tpOrderId: tp, closed: null, error: err.code !== undefined ? mapBinanceCode(err.code, err.message) : "network" };
+      }
     }
   }
   if (tp == null) {
-    try {
-      tp = Number((await client.placeAlgoOrder(close.tp)).algoId);
-    } catch (e) {
-      const err = e as BinanceError;
-      if (err.code === -2021) return await marketClose("tp");
-      return { slOrderId: sl, tpOrderId: tp, closed: null, error: err.code !== undefined ? mapBinanceCode(err.code, err.message) : "network" };
+    // R103b-fix6 (D2, A2): adopsi TP yang sudah ada sebelum menempatkan.
+    const adoptedTp = await findExistingLeg(client, {
+      symbol: input.symbol, copyId: input.copyId, closeSide: input.closeSide,
+      triggerPrice: input.takeProfit, qty, tickSize: input.tickSize, stepSize: input.stepSize,
+    });
+    if (adoptedTp != null) {
+      tp = adoptedTp;
+    } else {
+      try {
+        tp = Number((await client.placeAlgoOrder(close.tp)).algoId);
+      } catch (e) {
+        const err = e as BinanceError;
+        if (err.code === -2021) return await marketClose("tp");
+        return { slOrderId: sl, tpOrderId: tp, closed: null, error: err.code !== undefined ? mapBinanceCode(err.code, err.message) : "network" };
+      }
     }
   }
   return { slOrderId: sl, tpOrderId: tp, closed: null };
@@ -814,11 +949,13 @@ export async function performReplaceCopyOrders(
   if (entryFilled) {
     const legs = await placeCloseLegsBestEffort(client, {
       symbol: s.pair,
+      copyId: c.id,
       closeSide,
       qty: roundToStep(entryExecutedQty, reg.stepSize),
       stopLoss: s.stop_loss,
       takeProfit: s.take_profit,
       tickSize: reg.tickSize,
+      stepSize: reg.stepSize,
       ids,
     });
     const orderError = legs.failedErr
@@ -864,11 +1001,13 @@ export async function performReplaceCopyOrders(
   }
   const legs = await placeCloseLegsBestEffort(client, {
     symbol: s.pair,
+    copyId: c.id,
     closeSide,
     qty,
     stopLoss: s.stop_loss,
     takeProfit: s.take_profit,
     tickSize: reg.tickSize,
+    stepSize: reg.stepSize,
     ids,
   });
   if (legs.failedLeg) {
@@ -895,6 +1034,39 @@ export async function performReplaceCopyOrders(
     availableBalance,
     orderError: null,
   };
+}
+
+// --- Ringkasan log putaran sync (R103b-fix6, D4) --------------------------
+// Bentuk murni (tanpa console.*) supaya bisa diuji di Node;
+// binance-sync-orders memanggilnya TEPAT SEKALI sebelum return.
+// Aturan R4: MAKSIMAL 1 baris log per putaran, entri errors MAKSIMAL
+// 5 pertama, tanpa key/secret/token (hanya counter + ID salinan di
+// errors). Kembalikan SATU baris JSON (tanpa "sync " di depan;
+// pemanggil yang menambahkan prefix).
+export function formatSyncSummary(result: {
+  processed: number;
+  updated: number;
+  cancelled: number;
+  closed: number;
+  revoked_cancelled: number;
+  replaced: number;
+  replace_blocked: number;
+  stale_reset: number;
+  skipped_disconnected: number;
+  errors: string[];
+}): string {
+  return JSON.stringify({
+    processed: result.processed,
+    updated: result.updated,
+    cancelled: result.cancelled,
+    closed: result.closed,
+    revoked_cancelled: result.revoked_cancelled,
+    replaced: result.replaced,
+    replace_blocked: result.replace_blocked,
+    stale_reset: result.stale_reset,
+    skipped_disconnected: result.skipped_disconnected,
+    errors: result.errors.slice(0, 5),
+  });
 }
 
 // --- Cancel pass Q6 (dipakai settle-signals + binance-sync-orders) ---------
