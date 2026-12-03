@@ -1,11 +1,18 @@
 // OLE Signals - Edge Function binance-send-order (Ronde 103b).
-// Mengirim paket order salinan ke Binance Futures TESTNET:
-// entry (LIMIT GTC untuk sinyal Limit, STOP_MARKET untuk sinyal Stop,
-// keputusan Q5) + SL + TP reduceOnly workingType MARK_PRICE (Q7).
-// R103b-fix3: order kondisional (entry Stop, SL, TP) lewat Algo Order
-// API (POST /fapi/v1/algoOrder, ID yang disimpan = algoId); entry
-// LIMIT tetap /fapi/v1/order (ID = orderId). Endpoint reguler menolak
+// Mengirim order salinan ke Binance Futures TESTNET: entry (LIMIT GTC
+// untuk sinyal Limit, STOP_MARKET untuk sinyal Stop, keputusan Q5).
+// R103b-fix3: order kondisional (entry Stop) lewat Algo Order API
+// (POST /fapi/v1/algoOrder, ID yang disimpan = algoId); entry LIMIT
+// tetap /fapi/v1/order (ID = orderId). Endpoint reguler menolak
 // tipe kondisional dengan -4120 sejak migrasi Binance 2025-12-09.
+// R103b-fix4 (opsi B, Q1 diputuskan user 2026-12-03): SL/TP
+// reduceOnly workingType MARK_PRICE (Q7) dipasang BEST EFFORT:
+// kaki yang ditolak -2021 (trigger sudah terlewat pasar) DITUNDA,
+// ID-nya tetap NULL, dan binance-sync-orders menempatkannya saat
+// entry terisi. Kaki yang ditolak kode lain (termasuk -2022)
+// menggagalkan kirim seperti biasa. Harga/kuantitas diformat ke
+// desimal tick/step persis (roundToTick/calcQty) supaya tidak ada
+// ekor float (-1111).
 //
 // Body HANYA { copy_id } (send) / { copy_id, action: 'cancel' } /
 // { copy_id, action: 'replace' }. Semua angka dibaca ulang dari DB
@@ -22,24 +29,23 @@
 //   Q9, tidak memblokir) -> validasi ulang dari nilai tersimpan
 //   (min notional, leverage, risiko <= 1% ref, guard likuidasi,
 //   maks registry) -> qty = floor(notional/entry/step)*step (Q10)
-//   -> kirim entry dulu; SL/TP setelah entry NEW; bila SL/TP
-//   ditolak sesudah entry terkirim, entry dibatalkan (tidak pernah
-//   ada entry tanpa perlindungan).
+//   -> kirim entry; SL/TP best effort sesudah entry NEW.
 //
-// Q1 reduceOnly: SL/TP reduceOnly DIKIRIM bersama entry. Bila testnet
-// menolak (-2022), entry dibatalkan dan fungsi mengembalikan
-// 'reduce_only_rejected' + salinan tetap manual. Keputusan opsi
-// A/B/C BUKAN di sini - temuan itu untuk parent.
+// Q1 (opsi B): kaki SL/TP yang -2021 DITUNDA (NULL), bukan gagal.
+// -2022 tetap kegagalan 'reduce_only_rejected'.
 // Error Binance terakhir disimpan di copies.order_error.
 // Key/secret TIDAK PERNAH ditulis ke log / dikembalikan ke klien.
 import { createClient } from "jsr:@supabase/supabase-js@2";
 import {
   BinanceClient,
-  buildOrderParams,
+  buildEntryParams,
   calcQty,
   cancelEntryOrder,
   clientOrderIds,
+  fetchEntryState,
   mapBinanceCode,
+  placeCloseLegsBestEffort,
+  roundToStep,
   type BinanceError,
 } from "../_shared/binance-orders.ts";
 
@@ -70,6 +76,8 @@ interface CopyRow {
   binance_order_id: string | null;
   binance_sl_order_id: string | null;
   binance_tp_order_id: string | null;
+  binance_filled_qty: number | null;
+  filled_at: string | null;
   order_status: string | null;
 }
 
@@ -312,7 +320,32 @@ Deno.serve(async (req) => {
     return await markFailed("risk", 400);
   }
 
-  // (11) Replace: batalkan paket lama dulu (abaikan -2011 = sudah tiada).
+  // (11) Replace: periksa dulu status entry (Q2, R103b-fix4).
+  // Entry sudah terisi -> HANYA SL/TP yang diganti (entry jangan
+  // dibatalkan dan jangan ditempatkan ulang, supaya tidak ada posisi
+  // ganda). Entry belum terisi -> batalkan paket lama dulu (abaikan
+  // -2011 = sudah tiada).
+  let entryFilled = false;
+  let entryFilledStatus: "FILLED" | "PARTIALLY_FILLED" | null = null;
+  let entryExecutedQty = 0;
+  if (action === "replace" && c.binance_order_id) {
+    try {
+      const st = await fetchEntryState(bclient, s.pair, Number(c.binance_order_id), s.entry_type);
+      if (st.status === "FILLED" || st.status === "PARTIALLY_FILLED") {
+        entryFilled = true;
+        entryFilledStatus = st.status;
+        entryExecutedQty = st.executedQty;
+      }
+    } catch (e) {
+      const err = e as BinanceError;
+      if (err.code === -2011) {
+        // order sudah tiada: anggap NEW, batal di bawah menelannya juga
+      } else {
+        const code = err.code !== undefined ? mapBinanceCode(err.code) : "network";
+        return await markFailed(code, code === "network" ? 502 : 400);
+      }
+    }
+  }
   if (action === "replace") {
     // R103b-fix3: SL/TP selalu order algo; entry ikut entry_type.
     const cancelOne = async (orderId: string | null) => {
@@ -326,7 +359,9 @@ Deno.serve(async (req) => {
     try {
       await cancelOne(c.binance_sl_order_id);
       await cancelOne(c.binance_tp_order_id);
-      await cancelEntryOrder(bclient, s.pair, Number(c.binance_order_id), s.entry_type);
+      if (!entryFilled && c.binance_order_id) {
+        await cancelEntryOrder(bclient, s.pair, Number(c.binance_order_id), s.entry_type);
+      }
     } catch (e) {
       const err = e as BinanceError;
       const code = err.code !== undefined ? mapBinanceCode(err.code) : "network";
@@ -334,11 +369,52 @@ Deno.serve(async (req) => {
     }
   }
 
-  // (12) Kirim paket: entry dulu, SL/TP sesudah entry NEW.
-  // R103b-fix3: entry Stop + SL + TP lewat Algo Order API (baca
-  // algoId); entry Limit lewat /fapi/v1/order (baca orderId).
+  // (12) Kirim entry; SL/TP best effort (opsi B).
+  // R103b-fix4: entry Stop lewat Algo Order API (baca algoId);
+  // entry Limit lewat /fapi/v1/order (baca orderId). Kaki yang
+  // -2021 ditunda (NULL); kaki yang gagal kode lain membatalkan
+  // kirim (kecuali bila entry sudah terisi, lihat di bawah).
   const ids = clientOrderIds(copyId, action === "replace" ? randomSuffix() : undefined);
-  const params = buildOrderParams({
+  const closeSide = s.direction === "BUY" ? "SELL" : "BUY";
+
+  // (12a) Entry sudah terisi (replace Q2): ganti SL/TP saja untuk
+  // kuantitas terisi. Kaki yang gagal (kode apa pun, termasuk
+  // -2021) DITUNDA, bukan markFailed: posisi sudah terbuka dan
+  // baris 'failed' tidak masuk batch sync, jadi markFailed akan
+  // mengandangkan posisi tanpa perlindungan tanpa jalan pulih.
+  // Sync mencoba lagi menit berikut.
+  if (entryFilled) {
+    const legs = await placeCloseLegsBestEffort(bclient, {
+      symbol: s.pair,
+      closeSide,
+      qty: roundToStep(entryExecutedQty, stepSize),
+      stopLoss: s.stop_loss,
+      takeProfit: s.take_profit,
+      tickSize,
+      ids,
+    });
+    const orderError = legs.failedErr
+      ? (legs.failedErr.code !== undefined ? mapBinanceCode(legs.failedErr.code, legs.failedErr.message) : "network")
+      : null;
+    await serviceClient.from("copies").update({
+      binance_sl_order_id: legs.slOrderId == null ? null : String(legs.slOrderId),
+      binance_tp_order_id: legs.tpOrderId == null ? null : String(legs.tpOrderId),
+      order_status: entryFilledStatus === "FILLED" ? "filled" : "partial",
+      binance_filled_qty: entryExecutedQty,
+      filled_at: c.filled_at ?? new Date().toISOString(),
+      synced_at: new Date().toISOString(),
+      order_error: orderError,
+    }).eq("id", copyId);
+    return json({
+      ok: true,
+      order_id: c.binance_order_id,
+      status: entryFilledStatus,
+      refExceedsBalance,
+      availableBalance,
+    });
+  }
+
+  const entryParams = buildEntryParams({
     symbol: s.pair,
     side: s.direction,
     entry: s.entry,
@@ -347,15 +423,15 @@ Deno.serve(async (req) => {
     qty,
     entryType: s.entry_type,
     tickSize,
-  }, ids);
+  }, ids.entry);
 
   let entryOrderId: number;
   try {
     if (s.entry_type === "stop") {
-      const placed = await bclient.placeAlgoOrder(params.entry);
+      const placed = await bclient.placeAlgoOrder(entryParams);
       entryOrderId = Number(placed.algoId);
     } else {
-      const placed = await bclient.placeOrder(params.entry);
+      const placed = await bclient.placeOrder(entryParams);
       entryOrderId = Number((placed as Record<string, unknown>).orderId);
     }
   } catch (e) {
@@ -364,42 +440,34 @@ Deno.serve(async (req) => {
     return await markFailed(code, code === "network" ? 502 : 400);
   }
 
-  const cancelEntryAndSl = async (slOrderId: number | null) => {
+  const legs = await placeCloseLegsBestEffort(bclient, {
+    symbol: s.pair,
+    closeSide,
+    qty,
+    stopLoss: s.stop_loss,
+    takeProfit: s.take_profit,
+    tickSize,
+    ids,
+  });
+  if (legs.failedLeg) {
+    // Batalkan entry + kaki yang sempat terpasang, lalu gagal.
     try {
-      if (slOrderId) await bclient.cancelAlgoOrder(slOrderId);
+      if (legs.slOrderId) await bclient.cancelAlgoOrder(legs.slOrderId);
     } catch { /* abaikan: yang penting entry dibatalkan */ }
     try {
       await cancelEntryOrder(bclient, s.pair, entryOrderId, s.entry_type);
     } catch { /* entry mungkin sudah terisi sebagian; sync yang urus */ }
-  };
-
-  let slOrderId: number;
-  try {
-    const placed = await bclient.placeAlgoOrder(params.sl);
-    slOrderId = Number(placed.algoId);
-  } catch (e) {
-    const err = e as BinanceError;
-    const code = err.code !== undefined ? mapBinanceCode(err.code) : "network";
-    await cancelEntryAndSl(null);
+    const err = legs.failedErr as BinanceError;
+    const code = err.code !== undefined ? mapBinanceCode(err.code, err.message) : "network";
     return await markFailed(code, code === "network" ? 502 : 400);
   }
 
-  let tpOrderId: number;
-  try {
-    const placed = await bclient.placeAlgoOrder(params.tp);
-    tpOrderId = Number(placed.algoId);
-  } catch (e) {
-    const err = e as BinanceError;
-    const code = err.code !== undefined ? mapBinanceCode(err.code) : "network";
-    await cancelEntryAndSl(slOrderId);
-    return await markFailed(code, code === "network" ? 502 : 400);
-  }
-
-  // (13) Simpan id order + status.
+  // (13) Simpan id order + status. Kaki yang tertunda (-2021)
+  // disimpan NULL supaya sync menempatkannya saat entry terisi.
   await serviceClient.from("copies").update({
     binance_order_id: String(entryOrderId),
-    binance_sl_order_id: String(slOrderId),
-    binance_tp_order_id: String(tpOrderId),
+    binance_sl_order_id: legs.slOrderId == null ? null : String(legs.slOrderId),
+    binance_tp_order_id: legs.tpOrderId == null ? null : String(legs.tpOrderId),
     order_status: "sent",
     synced_at: new Date().toISOString(),
     order_error: null,
