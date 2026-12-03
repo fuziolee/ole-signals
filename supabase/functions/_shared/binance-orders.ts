@@ -9,9 +9,18 @@
 // - SL/TP selalu reduceOnly, workingType MARK_PRICE (keputusan Q7).
 // - Entry: LIMIT (GTC) untuk sinyal Limit, STOP_MARKET untuk sinyal Stop
 //   (keputusan Q5 R103).
-// - Q1 reduceOnly: SL/TP reduceOnly DIKIRIM bersama entry. Bila testnet
-//   menolak (-2022), pemanggil harus membatalkan entry dan mengembalikan
+// - R103b-fix3: order kondisional (entry Stop, SL, TP) TIDAK LAGI lewat
+//   POST /fapi/v1/order: Binance menolaknya dengan -4120 sejak migrasi
+//   2025-12-09. Order kondisional lewat Algo Order API
+//   (POST/GET/DELETE /fapi/v1/algoOrder, algoType=CONDITIONAL,
+//   triggerPrice bukan stopPrice, clientAlgoId bukan newClientOrderId,
+//   ID yang disimpan = algoId). Entry LIMIT tetap /fapi/v1/order.
+// - Q1 reduceOnly: SL/TP reduceOnly DIKIRIM bersama entry. Dokumen
+//   Binance menyatakan tidak ada margin check sebelum order algo
+//   terpicu, jadi penolakan -2022 saat penempatan kemungkinan tidak
+//   terjadi; bila terjadi, pemanggil mengembalikan
 //   'reduce_only_rejected' (JANGAN memutuskan sendiri opsi A/B/C).
+//   Uji live yang membuktikan.
 import { signBinance } from "./binance.ts";
 
 // --- Pembulatan harga/kuantitas (cermin risk.js + sql/50 Q10) -------------
@@ -56,6 +65,7 @@ const BINANCE_CODE_MAP: Record<number, string> = {
   [-2019]: "margin_insufficient",
   [-2022]: "reduce_only_rejected",
   [-2011]: "order_not_found",
+  [-4120]: "algo_order_required",
 };
 
 export function mapBinanceCode(code: number, msg?: string): string {
@@ -94,6 +104,51 @@ export function parseOrder(raw: Record<string, unknown>): ParsedOrder {
     price: Number(raw.price ?? 0),
     type: String(raw.type ?? ""),
     side: String(raw.side ?? ""),
+    reduceOnly: raw.reduceOnly === true,
+  };
+}
+
+// --- Bentuk order algo (R103b-fix3) ----------------------------------------
+// Respons place/query algo: algoId (bukan orderId), algoStatus (bukan
+// status), actualOrderId ("" bila belum terpicu; orderId order biasa
+// bila terpicu), actualQty (hanya bila terisi/sebagian terisi).
+export type AlgoOrderStatus =
+  | "NEW"
+  | "TRIGGERING"
+  | "TRIGGERED"
+  | "FINISHED"
+  | "REJECTED"
+  | "CANCELED"
+  | "EXPIRED";
+
+export interface ParsedAlgo {
+  algoId: number;
+  clientAlgoId: string;
+  algoStatus: AlgoOrderStatus;
+  orderType: string;
+  side: string;
+  quantity: number;
+  triggerPrice: number;
+  actualOrderId: number | null;
+  actualQty: number | null;
+  actualPrice: number;
+  reduceOnly: boolean;
+}
+
+export function parseAlgoOrder(raw: Record<string, unknown>): ParsedAlgo {
+  const actualId = raw.actualOrderId;
+  const actualQty = raw.actualQty;
+  return {
+    algoId: Number(raw.algoId),
+    clientAlgoId: String(raw.clientAlgoId ?? ""),
+    algoStatus: String(raw.algoStatus) as AlgoOrderStatus,
+    orderType: String(raw.orderType ?? ""),
+    side: String(raw.side ?? ""),
+    quantity: Number(raw.quantity ?? 0),
+    triggerPrice: Number(raw.triggerPrice ?? 0),
+    actualOrderId: actualId === "" || actualId == null ? null : Number(actualId),
+    actualQty: actualQty === "" || actualQty == null ? null : Number(actualQty),
+    actualPrice: Number(raw.actualPrice ?? 0),
     reduceOnly: raw.reduceOnly === true,
   };
 }
@@ -173,6 +228,20 @@ export class BinanceClient {
     return this.signed<Record<string, unknown>>("GET", "/fapi/v1/order", { symbol, orderId }).then(parseOrder);
   }
 
+  // R103b-fix3: Algo Order API (migrasi Binance 2025-12-09). Order
+  // kondisional (STOP_MARKET/TAKE_PROFIT_MARKET) hanya lewat sini.
+  placeAlgoOrder(params: Record<string, string | number | boolean>): Promise<ParsedAlgo> {
+    return this.signed<Record<string, unknown>>("POST", "/fapi/v1/algoOrder", params).then(parseAlgoOrder);
+  }
+
+  cancelAlgoOrder(algoId: number): Promise<Record<string, unknown>> {
+    return this.signed<Record<string, unknown>>("DELETE", "/fapi/v1/algoOrder", { algoId });
+  }
+
+  getAlgoOrder(algoId: number): Promise<ParsedAlgo> {
+    return this.signed<Record<string, unknown>>("GET", "/fapi/v1/algoOrder", { algoId }).then(parseAlgoOrder);
+  }
+
   getPositionRisk(symbol: string): Promise<Record<string, unknown>[]> {
     return this.signed<Record<string, unknown>[]>("GET", "/fapi/v2/positionRisk", { symbol });
   }
@@ -192,6 +261,35 @@ export interface CopyOrderSpec {
   tickSize: number;
 }
 
+// Bentuk param order algo (R103b-fix3): satu sumber kebenaran untuk
+// bentuk POST /fapi/v1/algoOrder. Beda dari order reguler:
+// algoType=CONDITIONAL wajib, triggerPrice (bukan stopPrice),
+// clientAlgoId (bukan newClientOrderId), workingType MARK_PRICE
+// wajib eksplisit (default algo = CONTRACT_PRICE). reduceOnly hanya
+// untuk SL/TP (order penutup); entry buka posisi tidak reduceOnly.
+export function algoParams(base: {
+  symbol: string;
+  side: "BUY" | "SELL";
+  type: string;
+  quantity: number;
+  triggerPrice: number;
+  clientAlgoId: string;
+  reduceOnly: boolean;
+}): Record<string, string | number | boolean> {
+  return {
+    algoType: "CONDITIONAL",
+    symbol: base.symbol,
+    side: base.side,
+    type: base.type,
+    quantity: base.quantity,
+    triggerPrice: base.triggerPrice,
+    clientAlgoId: base.clientAlgoId,
+    timeInForce: "GTC",
+    ...(base.reduceOnly ? { reduceOnly: true } : {}),
+    workingType: "MARK_PRICE",
+  };
+}
+
 export function buildCloseParams(
   symbol: string,
   closeSide: "BUY" | "SELL",
@@ -204,29 +302,28 @@ export function buildCloseParams(
   sl: Record<string, string | number | boolean>;
   tp: Record<string, string | number | boolean>;
 } {
+  // R103b-fix3: SL/TP selalu kondisional -> bentuk algo (bukan
+  // /fapi/v1/order). Pemanggil mengirimnya lewat placeAlgoOrder
+  // dan membaca algoId.
   return {
-    sl: {
+    sl: algoParams({
       symbol,
       side: closeSide,
       type: "STOP_MARKET",
       quantity: qty,
-      stopPrice: roundToTick(stopLoss, tickSize),
-      newClientOrderId: ids.sl,
-      timeInForce: "GTC",
+      triggerPrice: roundToTick(stopLoss, tickSize),
+      clientAlgoId: ids.sl,
       reduceOnly: true,
-      workingType: "MARK_PRICE",
-    },
-    tp: {
+    }),
+    tp: algoParams({
       symbol,
       side: closeSide,
       type: "TAKE_PROFIT_MARKET",
       quantity: qty,
-      stopPrice: roundToTick(takeProfit, tickSize),
-      newClientOrderId: ids.tp,
-      timeInForce: "GTC",
+      triggerPrice: roundToTick(takeProfit, tickSize),
+      clientAlgoId: ids.tp,
       reduceOnly: true,
-      workingType: "MARK_PRICE",
-    },
+    }),
   };
 }
 
@@ -236,16 +333,19 @@ export function buildOrderParams(spec: CopyOrderSpec, ids: { entry: string; sl: 
   tp: Record<string, string | number | boolean>;
 } {
   const entryPrice = roundToTick(spec.entry, spec.tickSize);
+  // R103b-fix3: entry Stop -> bentuk algo (placeAlgoOrder, baca
+  // algoId); entry Limit -> bentuk reguler (placeOrder, baca
+  // orderId). SL/TP selalu bentuk algo (buildCloseParams).
   const entry = spec.entryType === "stop"
-    ? {
+    ? algoParams({
       symbol: spec.symbol,
       side: spec.side,
       type: "STOP_MARKET",
       quantity: spec.qty,
-      stopPrice: entryPrice,
-      newClientOrderId: ids.entry,
-      timeInForce: "GTC",
-    }
+      triggerPrice: entryPrice,
+      clientAlgoId: ids.entry,
+      reduceOnly: false,
+    })
     : {
       symbol: spec.symbol,
       side: spec.side,
@@ -262,12 +362,120 @@ export function buildOrderParams(spec: CopyOrderSpec, ids: { entry: string; sl: 
   return { entry, sl, tp };
 }
 
+// --- Status entry ternormalisasi (R103b-fix3) ------------------------------
+// Entry LIMIT hidup di /fapi/v1/order (status reguler). Entry Stop
+// hidup di Algo Service (algoStatus). Helper ini memetakan keduanya
+// ke kosakata reguler yang sama, supaya logika sync/cancel yang
+// sudah ada tidak berubah: NEW = masih menunggu, PARTIALLY_FILLED /
+// FILLED dari order biasa (untuk algo: lewat actualOrderId), CANCELED
+// = sudah tiada, REJECTED = ditolak matching engine.
+export interface EntryState {
+  status: BinanceOrderStatus;
+  executedQty: number;
+  side: string;
+  origQty: number;
+}
+
+export async function fetchEntryState(
+  client: BinanceClient,
+  symbol: string,
+  orderId: number,
+  entryType: "stop" | "limit",
+): Promise<EntryState> {
+  if (entryType === "limit") {
+    const o = await client.getOrder(symbol, orderId);
+    return { status: o.status, executedQty: o.executedQty, side: o.side, origQty: o.origQty };
+  }
+  const a = await client.getAlgoOrder(orderId);
+  if (a.algoStatus === "NEW" || a.algoStatus === "TRIGGERING") {
+    return { status: "NEW", executedQty: 0, side: a.side, origQty: a.quantity };
+  }
+  if (a.algoStatus === "REJECTED") {
+    return { status: "REJECTED", executedQty: 0, side: a.side, origQty: a.quantity };
+  }
+  if (a.algoStatus === "CANCELED" || a.algoStatus === "EXPIRED") {
+    return { status: "CANCELED", executedQty: a.actualQty ?? 0, side: a.side, origQty: a.quantity };
+  }
+  // TRIGGERED / FINISHED: order biasa hasil picuan yang menentukan.
+  if (a.actualOrderId) {
+    const o = await client.getOrder(symbol, a.actualOrderId);
+    return { status: o.status, executedQty: o.executedQty, side: o.side, origQty: o.origQty };
+  }
+  return { status: "CANCELED", executedQty: a.actualQty ?? 0, side: a.side, origQty: a.quantity };
+}
+
+// Apakah order algo penutup (SL/TP) sudah terisi penuh: query algo,
+// bila sudah terpicu, periksa order biasa hasil picuannya.
+export async function fetchAlgoFill(
+  client: BinanceClient,
+  symbol: string,
+  algoId: number,
+): Promise<boolean> {
+  const a = await client.getAlgoOrder(algoId);
+  if (!a.actualOrderId) return false;
+  const o = await client.getOrder(symbol, a.actualOrderId);
+  return o.status === "FILLED";
+}
+
+// Batalkan entry apa pun jalurnya. -2011 (sudah tiada) DITELAN di
+// sini; kode lain dilempar ke pemanggil (pola cancelOne yang sama).
+// Entry algo NEW dibatalkan lewat endpoint algo; entry algo yang
+// sudah terpicu dibatalkan lewat order biasa hasil picuannya.
+export async function cancelEntryOrder(
+  client: BinanceClient,
+  symbol: string,
+  orderId: number,
+  entryType: "stop" | "limit",
+): Promise<void> {
+  if (entryType === "limit") {
+    try {
+      await client.cancelOrder(symbol, orderId);
+    } catch (e) {
+      if ((e as BinanceError).code !== -2011) throw e;
+    }
+    return;
+  }
+  let a: ParsedAlgo;
+  try {
+    a = await client.getAlgoOrder(orderId);
+  } catch (e) {
+    if ((e as BinanceError).code !== -2011) throw e;
+    return;
+  }
+  if (a.algoStatus === "NEW") {
+    try {
+      await client.cancelAlgoOrder(orderId);
+    } catch (e) {
+      if ((e as BinanceError).code !== -2011) throw e;
+    }
+    return;
+  }
+  if (a.actualOrderId) {
+    try {
+      await client.cancelOrder(symbol, a.actualOrderId);
+    } catch (e) {
+      if ((e as BinanceError).code !== -2011) throw e;
+    }
+    return;
+  }
+  if (a.algoStatus === "TRIGGERING") {
+    try {
+      await client.cancelAlgoOrder(orderId);
+    } catch (e) {
+      if ((e as BinanceError).code !== -2011) throw e;
+    }
+  }
+  // CANCELED/EXPIRED/REJECTED/FINISHED tanpa order aktual: sudah tiada.
+}
+
 // --- Cancel pass Q6 (dipakai settle-signals + binance-sync-orders) ---------
 // Untuk setiap salinan yang sinyalnya sudah berakhir (WIN/LOSS/CANCELLED/
 // EXPIRED) dan order entry-nya masih NEW: batalkan entry + SL + TP.
 // Entry PARTIALLY_FILLED: batalkan sisa entry + sesuaikan SL/TP ke
 // kuantitas terisi (Q7). Entry FILLED: JANGAN batalkan apa pun (Q9.2,
 // posisi dibiarkan jalan).
+// R103b-fix3: entryType menentukan jalur entry (limit = order biasa,
+// stop = algo); SL/TP SELALU algo (cancelAlgoOrder + placeAlgoOrder).
 export interface EndedCopyRow {
   copyId: string;
   symbol: string;
@@ -279,6 +487,7 @@ export interface EndedCopyRow {
   stopLoss: number;
   takeProfit: number;
   tickSize: number;
+  entryType: "stop" | "limit";
 }
 
 export interface CancelPassResult {
@@ -304,29 +513,29 @@ export async function cancelOrdersForEndedSignals(
         continue;
       }
       if (row.orderStatus === "partial") {
-        const entry = await client.getOrder(row.symbol, row.entryOrderId);
+        const entry = await fetchEntryState(client, row.symbol, row.entryOrderId, row.entryType);
         const filled = entry.executedQty;
-        await client.cancelOrder(row.symbol, row.entryOrderId);
+        await cancelEntryOrder(client, row.symbol, row.entryOrderId, row.entryType);
         let newSl: number | null = null;
         let newTp: number | null = null;
-        if (row.slOrderId) await client.cancelOrder(row.symbol, row.slOrderId);
-        if (row.tpOrderId) await client.cancelOrder(row.symbol, row.tpOrderId);
+        if (row.slOrderId) await client.cancelAlgoOrder(row.slOrderId);
+        if (row.tpOrderId) await client.cancelAlgoOrder(row.tpOrderId);
         if (filled > 0) {
           const ids = clientOrderIds(row.copyId, "adj" + String(Date.now()).slice(-4));
           const closeSide = entry.side === "BUY" ? "SELL" : "BUY";
           const close = buildCloseParams(row.symbol, closeSide, filled, row.stopLoss, row.takeProfit, row.tickSize, ids);
-          const sl = await client.placeOrder(close.sl);
-          newSl = Number((sl as Record<string, unknown>).orderId);
-          const tp = await client.placeOrder(close.tp);
-          newTp = Number((tp as Record<string, unknown>).orderId);
+          const sl = await client.placeAlgoOrder(close.sl);
+          newSl = Number(sl.algoId);
+          const tp = await client.placeAlgoOrder(close.tp);
+          newTp = Number(tp.algoId);
         }
         await onUpdate(row.copyId, { orderStatus: "cancelled_signal", slOrderId: newSl, tpOrderId: newTp });
         out.push({ copyId: row.copyId, action: "adjusted", detail: "filled=" + filled });
         continue;
       }
-      if (row.slOrderId) await client.cancelOrder(row.symbol, row.slOrderId);
-      if (row.tpOrderId) await client.cancelOrder(row.symbol, row.tpOrderId);
-      await client.cancelOrder(row.symbol, row.entryOrderId);
+      if (row.slOrderId) await client.cancelAlgoOrder(row.slOrderId);
+      if (row.tpOrderId) await client.cancelAlgoOrder(row.tpOrderId);
+      await cancelEntryOrder(client, row.symbol, row.entryOrderId, row.entryType);
       await onUpdate(row.copyId, { orderStatus: "cancelled_signal" });
       out.push({ copyId: row.copyId, action: "cancelled" });
     } catch (e) {
