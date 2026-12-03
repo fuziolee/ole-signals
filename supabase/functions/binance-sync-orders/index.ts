@@ -25,8 +25,11 @@ import { createClient } from "jsr:@supabase/supabase-js@2";
 import {
   BinanceClient,
   buildCloseParams,
+  cancelEntryOrder,
   cancelOrdersForEndedSignals,
   clientOrderIds,
+  fetchAlgoFill,
+  fetchEntryState,
   type BinanceError,
   type EndedCopyRow,
 } from "../_shared/binance-orders.ts";
@@ -65,6 +68,7 @@ interface SignalRow {
   stop_loss: number;
   take_profit: number;
   status: string;
+  entry_type: "stop" | "limit";
 }
 
 Deno.serve(async (req) => {
@@ -125,7 +129,7 @@ Deno.serve(async (req) => {
   // Sinyal + registry untuk batch ini.
   const signalIds = [...new Set(rows.map((r) => r.signal_id))];
   const { data: signals } = await serviceClient
-    .from("signals").select("id,pair,direction,entry,stop_loss,take_profit,status")
+    .from("signals").select("id,pair,direction,entry,stop_loss,take_profit,status,entry_type")
     .in("id", signalIds);
   const signalById = new Map<string, SignalRow>(
     ((signals ?? []) as unknown as SignalRow[]).map((s) => [s.id, s]),
@@ -186,7 +190,9 @@ Deno.serve(async (req) => {
         continue;
       }
       try {
-        const entry = await client.getOrder(sig.pair, Number(row.binance_order_id));
+        // R103b-fix3: entry ikut entry_type (stop = algo, limit =
+        // reguler); SL/TP selalu algo.
+        const entry = await fetchEntryState(client, sig.pair, Number(row.binance_order_id), sig.entry_type);
         if (entry.status === "FILLED") {
           await updateCopy(row.id, { order_status: "filled", binance_filled_qty: entry.executedQty });
           continue;
@@ -203,20 +209,21 @@ Deno.serve(async (req) => {
             stopLoss: sig.stop_loss,
             takeProfit: sig.take_profit,
             tickSize,
+            entryType: sig.entry_type,
           });
           continue;
         }
         const cancelOne = async (orderId: string | null) => {
           if (!orderId) return;
           try {
-            await client.cancelOrder(sig.pair, Number(orderId));
+            await client.cancelAlgoOrder(Number(orderId));
           } catch (e) {
             if ((e as BinanceError).code !== -2011) throw e;
           }
         };
         await cancelOne(row.binance_sl_order_id);
         await cancelOne(row.binance_tp_order_id);
-        await cancelOne(row.binance_order_id);
+        await cancelEntryOrder(client, sig.pair, Number(row.binance_order_id), sig.entry_type);
         await updateCopy(row.id, { order_status: "cancelled" });
         result.revoked_cancelled++;
       } catch (e) {
@@ -239,6 +246,7 @@ Deno.serve(async (req) => {
         stopLoss: sig.stop_loss,
         takeProfit: sig.take_profit,
         tickSize,
+        entryType: sig.entry_type,
       });
       continue;
     }
@@ -252,7 +260,10 @@ Deno.serve(async (req) => {
       continue;
     }
     try {
-      const entry = await client.getOrder(sig.pair, Number(row.binance_order_id));
+      // R103b-fix3: status entry ternormalisasi (entry Stop lewat
+      // algo, entry Limit lewat order biasa); cabang di bawah
+      // tidak berubah.
+      const entry = await fetchEntryState(client, sig.pair, Number(row.binance_order_id), sig.entry_type);
       if (entry.status === "NEW") {
         // R103b parent fix: baris 'replacing' JANGAN ditimpa jadi
         // 'sent', karena klaim idempotensi replace di binance-send-order
@@ -277,21 +288,22 @@ Deno.serve(async (req) => {
         const ids = clientOrderIds(row.id, "adj" + String(Date.now()).slice(-4));
         let newSl: number | null = null;
         let newTp: number | null = null;
+        // R103b-fix3: SL/TP selalu order algo.
         if (row.binance_sl_order_id) {
-          try { await client.cancelOrder(sig.pair, Number(row.binance_sl_order_id)); } catch (e) {
+          try { await client.cancelAlgoOrder(Number(row.binance_sl_order_id)); } catch (e) {
             if ((e as BinanceError).code !== -2011) throw e;
           }
         }
         if (row.binance_tp_order_id) {
-          try { await client.cancelOrder(sig.pair, Number(row.binance_tp_order_id)); } catch (e) {
+          try { await client.cancelAlgoOrder(Number(row.binance_tp_order_id)); } catch (e) {
             if ((e as BinanceError).code !== -2011) throw e;
           }
         }
         const close = buildCloseParams(sig.pair, closeSide, filled, sig.stop_loss, sig.take_profit, tickSize, ids);
-        const sl = await client.placeOrder(close.sl);
-        newSl = Number((sl as Record<string, unknown>).orderId);
-        const tp = await client.placeOrder(close.tp);
-        newTp = Number((tp as Record<string, unknown>).orderId);
+        const sl = await client.placeAlgoOrder(close.sl);
+        newSl = Number(sl.algoId);
+        const tp = await client.placeAlgoOrder(close.tp);
+        newTp = Number(tp.algoId);
         await updateCopy(row.id, {
           order_status: "partial",
           binance_filled_qty: filled,
@@ -303,13 +315,13 @@ Deno.serve(async (req) => {
       if (entry.status === "FILLED") {
         let slHit = false;
         let tpHit = false;
+        // R103b-fix3: SL/TP selalu order algo; terisi penuh =
+        // order biasa hasil picuannya FILLED.
         if (row.binance_sl_order_id) {
-          const sl = await client.getOrder(sig.pair, Number(row.binance_sl_order_id));
-          slHit = sl.status === "FILLED";
+          slHit = await fetchAlgoFill(client, sig.pair, Number(row.binance_sl_order_id));
         }
         if (row.binance_tp_order_id) {
-          const tp = await client.getOrder(sig.pair, Number(row.binance_tp_order_id));
-          tpHit = tp.status === "FILLED";
+          tpHit = await fetchAlgoFill(client, sig.pair, Number(row.binance_tp_order_id));
         }
         const patch: Record<string, unknown> = {
           order_status: slHit ? "sl_hit" : tpHit ? "tp_hit" : "filled",
