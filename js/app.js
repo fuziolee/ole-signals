@@ -917,6 +917,7 @@ function rpcErrorMessage(res) {
     pair: 'errPair', taken: 'errTaken', shared: 'errShared', notclosed: 'errNotclosed',
     distance: 'errDistance', duplicate: 'errDuplicate',
     minnotional: 'errMinNotional', leverage: 'errLeverage', entrytype: 'errEntryType',
+    pairtype: 'errPairType',
   };
   if (res.code && map[res.code]) return t(map[res.code]);
   // R102: pesan server sudah memuat pair + maks ("Maks leverage
