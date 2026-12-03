@@ -11,12 +11,19 @@
 //      + harga likuidasi dari positionRisk; CANCELED/EXPIRED ->
 //      'cancelled'; REJECTED -> 'rejected'; SL terisi -> 'sl_hit';
 //      TP terisi -> 'tp_hit'.
+//      R103b-fix4 (opsi B): kaki SL/TP yang ID-nya NULL (tertunda
+//      karena -2021 saat kirim) DITEMPATKAN di sini saat entry
+//      terisi/terisi sebagian, dari executedQty. Bila penempatan
+//      gagal -2021 lagi (harga lewat trigger antara fill dan sync),
+//      posisi DITUTUP DI MARKET (lihat placeMissingCloseLegs) dan
+//      status jadi 'sl_hit'/'tp_hit'.
 //   3. Cancel pass Q6 (backstop; yang utama langsung dari
 //      settle-signals): salinan yang sinyalnya sudah berakhir dan
 //      order entry masih NEW -> batalkan entry + SL + TP.
 //   4. Salinan 'revoked' (Q3) dengan order NEW -> batalkan entry +
 //      SL + TP, order_status 'cancelled'. Entry sudah FILLED ->
-//      posisi dibiarkan jalan (order_status tetap 'filled').
+//      tempatkan dulu kaki yang tertunda (bila ada), posisi
+//      dibiarkan jalan (order_status tetap 'filled').
 //   5. Follower terputus (read_binance_key kosong) -> lewati putaran
 //      ini, status dibiarkan (UI menampilkan "Koneksi terputus").
 //
@@ -24,12 +31,11 @@
 import { createClient } from "jsr:@supabase/supabase-js@2";
 import {
   BinanceClient,
-  buildCloseParams,
   cancelEntryOrder,
   cancelOrdersForEndedSignals,
-  clientOrderIds,
   fetchAlgoFill,
   fetchEntryState,
+  placeMissingCloseLegs,
   type BinanceError,
   type EndedCopyRow,
 } from "../_shared/binance-orders.ts";
@@ -98,6 +104,7 @@ Deno.serve(async (req) => {
     processed: 0,
     updated: 0,
     cancelled: 0,
+    closed: 0,
     revoked_cancelled: 0,
     stale_reset: 0,
     skipped_disconnected: 0,
@@ -139,6 +146,34 @@ Deno.serve(async (req) => {
   const tickBySymbol = new Map<string, number>(
     ((pairs ?? []) as { symbol: string; tick_size: number }[]).map((p) => [p.symbol, p.tick_size]),
   );
+  const stepBySymbol = new Map<string, number>(
+    ((pairs ?? []) as { symbol: string; step_size: number }[]).map((p) => [p.symbol, p.step_size]),
+  );
+
+  // R103b-fix4 (opsi B): tempatkan kaki SL/TP yang masih hilang untuk
+  // posisi yang sudah terisi. Mengembalikan null bila tidak ada kaki
+  // yang hilang. Dipakai cabang FILLED (utama + revoked).
+  const placeLegsForFilled = async (
+    client: BinanceClient,
+    row: CopyRow,
+    sig: SignalRow,
+    entry: { executedQty: number },
+  ) => {
+    if (row.binance_sl_order_id && row.binance_tp_order_id) return null;
+    return await placeMissingCloseLegs(client, {
+      symbol: sig.pair,
+      closeSide: sig.direction === "BUY" ? "SELL" : "BUY",
+      filledQty: entry.executedQty,
+      stopLoss: sig.stop_loss,
+      takeProfit: sig.take_profit,
+      tickSize: tickBySymbol.get(sig.pair) ?? 0.01,
+      stepSize: stepBySymbol.get(sig.pair) ?? 0.001,
+      slOrderId: row.binance_sl_order_id ? Number(row.binance_sl_order_id) : null,
+      tpOrderId: row.binance_tp_order_id ? Number(row.binance_tp_order_id) : null,
+      copyId: row.id,
+      idSuffix: "fil" + String(Date.now()).slice(-4),
+    });
+  };
 
   // Klien Binance per follower (cache; key dibaca lewat RPC).
   const clientByFollower = new Map<string, BinanceClient | null>();
@@ -194,7 +229,32 @@ Deno.serve(async (req) => {
         // reguler); SL/TP selalu algo.
         const entry = await fetchEntryState(client, sig.pair, Number(row.binance_order_id), sig.entry_type);
         if (entry.status === "FILLED") {
-          await updateCopy(row.id, { order_status: "filled", binance_filled_qty: entry.executedQty });
+          // R103b-fix4: posisi berjalan, tapi kaki yang tertunda
+          // harus dipasang dulu (invarian: jangan biarkan posisi
+          // terisi tanpa SL/TP). Bila helper menutup posisi di
+          // market, statusnya sl_hit/tp_hit.
+          const legs = await placeLegsForFilled(client, row, sig, entry);
+          if (legs && legs.closed) {
+            await updateCopy(row.id, {
+              order_status: legs.closed === "sl" ? "sl_hit" : "tp_hit",
+              binance_filled_qty: entry.executedQty,
+              filled_at: row.filled_at ?? new Date().toISOString(),
+              binance_sl_order_id: null,
+              binance_tp_order_id: null,
+            });
+            result.closed++;
+          } else {
+            await updateCopy(row.id, {
+              order_status: "filled",
+              binance_filled_qty: entry.executedQty,
+              filled_at: row.filled_at ?? new Date().toISOString(),
+              ...(legs ? {
+                binance_sl_order_id: legs.slOrderId == null ? null : String(legs.slOrderId),
+                binance_tp_order_id: legs.tpOrderId == null ? null : String(legs.tpOrderId),
+                ...(legs.error ? { order_error: legs.error } : { order_error: null }),
+              } : {}),
+            });
+          }
           continue;
         }
         if (entry.status === "PARTIALLY_FILLED") {
@@ -209,6 +269,7 @@ Deno.serve(async (req) => {
             stopLoss: sig.stop_loss,
             takeProfit: sig.take_profit,
             tickSize,
+            stepSize: stepBySymbol.get(sig.pair) ?? 0.001,
             entryType: sig.entry_type,
           });
           continue;
@@ -246,6 +307,7 @@ Deno.serve(async (req) => {
         stopLoss: sig.stop_loss,
         takeProfit: sig.take_profit,
         tickSize,
+        stepSize: stepBySymbol.get(sig.pair) ?? 0.001,
         entryType: sig.entry_type,
       });
       continue;
@@ -284,11 +346,11 @@ Deno.serve(async (req) => {
       }
       if (entry.status === "PARTIALLY_FILLED") {
         const filled = entry.executedQty;
-        const closeSide = sig.direction === "BUY" ? "SELL" : "BUY";
-        const ids = clientOrderIds(row.id, "adj" + String(Date.now()).slice(-4));
-        let newSl: number | null = null;
-        let newTp: number | null = null;
-        // R103b-fix3: SL/TP selalu order algo.
+        // R103b-fix4: batalkan kaki lama (bila ada), lalu tempatkan
+        // kaki untuk kuantitas terisi lewat helper (kaki yang
+        // tertunda ikut ditempatkan). Bila helper menutup posisi di
+        // market (kaki gagal -2021 lagi), batalkan juga sisa entry
+        // supaya tidak terisi lagi tanpa perlindungan.
         if (row.binance_sl_order_id) {
           try { await client.cancelAlgoOrder(Number(row.binance_sl_order_id)); } catch (e) {
             if ((e as BinanceError).code !== -2011) throw e;
@@ -299,34 +361,77 @@ Deno.serve(async (req) => {
             if ((e as BinanceError).code !== -2011) throw e;
           }
         }
-        const close = buildCloseParams(sig.pair, closeSide, filled, sig.stop_loss, sig.take_profit, tickSize, ids);
-        const sl = await client.placeAlgoOrder(close.sl);
-        newSl = Number(sl.algoId);
-        const tp = await client.placeAlgoOrder(close.tp);
-        newTp = Number(tp.algoId);
+        const legs = await placeMissingCloseLegs(client, {
+          symbol: sig.pair,
+          closeSide: sig.direction === "BUY" ? "SELL" : "BUY",
+          filledQty: filled,
+          stopLoss: sig.stop_loss,
+          takeProfit: sig.take_profit,
+          tickSize,
+          stepSize: stepBySymbol.get(sig.pair) ?? 0.001,
+          slOrderId: null,
+          tpOrderId: null,
+          copyId: row.id,
+          idSuffix: "adj" + String(Date.now()).slice(-4),
+        });
+        if (legs.closed) {
+          await cancelEntryOrder(client, sig.pair, Number(row.binance_order_id), sig.entry_type);
+          await updateCopy(row.id, {
+            order_status: legs.closed === "sl" ? "sl_hit" : "tp_hit",
+            binance_filled_qty: filled,
+            filled_at: row.filled_at ?? new Date().toISOString(),
+            binance_sl_order_id: null,
+            binance_tp_order_id: null,
+          });
+          result.closed++;
+          continue;
+        }
         await updateCopy(row.id, {
           order_status: "partial",
           binance_filled_qty: filled,
-          binance_sl_order_id: String(newSl),
-          binance_tp_order_id: String(newTp),
+          binance_sl_order_id: legs.slOrderId == null ? null : String(legs.slOrderId),
+          binance_tp_order_id: legs.tpOrderId == null ? null : String(legs.tpOrderId),
+          ...(legs.error ? { order_error: legs.error } : { order_error: null }),
         });
         continue;
       }
       if (entry.status === "FILLED") {
+        // R103b-fix4: tempatkan dulu kaki yang masih tertunda
+        // (opsi B), baru cek kena SL/TP. Bila helper menutup posisi
+        // di market, status langsung sl_hit/tp_hit.
+        const legs = await placeLegsForFilled(client, row, sig, entry);
+        if (legs && legs.closed) {
+          await updateCopy(row.id, {
+            order_status: legs.closed === "sl" ? "sl_hit" : "tp_hit",
+            binance_filled_qty: entry.executedQty,
+            filled_at: row.filled_at ?? new Date().toISOString(),
+            binance_sl_order_id: null,
+            binance_tp_order_id: null,
+          });
+          result.closed++;
+          continue;
+        }
+        const slId = legs ? legs.slOrderId : (row.binance_sl_order_id ? Number(row.binance_sl_order_id) : null);
+        const tpId = legs ? legs.tpOrderId : (row.binance_tp_order_id ? Number(row.binance_tp_order_id) : null);
         let slHit = false;
         let tpHit = false;
         // R103b-fix3: SL/TP selalu order algo; terisi penuh =
         // order biasa hasil picuannya FILLED.
-        if (row.binance_sl_order_id) {
-          slHit = await fetchAlgoFill(client, sig.pair, Number(row.binance_sl_order_id));
+        if (slId) {
+          slHit = await fetchAlgoFill(client, sig.pair, slId);
         }
-        if (row.binance_tp_order_id) {
-          tpHit = await fetchAlgoFill(client, sig.pair, Number(row.binance_tp_order_id));
+        if (tpId) {
+          tpHit = await fetchAlgoFill(client, sig.pair, tpId);
         }
         const patch: Record<string, unknown> = {
           order_status: slHit ? "sl_hit" : tpHit ? "tp_hit" : "filled",
           binance_filled_qty: entry.executedQty,
           filled_at: row.filled_at ?? new Date().toISOString(),
+          ...(legs ? {
+            binance_sl_order_id: legs.slOrderId == null ? null : String(legs.slOrderId),
+            binance_tp_order_id: legs.tpOrderId == null ? null : String(legs.tpOrderId),
+            ...(legs.error ? { order_error: legs.error } : { order_error: null }),
+          } : {}),
         };
         try {
           const risks = await client.getPositionRisk(sig.pair);
@@ -383,9 +488,15 @@ Deno.serve(async (req) => {
         continue;
       }
       const outs = await cancelOrdersForEndedSignals(client, group, async (copyId, patch) => {
-        await updateCopy(copyId, mapPatch({ ...patch, orderStatus: rewriteStatus ?? patch.orderStatus }));
+        // R103b-fix4: rewrite 'cancelled' untuk baris revoked hanya
+        // berlaku untuk hasil batal biasa ('cancelled_signal');
+        // status tutup market ('sl_hit'/'tp_hit') dipertahankan
+        // supaya kebenaran keluarnya tidak hilang.
+        const status = rewriteStatus && patch.orderStatus === "cancelled_signal" ? rewriteStatus : patch.orderStatus;
+        await updateCopy(copyId, mapPatch({ ...patch, orderStatus: status }));
       });
       result.cancelled += outs.filter((o) => o.action === "cancelled" || o.action === "adjusted").length;
+      result.closed += outs.filter((o) => o.action === "closed").length;
       for (const o of outs) {
         if (o.action === "failed") result.errors.push(o.copyId + ": " + (o.detail ?? "cancel gagal"));
       }
