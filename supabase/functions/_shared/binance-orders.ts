@@ -46,7 +46,13 @@ const BINANCE_CODE_MAP: Record<number, string> = {
   [-2014]: "invalid_key",
   [-2015]: "invalid_permissions",
   [-1021]: "timestamp",
+  [-1022]: "signature",
+  [-1003]: "rate_limit",
+  [-1013]: "invalid_order",
+  [-1104]: "params_not_read",
+  [-1111]: "precision",
   [-2010]: "order_rejected",
+  [-2018]: "insufficient_balance",
   [-2019]: "margin_insufficient",
   [-2022]: "reduce_only_rejected",
   [-2011]: "order_not_found",
@@ -134,6 +140,13 @@ export class BinanceClient {
     }
     const body = await res.json().catch(() => ({}));
     if (!res.ok) {
+      // R103b-fix2: catat galat Binance SEKALI sebelum throw, supaya
+      // kegagalan kirim/sync terlacak di log fungsi (V1-ulang gagal
+      // 'unknown' tanpa jejak apa pun). Hanya method/path/status/
+      // code/msg; body galat Binance tidak mengandung secret, dan
+      // query (berisi signature) TIDAK pernah di-log.
+      const b = (typeof body === "object" && body !== null ? body : {}) as Record<string, unknown>;
+      console.error("binance-error " + method + " " + path + " http=" + res.status + " code=" + String(b.code ?? "?") + " msg=" + String(b.msg ?? ""));
       const err = new Error("binance " + res.status + ": " + JSON.stringify(body)) as BinanceError;
       err.httpStatus = res.status;
       if (typeof body === "object" && body !== null && typeof (body as Record<string, unknown>).code === "number") {
