@@ -2425,6 +2425,7 @@ function sendErrorMessage(res) {
     locked: 'cpErrSendLocked', duplicate_flagged: 'cpErrSendDuplicate',
     sending: 'cpErrSendSending', not_replacing: 'cpErrSendNotReplacing',
     invalid_state: 'cpErrSendInvalidState', signal_active: 'cpErrSendActive',
+    has_order: 'cpErrSendActive', // R103b-fix6 (D3, §6.5): RPC delete_copy menolak hapus salinan yang masih ber-order (hanya mungkin lewat balapan antar-tab); tidak ada kunci khusus, pakai pesan terdekat ("tutup posisi di Binance" = tindakan yang benar).
     risk: 'cpErrRisk', minnotional: 'cpErrMinNotional', leverage: 'cpErrLeverage',
     maxleverage: 'cpErrMaxLeverage', notfound: 'cpErrSendNotFound',
     signature: 'cpErrSendSignature', rate_limit: 'cpErrSendRateLimit',
@@ -2435,19 +2436,33 @@ function sendErrorMessage(res) {
   return t('binErrUnknown');
 }
 
-// Ronde 103b: batalkan salinan, bila ada order Binance, batalkan
-// ordernya dulu lewat function (Q9.1: salinan AKTIF ditolak function);
-// bila tidak ada order, hapus baris seperti sebelumnya. Dipakai tombol
-// hapus baris jurnal + tombol batalkan di ringkasan. Gagal cancel
-// function -> throw Error(kode) supaya pemanggil memetakan pesannya.
-async function uncopyCopy(copy) {
-  if (!copy) throw new Error('notfound');
-  if (copy.binance_order_id) {
-    const res = await api.cancelCopyOrder(copy.id);
+// Ronde 103b-fix6 (D3): SATU jalur hapus salinan, selalu dari data DB
+// segar. Keputusan "ada order Binance atau tidak" TIDAK BOLEH diambil
+// dari state lokal (basi): baris yang terhapus tanpa batal Binance
+// jadi paket yatim. Terima id (bukan objek lokal). Bila baris tidak
+// ada: sudah hilang. Bila ada order: cancelCopyOrder; gagal apa pun
+// -> lempar, baris dipertahankan (fail-closed). Bila getCopyById
+// gagal -> lempar 'network', JANGAN hapus langsung. Hapus tanpa order
+// lewat RPC delete_copy (sql/56); DELETE langsung dicabut server.
+// Dipakai tombol hapus baris jurnal + tombol batalkan di ringkasan.
+// Gagal cancel / gagal hapus -> throw Error(kode) supaya pemanggil
+// memetakan pesannya.
+async function uncopyCopy(copyId) {
+  if (!copyId) throw new Error('notfound');
+  let fresh;
+  try {
+    fresh = await api.getCopyById(copyId);
+  } catch (e) {
+    throw new Error('network');
+  }
+  if (!fresh) return { ok: true, alreadyGone: true };
+  if (fresh.binance_order_id) {
+    const res = await api.cancelCopyOrder(fresh.id);
     if (!res || !res.ok) throw new Error(res && res.code ? res.code : 'cancel_failed');
     return res;
   }
-  await api.uncopy(copy.id);
+  const del = await api.deleteCopy(fresh.id);
+  if (!del || !del.ok) throw new Error(del && del.code ? del.code : 'cancel_failed');
   return { ok: true, manual: true };
 }
 
@@ -2778,7 +2793,7 @@ async function openCopySummary(signalId) {
     if (!yes) return;
     try {
       // Ronde 103b: bila ada order Binance, batalkan ordernya dulu.
-      await uncopyCopy(copy);
+      await uncopyCopy(copy.id);
       S.copiedIds.delete(copy.signal_id);
       S.myCopies = S.myCopies.filter((c) => c.id !== copy.id);
       toast(t('jrnlDeleted'));
@@ -4261,10 +4276,11 @@ function bindJournalRows(root) {
         // Ronde 8b (a): hapus salinan dari state lokal SEBELUM render
         // ulang — kalau tidak, kartu sinyal tetap menampilkan
         // "Sudah disalin" karena S.copiedIds masih berisi id sinyalnya.
-        // Ronde 103b: bila ada order Binance, batalkan ordernya dulu.
-        // Salinan tidak ada di state lokal -> hapus langsung by id.
-        if (copy) await uncopyCopy(copy);
-        else await api.uncopy(copyId);
+        // Ronde 103b-fix6 (D3): SATU jalur hapus, selalu dari data DB
+        // segar (uncopyCopy membaca ulang barisnya). JANGAN hapus
+        // langsung by id bila salinan tidak ketemu lokal: itulah
+        // jalur yang meninggalkan paket Binance yatim.
+        await uncopyCopy(copyId);
         if (copy) S.copiedIds.delete(copy.signal_id);
         S.myCopies = S.myCopies.filter((c) => c.id !== copyId);
         toast(t('jrnlDeleted'));
@@ -5653,6 +5669,18 @@ function bindSignalForm(editing) {
       S.editingVersion = null;
       invalidateAllSignals();
       await refreshIdentity();
+      if (editing) {
+        // Ronde 103b-fix6 (D5): kartu Beranda bisa menampilkan teks
+        // status salinan yang basi satu render sesudah edit, karena
+        // S.myCopies tidak di-refresh di sini. Muat ulang dulu
+        // supaya status langsung terbaru. Gagal refresh diabaikan
+        // (tampilan lama tetap tampil, tanpa toast galat baru).
+        try {
+          const rows = await api.listMyCopies(S.user.id);
+          S.myCopies = rows;
+          S.copiedIds = new Set(rows.map((c) => c.signal_id));
+        } catch (e) { /* abaikan */ }
+      }
       await renderTraderWork();
       await renderHome();
     } catch (err) {

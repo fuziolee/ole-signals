@@ -356,6 +356,20 @@ export async function listMyCopies(userId) {
   return rows.map((c) => ({ ...c, signals: byId[c.signal_id] || null }));
 }
 
+// Ronde 103b-fix6 (D3): baca SATU salinan segar dari DB untuk keputusan
+// hapus (uncopyCopy). Daftar kolom SAMA seperti listMyCopies supaya
+// pemanggil melihat semua kolom order. Kembalikan null bila baris
+// tidak ada (sudah hilang).
+export async function getCopyById(copyId) {
+  const { data, error } = await supabase
+    .from('copies')
+    .select('id, signal_id, notional_usdt, leverage, ref_balance_usd, status, created_at, signal_snapshot, binance_order_id, binance_sl_order_id, binance_tp_order_id, order_status, binance_filled_qty, filled_at, synced_at, binance_liquidation_price, order_error')
+    .eq('id', copyId)
+    .maybeSingle();
+  if (error) throw error;
+  return data || null;
+}
+
 export async function listMySubscriptions(userId) {
   const { data, error } = await supabase
     .from('subscriptions')
@@ -512,10 +526,17 @@ export async function deleteAvatar(userId, { target = 'profile' } = {}) {
 }
 
 // -------------------------------------------------------------- salinan ---
-// Hapus salinan follower (D14). RLS copies_delete_own mengizinkan pemilik.
-export async function uncopy(copyId) {
-  const { error } = await supabase.from('copies').delete().eq('id', copyId);
+// Ronde 103b-fix6 (D3, §6.5): SATU-SATUNYA jalur hapus salinan untuk
+// klien. DELETE langsung dicabut server (sql/56, revoke DELETE dari
+// authenticated); RPC delete_copy menolak hapus bila salinan masih
+// punya order Binance (kode 'has_order') atau sinyalnya AKTIF
+// ('signal_active'). Jawaban: {ok:true} atau {ok:false, code, message}.
+// Dipakai uncopyCopy untuk salinan tanpa order (yang ber-order lewat
+// cancelCopyOrder dulu).
+export async function deleteCopy(copyId) {
+  const { data, error } = await supabase.rpc('delete_copy', { p_copy_id: copyId });
   if (error) throw error;
+  return data || {};
 }
 
 // Catat salinan sinyal follower (B2-01, Ronde 73: RPC copy_signal sql/35).
@@ -582,7 +603,8 @@ export async function sendCopyOrder(copyId, opts = {}) {
 
 // Ronde 103b: batalkan order Binance + hapus salinan (Q9.1: salinan
 // AKTIF tidak bisa dibatalkan, function menolak 'signal_active').
-// Dipakai uncopyCopy; salinan tanpa order tetap memakai api.uncopy.
+// Dipakai uncopyCopy; salinan tanpa order memakai api.deleteCopy
+// (RPC sql/56, Ronde 103b-fix6).
 export async function cancelCopyOrder(copyId) {
   return invokeSendOrder({ copy_id: copyId, action: 'cancel' });
 }
