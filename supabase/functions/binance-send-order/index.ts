@@ -130,6 +130,9 @@ Deno.serve(async (req) => {
   const serviceClient = createClient(supabaseUrl, serviceRoleKey);
 
   const markFailed = async (code: string, httpStatus = 400) => {
+    // R103b-fix2: jejak kegagalan di log fungsi (kode akhir + copyId;
+    // detail Binance sudah dicatat di BinanceClient.signed).
+    console.error("send-order failed copy=" + copyId + " code=" + code);
     await serviceClient.from("copies").update({
       order_status: "failed",
       order_error: code,
