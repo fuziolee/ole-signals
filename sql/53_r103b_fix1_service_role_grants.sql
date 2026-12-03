@@ -1,0 +1,48 @@
+-- ============================================================================
+-- OLE Signals - sql/53_r103b_fix1_service_role_grants.sql
+-- Ronde R103b-fix1 (2026-12-03): grant service_role atas tabel yang
+-- dibaca/ditulis Edge Function R103b dengan klien service_role.
+--
+-- AKAR MASALAH (live 2026-12-03 10:19 WIB): verifikasi live R103b V1
+-- gagal kirim - binance-send-order mengembalikan 404 'notfound'
+-- (POST 10:19:43 WIB, 2006ms, terotentikasi sebagai akun uji), baris
+-- copies tetap NULL (gagal SEBELUM klaim order_status). Diagnosis
+-- awal yang menyebut userClient SALAH: fungsi memuat salinan +
+-- sinyal lewat serviceClient (baris 142/153 index.ts, sejak commit
+-- 500b011). Penyebab sebenarnya: service_role TIDAK PUNYA grant
+-- atas public.copies / public.signals. R61 (sql/30) hanya mencabut
+-- SELECT dari anon/authenticated; tidak ada migrasi yang memberi
+-- grant apa pun ke service_role atas kedua tabel itu (katalog
+-- information_schema.role_table_grants di scratch membuktikan:
+-- service_role 0 baris atas signals/copies). Akibatnya SETIAP query
+-- serviceClient ke kedua tabel itu gagal 42501, dan fungsi memetakan
+-- galat itu jadi 'notfound' 404. Cacat yang sama menyerang
+-- binance-sync-orders (batch + sinyal) dan cancel pass Q6 di
+-- settle-signals (copies + join signals).
+--
+-- PERBAIKAN (minimal, mengikuti preseden sql/49 fix10 yang memberi
+-- grant update(max_leverage) ke service_role atas crypto_pairs):
+--   copies: SELECT + UPDATE + DELETE (send: baca + klaim + simpan
+--     id + hapus saat cancel; sync: baca batch + update status;
+--     settle cancel pass: baca + update status).
+--   signals: SELECT SAJA (send + sync hanya membaca; tidak ada
+--     fungsi yang menulis signals langsung - update_signal RPC yang
+--     menulis, sebagai SECURITY DEFINER).
+--   TIDAK diberi: INSERT atas copies (copy_signal RPC yang
+--     menyisip, sebagai SECURITY DEFINER), UPDATE/DELETE atas
+--     signals, apa pun atas signals_public (fungsi tidak memakainya).
+--
+-- KEAMANAN: grant ini TIDAK melemahkan paywall R61. Paywall
+-- ditegakkan oleh TIDAK ADANYA grant ke anon/authenticated atas
+-- tabel signals mentah (tetap dicabut, tidak diubah di sini), dan
+-- kunci service_role hanya ada di sisi server (tidak pernah masuk
+-- bundle klien). Fungsi tetap menegakkan cek milik sendiri +
+-- signal_locked_for + duplicate_flagged di kode.
+--
+-- Idempotent: GRANT boleh dijalankan ulang. Satu Run SQL Editor.
+-- RENUMBER: file ini memakai nomor 53, sehingga R103c (NET +
+-- notifikasi, semula sql/53 di r103-plan.md) menjadi sql/54.
+-- ============================================================================
+
+grant select, update, delete on public.copies to service_role;
+grant select on public.signals to service_role;
