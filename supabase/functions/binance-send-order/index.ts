@@ -2,6 +2,10 @@
 // Mengirim paket order salinan ke Binance Futures TESTNET:
 // entry (LIMIT GTC untuk sinyal Limit, STOP_MARKET untuk sinyal Stop,
 // keputusan Q5) + SL + TP reduceOnly workingType MARK_PRICE (Q7).
+// R103b-fix3: order kondisional (entry Stop, SL, TP) lewat Algo Order
+// API (POST /fapi/v1/algoOrder, ID yang disimpan = algoId); entry
+// LIMIT tetap /fapi/v1/order (ID = orderId). Endpoint reguler menolak
+// tipe kondisional dengan -4120 sejak migrasi Binance 2025-12-09.
 //
 // Body HANYA { copy_id } (send) / { copy_id, action: 'cancel' } /
 // { copy_id, action: 'replace' }. Semua angka dibaca ulang dari DB
@@ -33,6 +37,7 @@ import {
   BinanceClient,
   buildOrderParams,
   calcQty,
+  cancelEntryOrder,
   clientOrderIds,
   mapBinanceCode,
   type BinanceError,
@@ -177,10 +182,11 @@ Deno.serve(async (req) => {
     }
     const keyRow = (keyRows as { api_key: string; api_secret: string }[])[0];
     const bclient = new BinanceClient({ apiKey: keyRow.api_key, apiSecret: keyRow.api_secret });
+    // R103b-fix3: SL/TP selalu order algo; entry ikut entry_type.
     const cancelOne = async (orderId: string | null) => {
       if (!orderId) return;
       try {
-        await bclient.cancelOrder(s.pair, Number(orderId));
+        await bclient.cancelAlgoOrder(Number(orderId));
       } catch (e) {
         if ((e as BinanceError).code !== -2011) throw e;
       }
@@ -188,7 +194,7 @@ Deno.serve(async (req) => {
     try {
       await cancelOne(c.binance_sl_order_id);
       await cancelOne(c.binance_tp_order_id);
-      await cancelOne(c.binance_order_id);
+      await cancelEntryOrder(bclient, s.pair, Number(c.binance_order_id), s.entry_type);
     } catch (e) {
       const code = (e as BinanceError).code !== undefined
         ? mapBinanceCode((e as BinanceError).code as number)
@@ -308,10 +314,11 @@ Deno.serve(async (req) => {
 
   // (11) Replace: batalkan paket lama dulu (abaikan -2011 = sudah tiada).
   if (action === "replace") {
+    // R103b-fix3: SL/TP selalu order algo; entry ikut entry_type.
     const cancelOne = async (orderId: string | null) => {
       if (!orderId) return;
       try {
-        await bclient.cancelOrder(s.pair, Number(orderId));
+        await bclient.cancelAlgoOrder(Number(orderId));
       } catch (e) {
         if ((e as BinanceError).code !== -2011) throw e;
       }
@@ -319,7 +326,7 @@ Deno.serve(async (req) => {
     try {
       await cancelOne(c.binance_sl_order_id);
       await cancelOne(c.binance_tp_order_id);
-      await cancelOne(c.binance_order_id);
+      await cancelEntryOrder(bclient, s.pair, Number(c.binance_order_id), s.entry_type);
     } catch (e) {
       const err = e as BinanceError;
       const code = err.code !== undefined ? mapBinanceCode(err.code) : "network";
@@ -328,6 +335,8 @@ Deno.serve(async (req) => {
   }
 
   // (12) Kirim paket: entry dulu, SL/TP sesudah entry NEW.
+  // R103b-fix3: entry Stop + SL + TP lewat Algo Order API (baca
+  // algoId); entry Limit lewat /fapi/v1/order (baca orderId).
   const ids = clientOrderIds(copyId, action === "replace" ? randomSuffix() : undefined);
   const params = buildOrderParams({
     symbol: s.pair,
@@ -340,46 +349,51 @@ Deno.serve(async (req) => {
     tickSize,
   }, ids);
 
-  let entryOrder: Record<string, unknown>;
+  let entryOrderId: number;
   try {
-    entryOrder = await bclient.placeOrder(params.entry);
+    if (s.entry_type === "stop") {
+      const placed = await bclient.placeAlgoOrder(params.entry);
+      entryOrderId = Number(placed.algoId);
+    } else {
+      const placed = await bclient.placeOrder(params.entry);
+      entryOrderId = Number((placed as Record<string, unknown>).orderId);
+    }
   } catch (e) {
     const err = e as BinanceError;
     const code = err.code !== undefined ? mapBinanceCode(err.code) : "network";
     return await markFailed(code, code === "network" ? 502 : 400);
   }
-  const entryOrderId = Number(entryOrder.orderId);
 
   const cancelEntryAndSl = async (slOrderId: number | null) => {
     try {
-      if (slOrderId) await bclient.cancelOrder(s.pair, slOrderId);
+      if (slOrderId) await bclient.cancelAlgoOrder(slOrderId);
     } catch { /* abaikan: yang penting entry dibatalkan */ }
     try {
-      await bclient.cancelOrder(s.pair, entryOrderId);
+      await cancelEntryOrder(bclient, s.pair, entryOrderId, s.entry_type);
     } catch { /* entry mungkin sudah terisi sebagian; sync yang urus */ }
   };
 
-  let slOrder: Record<string, unknown> | null = null;
+  let slOrderId: number;
   try {
-    slOrder = await bclient.placeOrder(params.sl);
+    const placed = await bclient.placeAlgoOrder(params.sl);
+    slOrderId = Number(placed.algoId);
   } catch (e) {
     const err = e as BinanceError;
     const code = err.code !== undefined ? mapBinanceCode(err.code) : "network";
     await cancelEntryAndSl(null);
     return await markFailed(code, code === "network" ? 502 : 400);
   }
-  const slOrderId = Number(slOrder.orderId);
 
-  let tpOrder: Record<string, unknown>;
+  let tpOrderId: number;
   try {
-    tpOrder = await bclient.placeOrder(params.tp);
+    const placed = await bclient.placeAlgoOrder(params.tp);
+    tpOrderId = Number(placed.algoId);
   } catch (e) {
     const err = e as BinanceError;
     const code = err.code !== undefined ? mapBinanceCode(err.code) : "network";
     await cancelEntryAndSl(slOrderId);
     return await markFailed(code, code === "network" ? 502 : 400);
   }
-  const tpOrderId = Number(tpOrder.orderId);
 
   // (13) Simpan id order + status.
   await serviceClient.from("copies").update({
