@@ -334,7 +334,9 @@ export async function listMyCopies(userId) {
   // null) supaya semua pemanggil tidak berubah.
   const { data, error } = await supabase
     .from('copies')
-    .select('id, signal_id, notional_usdt, leverage, ref_balance_usd, status, created_at, signal_snapshot')
+    // R103b: kolom order pengiriman (sql/52) ikut dibaca supaya status
+    // pengiriman di UI jujur (terkirim/gagal/menunggu, bukan tebakan).
+    .select('id, signal_id, notional_usdt, leverage, ref_balance_usd, status, created_at, signal_snapshot, binance_order_id, binance_sl_order_id, binance_tp_order_id, order_status, binance_filled_qty, filled_at, synced_at, binance_liquidation_price, order_error')
     .eq('follower_id', userId)
     .order('created_at', { ascending: false });
   if (error) throw error;
@@ -541,7 +543,48 @@ export async function updateCopy(copyId, notionalUsdt, leverage, refBalanceUsd) 
   const { data, error } = await supabase.rpc('update_copy', { p_copy_id: copyId, p_notional_usdt: notionalUsdt ?? null, p_leverage: leverage ?? null, p_ref_balance_usd: refBalanceUsd ?? null });
   if (error) throw error;
   const res = data || {};
-  return { ...(res.copy || {}), ok: res.ok, code: res.code, message: res.message, effectiveNotionalUsd: res.effective_notional_usd ?? res.copy?.notional_usdt ?? null, refBalanceUsd: res.ref_balance_usd ?? res.copy?.ref_balance_usd ?? null };
+  // R103b (Q2): update_copy mengembalikan replace_required bila salinan
+  // punya order 'sent', teruskan supaya dialog bisa memanggil
+  // sendCopyOrder({replace:true}).
+  return { ...(res.copy || {}), ok: res.ok, code: res.code, message: res.message, replaceRequired: res.replace_required === true, effectiveNotionalUsd: res.effective_notional_usd ?? res.copy?.notional_usdt ?? null, refBalanceUsd: res.ref_balance_usd ?? res.copy?.ref_balance_usd ?? null };
+}
+
+// Ronde 103b: panggil Edge Function binance-send-order. Pola baca body
+// galat sama seperti connectBinance (R102-fix5): invoke() melempar
+// FunctionsHttpError untuk semua respons non-2xx; body JSON (dengan
+// code function) dibaca dari error.context/response supaya kode sampai
+// ke UI, bukan semuanya jadi 'network'.
+async function invokeSendOrder(body) {
+  const { data, error, response } = await supabase.functions.invoke('binance-send-order', { body });
+  if (error) {
+    const res = (error && error.context) || response;
+    if (res && typeof res.json === 'function') {
+      try {
+        const parsed = await res.json();
+        if (parsed && typeof parsed.code === 'string') return parsed;
+      } catch {
+        // Body bukan JSON / sudah dibaca - jatuh ke throw.
+      }
+    }
+    throw error;
+  }
+  return data;
+}
+
+// Ronde 103b: kirim paket order salinan ke Binance testnet.
+// opts.replace = true untuk pengiriman ulang sesudah edit (Q2).
+// Jawaban: {ok, order_id, status, refExceedsBalance, availableBalance}
+// atau {ok:false, code}. refExceedsBalance = peringatan Q9 (saldo acuan
+// melebihi saldo Binance terhubung), TIDAK memblokir pengiriman.
+export async function sendCopyOrder(copyId, opts = {}) {
+  return invokeSendOrder({ copy_id: copyId, ...(opts.replace ? { action: 'replace' } : {}) });
+}
+
+// Ronde 103b: batalkan order Binance + hapus salinan (Q9.1: salinan
+// AKTIF tidak bisa dibatalkan, function menolak 'signal_active').
+// Dipakai uncopyCopy; salinan tanpa order tetap memakai api.uncopy.
+export async function cancelCopyOrder(copyId) {
+  return invokeSendOrder({ copy_id: copyId, action: 'cancel' });
 }
 
 // ----------------------------------------------------------------- harga ---

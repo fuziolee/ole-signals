@@ -2340,11 +2340,10 @@ function bindSignalCards(root) {
 // Follower mengatur USDT + leverage + saldo acuan sendiri (Q8/Q9);
 // risiko dihitung live pada notional efektif Q10; tombol Konfirmasi
 // nonaktif bila ada galat. Salinan MANUAL tetap tercatat seperti
-// sekarang (tanpa notifikasi baru, Q13); order ke Binance baru dikirim
-// di R103b, jadi status sukses jujur "menunggu pengiriman" (terhubung)
-// atau "manual" (belum terhubung). Teks sinyal tetap disalin ke
-// clipboard saat konfirmasi sukses (perilaku lama: eksekusi manual
-// butuh teksnya).
+// sekarang (tanpa notifikasi baru, Q13); order ke Binance dikirim
+// otomatis sejak R103b (terhubung) atau tetap manual (belum terhubung).
+// Teks sinyal tetap disalin ke clipboard saat konfirmasi sukses
+// (perilaku lama: eksekusi manual butuh teksnya).
 async function copySignalText(id) {
   const sig = findSignal(id);
   if (!sig) return false;
@@ -2384,6 +2383,60 @@ function copySignalShareText(sig) {
 // Status pengiriman salinan untuk dialog sukses + ringkasan: jujur R103a.
 function copyDeliveryStatus() {
   return S.binanceConnected === true ? t('cpStatusWaiting') : t('cpStatusManual');
+}
+
+// Ronde 103b: status pengiriman salinan dari kolom order DB (jujur:
+// terkirim/gagal/menunggu, bukan tebakan dari status koneksi).
+// Tanpa order -> status lama (menunggu/manual). Dicabut (Q3) -> label
+// dicabut, apa pun order_status-nya.
+function copyOrderStatusText(copy) {
+  if (!copy) return copyDeliveryStatus();
+  if (copy.status === 'revoked') return t('cpStatusRevoked');
+  const st = copy.order_status;
+  if (!st) return copyDeliveryStatus();
+  const map = {
+    sending: 'cpOrderSending', sent: 'cpOrderSent', partial: 'cpOrderPartial',
+    filled: 'cpOrderFilled', tp_hit: 'cpOrderTpHit', sl_hit: 'cpOrderSlHit',
+    cancelled_signal: 'cpOrderCancelledSignal', cancelled: 'cpOrderCancelled',
+    failed: 'cpOrderFailed', rejected: 'cpOrderRejected', replacing: 'cpOrderReplacing',
+  };
+  return map[st] ? t(map[st]) : copyDeliveryStatus();
+}
+
+// Ronde 103b: pesan galat pengiriman order (binance-send-order) per
+// kode. Kode tanpa pemetaan -> binErrUnknown (generik, tidak berbohong).
+function sendErrorMessage(res) {
+  if (!res || res.ok) return '';
+  const map = {
+    invalid_key: 'binErrInvalidKey', invalid_permissions: 'binErrInvalidPerm',
+    no_trade: 'binErrNoTrade', network: 'binErrNetwork',
+    insufficient_balance: 'cpErrSendBalance', margin_insufficient: 'cpErrSendBalance',
+    order_rejected: 'cpErrSendRejected', reduce_only_rejected: 'cpErrSendReduceOnly',
+    not_connected: 'cpErrSendNotConnected', signal_not_pending: 'cpErrSendNotPending',
+    locked: 'cpErrSendLocked', duplicate_flagged: 'cpErrSendDuplicate',
+    sending: 'cpErrSendSending', not_replacing: 'cpErrSendNotReplacing',
+    invalid_state: 'cpErrSendInvalidState', signal_active: 'cpErrSendActive',
+    risk: 'cpErrRisk', minnotional: 'cpErrMinNotional', leverage: 'cpErrLeverage',
+    maxleverage: 'cpErrMaxLeverage',
+  };
+  if (res.code && map[res.code]) return t(map[res.code]);
+  return t('binErrUnknown');
+}
+
+// Ronde 103b: batalkan salinan, bila ada order Binance, batalkan
+// ordernya dulu lewat function (Q9.1: salinan AKTIF ditolak function);
+// bila tidak ada order, hapus baris seperti sebelumnya. Dipakai tombol
+// hapus baris jurnal + tombol batalkan di ringkasan. Gagal cancel
+// function -> throw Error(kode) supaya pemanggil memetakan pesannya.
+async function uncopyCopy(copy) {
+  if (!copy) throw new Error('notfound');
+  if (copy.binance_order_id) {
+    const res = await api.cancelCopyOrder(copy.id);
+    if (!res || !res.ok) throw new Error(res && res.code ? res.code : 'cancel_failed');
+    return res;
+  }
+  await api.uncopy(copy.id);
+  return { ok: true, manual: true };
 }
 
 // Ronde 103a: dialog Salin. Ronde 103a-fix1: bentuk dialog yang sama
@@ -2537,9 +2590,42 @@ async function openCopyForm(sig, o) {
       } catch (e) { /* daftar dimuat ulang saat membuka menu Follower */ }
       paintCopyButtons(sig.id);
       if (S.view === 'office-follower') renderOfficeFollowerTab();
-      // Ronde 103a-fix1: edit sukses kembali ke ringkasan salinan
-      // (nilai baru langsung terlihat), bukan sheet sukses salin baru.
-      if (o.mode === 'edit') { openCopySummary(sig.id); return; }
+      // Ronde 103b (Q2): edit sukses + order sudah terkirim -> kirim
+      // ulang paket baru (batalkan + tempatkan ulang otomatis). Gagal
+      // kirim ulang -> dialog tetap terbuka + pesan server + tombol
+      // diaktifkan lagi (salinan tetap 'replacing', order lama jalan).
+      if (o.mode === 'edit') {
+        if (res.replaceRequired) {
+          let sendRes = null;
+          try { sendRes = await api.sendCopyOrder(o.copy.id, { replace: true }); } catch (e) { sendRes = { ok: false, code: 'network' }; }
+          if (!sendRes || !sendRes.ok) {
+            $('#cp-errors').innerHTML = `<li>${esc(sendErrorMessage(sendRes))}</li>`;
+            btn.disabled = false;
+            return;
+          }
+          try {
+            const rows = await api.listMyCopies(S.user.id);
+            S.myCopies = rows;
+            S.copiedIds = new Set(rows.map((c) => c.signal_id));
+          } catch (e) { /* daftar dimuat ulang saat membuka menu Follower */ }
+        }
+        openCopySummary(sig.id);
+        return;
+      }
+      // Ronde 103b: salin baru + terhubung -> kirim order ke Binance.
+      // Gagal kirim TIDAK membatalkan salinan (tetap tercatat manual);
+      // sheet sukses menampilkan status gagal + tombol kirim ulang.
+      let sendRes = null;
+      if (connected) {
+        try { sendRes = await api.sendCopyOrder(res.id, {}); } catch (e) { sendRes = { ok: false, code: 'network' }; }
+        if (sendRes && sendRes.ok) {
+          try {
+            const rows = await api.listMyCopies(S.user.id);
+            S.myCopies = rows;
+            S.copiedIds = new Set(rows.map((c) => c.signal_id));
+          } catch (e) { /* daftar dimuat ulang saat membuka menu Follower */ }
+        }
+      }
       // Tulis clipboard best-effort: JANGAN ditunggu tanpa batas, tanpa
       // izin clipboard promise-nya bisa menggantung selamanya (headless)
       // dan sheet sukses tidak pernah tampil. Batas 1,5 detik.
@@ -2550,7 +2636,7 @@ async function openCopyForm(sig, o) {
           new Promise((res) => setTimeout(() => res(false), 1500)),
         ]);
       } catch (e) { /* clipboard tidak tersedia */ }
-      openCopySuccess(sig, res, connected, copiedText);
+      openCopySuccess(sig, res, connected, copiedText, sendRes);
     } catch (e) {
       $('#cp-errors').innerHTML = `<li>${esc(t('errNetwork'))}</li>`;
       btn.disabled = false;
@@ -2559,12 +2645,17 @@ async function openCopyForm(sig, o) {
 }
 
 // State sukses dialog Salin (menggantikan isi sheet, bukan toast semata).
-function openCopySuccess(sig, res, connected, copiedText) {
+// Ronde 103b: sendRes = hasil binance-send-order (null bila manual).
+// Order ID + Status dibaca dari baris salinan (sumber kebenaran);
+// gagal kirim -> pesan galat + tombol kirim ulang.
+function openCopySuccess(sig, res, connected, copiedText, sendRes = null) {
   const eff = Number(res.effectiveNotionalUsd ?? res.notional_usdt);
   const lev = Number(res.leverage);
   const ref = Number(res.refBalanceUsd ?? res.ref_balance_usd);
   const risk = (Number.isFinite(eff) && Number.isFinite(Number(sig.entry)) && Number.isFinite(Number(sig.stop_loss)))
     ? calcCryptoRisk({ entry: Number(sig.entry), sl: Number(sig.stop_loss), notional: eff, refBalanceUsd: ref }).riskUsd : null;
+  const copy = (S.myCopies || []).find((c) => c.signal_id === sig.id) || null;
+  const failed = !!(sendRes && !sendRes.ok);
   const row = (label, value) => `<div class="sf-stat"><dt>${esc(label)}</dt><dd>${esc(value)}</dd></div>`;
   openOverlay(`<div class="overlay-head"><h2>${esc(t('cpCopiedTitle'))}</h2><span class="spacer"></span><button class="btn" id="ov-close2" type="button">${esc(t('close'))}</button></div>`
     + `<div class="cp-sig"><span class="p mono">${esc(sig.pair)}</span> <span class="dir ${sig.direction === 'BUY' ? 'buy' : 'sell'}" style="font-size:11px;padding:3px 9px">${esc(sig.direction)}</span></div>`
@@ -2573,13 +2664,32 @@ function openCopySuccess(sig, res, connected, copiedText) {
     + row(t('cpLeverage'), Number.isFinite(lev) ? `${lev}x` : '\u2014')
     + row(t('cpRisk'), risk !== null ? fmtUsd(risk) : '\u2014')
     + row(t('cpRefBalance'), Number.isFinite(ref) ? fmtUsd(ref) : '\u2014')
-    + row('Status', connected ? t('cpStatusWaiting') : t('cpStatusManual'))
+    + row(t('cpOrderId'), copy && copy.binance_order_id ? String(copy.binance_order_id) : '\u2014')
+    + row('Status', failed ? t('cpOrderFailed') : (copy ? copyOrderStatusText(copy) : (connected ? t('cpStatusWaiting') : t('cpStatusManual'))))
     + `</dl>`
+    + (failed ? `<div class="cp-note">${esc(sendErrorMessage(sendRes))}</div>` : '')
     + `<div class="cp-note">${esc(connected ? t('cpNoteWaiting') : t('cpNoteManual'))}</div>`
     + (copiedText ? `<div class="cp-note">${esc(t('cpCopiedText'))}</div>` : '')
-    + `<div class="detail-actions"><button class="btn primary" id="cp-view" type="button">${esc(t('cpViewCopies'))}</button><button class="btn" id="cp-close" type="button">${esc(t('close'))}</button></div>`);
+    + `<div class="detail-actions">${failed ? `<button class="btn primary" id="cp-retry" type="button">${esc(t('cpRetrySend'))}</button>` : ''}<button class="btn ${failed ? '' : 'primary'}" id="cp-view" type="button">${esc(t('cpViewCopies'))}</button><button class="btn" id="cp-close" type="button">${esc(t('close'))}</button></div>`);
   $('#ov-close2').onclick = closeOverlay;
   $('#cp-close').onclick = closeOverlay;
+  const retryBtn = $('#cp-retry');
+  if (retryBtn && copy) retryBtn.onclick = async () => {
+    retryBtn.disabled = true;
+    let r2 = null;
+    try { r2 = await api.sendCopyOrder(copy.id, {}); } catch (e) { r2 = { ok: false, code: 'network' }; }
+    if (r2 && r2.ok) {
+      try {
+        const rows = await api.listMyCopies(S.user.id);
+        S.myCopies = rows;
+        S.copiedIds = new Set(rows.map((c) => c.signal_id));
+      } catch (e) { /* abaikan */ }
+      openCopySuccess(sig, res, connected, copiedText, r2);
+    } else {
+      retryBtn.disabled = false;
+      toast(sendErrorMessage(r2), true);
+    }
+  };
   $('#cp-view').onclick = () => {
     closeOverlay();
     S.followerTab = 'signals';
@@ -2603,6 +2713,9 @@ async function openCopySummary(signalId) {
   }
   if (!copy) { toast(t('errNetwork'), true); return; }
   const ref = Number(copy.ref_balance_usd);
+  const d = decimalsForPair(sig.pair, registryRow(sig.pair));
+  const revoked = copy.status === 'revoked';
+  const canRetry = !revoked && (copy.order_status === 'failed' || copy.order_status === 'replacing');
   const row = (label, value) => `<div class="sf-stat"><dt>${esc(label)}</dt><dd>${esc(value)}</dd></div>`;
   openOverlay(`<div class="overlay-head"><h2>${esc(t('cpSummaryTitle'))}</h2><span class="spacer"></span><button class="btn" id="ov-close2" type="button">${esc(t('close'))}</button></div>`
     + `<div class="cp-sig"><span class="p mono">${esc(sig.pair)}</span> <span class="dir ${sig.direction === 'BUY' ? 'buy' : 'sell'}" style="font-size:11px;padding:3px 9px">${esc(sig.direction)}</span><span style="color:var(--muted)">${esc(t('copied'))} · ${esc(fmtRel(copy.created_at))}</span></div>`
@@ -2610,25 +2723,48 @@ async function openCopySummary(signalId) {
     + row(t('cpEffective'), copy.notional_usdt != null ? fmtUsd(Number(copy.notional_usdt)) : '\u2014')
     + row(t('cpLeverage'), copy.leverage != null ? `${Number(copy.leverage)}x` : '\u2014')
     + row(t('cpRefBalance'), Number.isFinite(ref) ? fmtUsd(ref) : '\u2014')
-    + row('Status', copyDeliveryStatus())
+    + (copy.binance_order_id ? row(t('cpOrderId'), String(copy.binance_order_id)) : '')
+    + (copy.binance_liquidation_price != null ? row(t('cpLiqPrice'), fmtNum(Number(copy.binance_liquidation_price), d)) : '')
+    + row('Status', copyOrderStatusText(copy))
     + `</dl>`
-    + `<div class="cp-note">${esc(t('cpEditHint'))}</div>`
-    + `<div class="detail-actions">${sig.status === 'PENDING' && copy.status === 'copied' ? `<button class="btn" id="cp-edit" type="button">${esc(t('cpEditBtn'))}</button>` : ''}<button class="btn primary" id="cp-view" type="button">${esc(t('cpViewCopies'))}</button><button class="btn" id="cp-uncopy" type="button">${esc(t('uncopyBtn'))}</button></div>`);
+    + (revoked ? `<div class="cp-note">${esc(t('cpRevokedNote'))}</div>` : `<div class="cp-note">${esc(t('cpEditHint'))}</div>`)
+    + `<div class="detail-actions">${sig.status === 'PENDING' && copy.status === 'copied' ? `<button class="btn" id="cp-edit" type="button">${esc(t('cpEditBtn'))}</button>` : ''}${canRetry ? `<button class="btn primary" id="cp-retry" type="button">${esc(t('cpRetrySend'))}</button>` : ''}<button class="btn ${canRetry ? '' : 'primary'}" id="cp-view" type="button">${esc(t('cpViewCopies'))}</button>${revoked ? '' : `<button class="btn" id="cp-uncopy" type="button">${esc(t('uncopyBtn'))}</button>`}</div>`);
   $('#ov-close2').onclick = closeOverlay;
   // Ronde 103a-fix1: tombol Ubah risiko di ringkasan salinan PENDING.
   const editBtn = $('#cp-edit');
   if (editBtn) editBtn.onclick = () => openCopyEdit(copy.id);
+  // Ronde 103b: kirim ulang order yang gagal / penggantian yang belum
+  // selesai. 'replacing' memakai action replace (klaim idempotensi).
+  const retryBtn = $('#cp-retry');
+  if (retryBtn) retryBtn.onclick = async () => {
+    retryBtn.disabled = true;
+    let r2 = null;
+    try { r2 = await api.sendCopyOrder(copy.id, { replace: copy.order_status === 'replacing' }); } catch (e) { r2 = { ok: false, code: 'network' }; }
+    if (r2 && r2.ok) {
+      try {
+        const rows = await api.listMyCopies(S.user.id);
+        S.myCopies = rows;
+        S.copiedIds = new Set(rows.map((c) => c.signal_id));
+      } catch (e) { /* abaikan */ }
+      openCopySummary(signalId);
+    } else {
+      retryBtn.disabled = false;
+      toast(sendErrorMessage(r2), true);
+    }
+  };
   $('#cp-view').onclick = () => {
     closeOverlay();
     S.followerTab = 'signals';
     showView('office-follower');
   };
-  $('#cp-uncopy').onclick = async () => {
+  const uncopyBtn = $('#cp-uncopy');
+  if (uncopyBtn) uncopyBtn.onclick = async () => {
     const sigLabel = (isLockedOrHidden(sig) || isHistoryLockedForMe(sig)) ? t('lockedTitle') : `${sig.pair} ${sig.direction} ${sig.entry}`;
     const yes = await confirmDialog(t('confirmUncopyTitle'), t('confirmUncopyBody', { sig: sigLabel }), t('yesDelete'));
     if (!yes) return;
     try {
-      await api.uncopy(copy.id);
+      // Ronde 103b: bila ada order Binance, batalkan ordernya dulu.
+      await uncopyCopy(copy);
       S.copiedIds.delete(copy.signal_id);
       S.myCopies = S.myCopies.filter((c) => c.id !== copy.id);
       toast(t('jrnlDeleted'));
@@ -2637,7 +2773,7 @@ async function openCopySummary(signalId) {
       if (S.view === 'office-follower') await renderFollowerWork();
       renderHomeList();
     } catch (e) {
-      toast(t('errNetwork'), true);
+      toast(sendErrorMessage({ ok: false, code: String(e.message || '') }), true);
     }
   };
 }
@@ -3947,7 +4083,7 @@ function journalRowHtml(sig, opts = {}) {
     let extraBtns = '';
     // Revisi Q6 Ronde 84 (01:58 WIB): riwayat permanen, tanpa tombol hapus.
     // Hanya salinan PENDING yang bisa dihapus; AKTIF tetap tombol nonaktif.
-    if (opts.isCopy && opts.copyId) {
+    if (opts.isCopy && opts.copyId && opts.copyStatus !== 'revoked') {
       if (sig.status === 'PENDING') {
         extraBtns += `<button class="iconbtn trashbtn" type="button" data-uncopy="${esc(opts.copyId)}" aria-label="${esc(t('uncopyBtn'))}" style="width:34px;height:34px;font-size:14px;">${ICONS.trash}</button>`;
       } else if (sig.status === 'AKTIF') {
@@ -4013,10 +4149,14 @@ function journalRowHtml(sig, opts = {}) {
       // status 'copied' yang mendapat tombol (baris riwayat tidak
       // punya copyId, salinan 'closed'/'revoked' tidak punya
       // copyStatus 'copied'); AKTIF terkunci.
+      // Ronde 103b (Q3): salinan 'revoked' TIDAK punya tombol
+      // Ubah/batalkan (riwayat saja).
       if (opts.copyStatus === 'copied') {
         extraBtns += `<button class="btn" type="button" data-cpedit="${esc(opts.copyId)}" style="min-height:34px;padding:6px 12px;font-size:12.5px;">${esc(t('cpEditBtn'))}</button>`;
       }
-      extraBtns += `<button class="iconbtn trashbtn" type="button" data-uncopy="${esc(opts.copyId)}" aria-label="${esc(t('uncopyBtn'))}" style="width:34px;height:34px;font-size:14px;">${ICONS.trash}</button>`;
+      if (opts.copyStatus !== 'revoked') {
+        extraBtns += `<button class="iconbtn trashbtn" type="button" data-uncopy="${esc(opts.copyId)}" aria-label="${esc(t('uncopyBtn'))}" style="width:34px;height:34px;font-size:14px;">${ICONS.trash}</button>`;
+      }
     } else if (sig.status === 'AKTIF') {
       extraBtns += `<button class="iconbtn" type="button" disabled title="${esc(t('jrnlNoDeleteActive'))}" style="width:34px;height:34px;font-size:14px;">${ICONS.trash}</button>`;
     }
@@ -4029,11 +4169,35 @@ function journalRowHtml(sig, opts = {}) {
     const origName = sig.duplicate_of_username ? '@' + sig.duplicate_of_username : (orig ? traderHandle(traderOf(orig)) : '');
     dupHtml = `<div class="dup-flag">${esc(t('dupFlag', { name: origName }))}</div>`;
   }
-  // Ronde 103a: status pengiriman salinan (PENDING/AKTIF saja; di R103a
-  // belum ada order yang dikirim, jadi baris ini jujur apa adanya).
+  // Ronde 103b: status pengiriman salinan dari kolom order DB (jujur:
+  // terkirim/gagal/menunggu, bukan tebakan dari status koneksi).
+  // Salinan 'revoked' (Q3) diberi label. Perkiraan unrealized (Q4)
+  // hanya bila posisi masih jalan (order terisi) dan sinyal sudah
+  // WIN/LOSS; perkiraan BUKAN NET dan tidak masuk total mana pun
+  // (baris `res` tetap hasil sinyal, perilaku lama).
   let cpStatusHtml = '';
+  const cp = opts.copy || null;
   if (opts.isCopy && (sig.status === 'PENDING' || sig.status === 'AKTIF')) {
-    cpStatusHtml = `<div class="cp-status">${esc(S.binanceConnected === true ? t('cpStatusWaiting') : t('cpStatusManual'))}</div>`;
+    cpStatusHtml = `<div class="cp-status">${esc(copyOrderStatusText(cp))}</div>`;
+    if (cp && cp.binance_order_id && S.binanceConnected === false) {
+      cpStatusHtml += `<div class="cp-status">${esc(t('cpDisconnectedNote'))}</div>`;
+    }
+  }
+  if (opts.isCopy && cp && cp.status === 'revoked'
+    && sig.status !== 'PENDING' && sig.status !== 'AKTIF') {
+    cpStatusHtml += `<div class="cp-status">${esc(t('cpStatusRevoked'))}</div>`;
+  }
+  if (opts.isCopy && cp && (cp.order_status === 'filled' || cp.order_status === 'partial')
+    && (sig.status === 'WIN' || sig.status === 'LOSS')) {
+    const mark = priceOf(sig.pair);
+    const entry = Number(sig.entry);
+    const qty = cp.binance_filled_qty != null ? Number(cp.binance_filled_qty)
+      : (Number(cp.notional_usdt) > 0 && entry > 0 ? Number(cp.notional_usdt) / entry : null);
+    if (mark !== null && entry > 0 && qty !== null && qty > 0) {
+      const diff = mark - entry;
+      const signed = sig.direction === 'SELL' ? -diff : diff;
+      cpStatusHtml += `<div class="cp-status">${esc(t('cpEstimate', { amt: fmtUsd0(signed * qty) }))}</div>`;
+    }
   }
   return `<div class="hist-row"><span class="p mono">${esc(sig.pair)}</span>`
     + `<span class="dir ${dirCls}" style="font-size:11px;padding:3px 9px">${esc(sig.direction)}</span>`
@@ -4083,7 +4247,10 @@ function bindJournalRows(root) {
         // Ronde 8b (a): hapus salinan dari state lokal SEBELUM render
         // ulang — kalau tidak, kartu sinyal tetap menampilkan
         // "Sudah disalin" karena S.copiedIds masih berisi id sinyalnya.
-        await api.uncopy(copyId);
+        // Ronde 103b: bila ada order Binance, batalkan ordernya dulu.
+        // Salinan tidak ada di state lokal -> hapus langsung by id.
+        if (copy) await uncopyCopy(copy);
+        else await api.uncopy(copyId);
         if (copy) S.copiedIds.delete(copy.signal_id);
         S.myCopies = S.myCopies.filter((c) => c.id !== copyId);
         toast(t('jrnlDeleted'));
@@ -4091,7 +4258,7 @@ function bindJournalRows(root) {
         else if (S.view === 'office-follower') await renderFollowerWork();
         renderHomeList(); // kartu feed ikut diperbarui tanpa reload
       } catch (e) {
-        toast(t('errNetwork'), true);
+        toast(sendErrorMessage({ ok: false, code: String(e.message || '') }), true);
       }
     });
   });
@@ -6060,8 +6227,8 @@ function renderOfficeFollowerTab() {
     .sort((a, b) => new Date(b.created_at) - new Date(a.created_at));
   if (S.followerTab === 'binance') {
     // R102: sub-tab Binance - kartu referral + Hubungkan Binance
-    // (Vault, testnet-only). Dialog Salin R103a: salinan tercatat,
-    // order ke Binance baru dikirim di R103b.
+    // (Vault, testnet-only). Dialog Salin R103a: salinan tercatat;
+    // order ke Binance dikirim otomatis sejak R103b.
     renderBinanceTab(box);
     return;
   }
@@ -6077,10 +6244,11 @@ function renderOfficeFollowerTab() {
   const openSigs = followedSignals.filter((s) => s.status === 'PENDING' || s.status === 'AKTIF');
   // B2-02: Riwayat pengikut hanya salinan yang SUDAH selesai (WIN/LOSS),
   // Ronde 84: + CANCELLED/EXPIRED. Bukan semua sinyal dari trader yang
-  // diikuti (prototipe).
+  // diikuti (prototipe). Ronde 103b (Q3): salinan 'revoked' ikut Riwayat
+  // apa pun status sinyalnya (tetap tampil sebagai riwayat).
   const doneCopies = S.myCopies
     .map((c) => ({ sig: one(c.signals) || c.signal_snapshot, copy: c }))
-    .filter((x) => x.sig && ['WIN', 'LOSS', 'CANCELLED', 'EXPIRED'].includes(x.sig.status));
+    .filter((x) => x.sig && (['WIN', 'LOSS', 'CANCELLED', 'EXPIRED'].includes(x.sig.status) || x.copy.status === 'revoked'));
   const doneSigs = doneCopies.map((x) => x.sig);
   const fchip = (val, label, n) => `<button class="chip" type="button" data-ffilter="${val}" aria-pressed="${f === val}">${esc(label)}${n !== undefined ? ` (${n})` : ''}</button>`;
   const filtersHtml = `<div class="pfilters">${fchip('ALL', t('pfAll', { n: openSigs.length }))}${fchip('PENDING', t('pfPending'))}${fchip('AKTIF', t('pfActive'))}<button class="chip hist-tab" type="button" data-ffilter="HISTORY" aria-pressed="${f === 'HISTORY'}">${esc(t('tabHistory'))} (${doneSigs.length})</button></div>`;
@@ -6095,12 +6263,15 @@ function renderOfficeFollowerTab() {
   // (data-cpedit) + Detail.
   let html = '';
   if (f !== 'HISTORY') {
+    // Ronde 103b (Q3): salinan 'revoked' TIDAK tampil di Salinan aktif
+    // (hanya Riwayat); baris jurnal menerima objek copy penuh untuk
+    // status order + label dicabut + perkiraan Q4.
     const activeCopies = S.myCopies
-      .map((c) => ({ sig: one(c.signals) || c.signal_snapshot, copyId: c.id, copyStatus: c.status, copyCreatedAt: c.created_at }))
-      .filter((x) => x.sig && (x.sig.status === 'PENDING' || x.sig.status === 'AKTIF'));
+      .map((c) => ({ sig: one(c.signals) || c.signal_snapshot, copy: c, copyId: c.id, copyStatus: c.status, copyCreatedAt: c.created_at }))
+      .filter((x) => x.sig && x.copy.status !== 'revoked' && (x.sig.status === 'PENDING' || x.sig.status === 'AKTIF'));
     html += `<h2 style="font-size:16px; margin: 6px 0 10px;">${esc(t('officeActiveCopies'))} (${activeCopies.length})</h2>`
       + (activeCopies.length
-        ? `<div class="hist journal-scroll" tabindex="0">` + activeCopies.map((x) => journalRowHtml(x.sig, { showTrader: true, isCopy: true, copyId: x.copyId, copyStatus: x.copyStatus, copyCreatedAt: x.copyCreatedAt })).join('') + `</div>`
+        ? `<div class="hist journal-scroll" tabindex="0">` + activeCopies.map((x) => journalRowHtml(x.sig, { showTrader: true, isCopy: true, copy: x.copy, copyId: x.copyId, copyStatus: x.copyStatus, copyCreatedAt: x.copyCreatedAt })).join('') + `</div>`
         : `<div class="empty"><strong>${S.myCopies.length === 0 ? t('jrnlEmpty') : t('jrnlNoActive')}</strong></div>`);
   }
   // H2 Sinyal: margin atas 22px (ritme pemisah seksi) bila seksi
@@ -6117,7 +6288,7 @@ function renderOfficeFollowerTab() {
     const shown = doneCopies.filter((x) => withinHistRange(x.copy.created_at, range, S.followerCustom));
     html += `<div class="pfilters"><button class="chip" type="button" data-frng="ALL" aria-pressed="${range === 'ALL'}">${esc(t('rangeAll'))}</button>${dateFilterBarHtml('follower')}</div>`;
     html += shown.length
-      ? `<div class="hist journal-scroll tall" tabindex="0">` + shown.map((x) => journalRowHtml(x.sig, { showTrader: true, isCopy: true, copyCreatedAt: x.copy.created_at })).join('') + `</div>`
+      ? `<div class="hist journal-scroll tall" tabindex="0">` + shown.map((x) => journalRowHtml(x.sig, { showTrader: true, isCopy: true, copy: x.copy, copyId: x.copy.id, copyStatus: x.copy.status, copyCreatedAt: x.copy.created_at })).join('') + `</div>`
       : `<div class="empty"><strong>${esc(range === 'ALL' ? t('officeCopyHistoryEmpty') : t('histEmptyRange'))}</strong></div>`;
   } else {
     const shown = f === 'ALL' ? openSigs : openSigs.filter((s) => s.status === f);
@@ -6153,8 +6324,8 @@ function renderOfficeFollowerTab() {
 // Edge Function binance-connect, disimpan di Supabase Vault (Q5),
 // TIDAK PERNAH disimpan di localStorage/sessionStorage/DOM, dan
 // TIDAK PERNAH ditampilkan kembali. Status dibaca dari
-// binance_connections (RLS owner-only). Dialog Salin / kirim order
-// adalah R103, bukan ronde ini.
+// binance_connections (RLS owner-only). Dialog Salin (R103a) +
+// kirim order (R103b) memanggil Edge Function binance-send-order.
 async function renderBinanceTab(box) {
   box.innerHTML = `<div class="empty">${esc(t('loading'))}</div>`;
   let status = null;
