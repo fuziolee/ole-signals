@@ -7,7 +7,7 @@ import { supabase } from './supabase.js';
 import { SUPABASE_URL } from './config.js';
 import { t, setLang, getLang } from './i18n.js';
 import { levelName, levelRef, nextLevelRef, downLevelRef, PAY_GATE_LEVEL, START_BALANCE_USD } from './levels.js';
-import { CRYPTO_PAIRS, calcRr, calcCryptoRisk, calcCryptoMargin, calcLiquidationEstimate, calcCryptoLeverageGuard, cryptoPendingDistancePoints, validateCryptoSignal, validateCopySignal, COPY_REF_MIN, COPY_REF_MAX, COPY_REF_DEFAULT, decimalsForPair, CRYPTO_MIN_NOTIONAL, MIN_PENDING_POINTS } from './risk.js';
+import { CRYPTO_PAIRS, calcRr, calcCryptoRisk, calcCryptoMargin, calcLiquidationEstimate, calcCryptoLeverageGuard, cryptoPendingDistancePoints, validateCryptoSignal, validateCopySignal, COPY_REF_MIN, COPY_REF_MAX, COPY_REF_DEFAULT, decimalsForPair, decimalsOf, CRYPTO_MIN_NOTIONAL, MIN_PENDING_POINTS } from './risk.js';
 import { computeStats, rankedTraders, pointSize, pointsPnl } from './stats.js';
 import * as api from './api.js';
 
@@ -2742,6 +2742,9 @@ async function openCopySummary(signalId) {
   if (!copy) { toast(t('errNetwork'), true); return; }
   const ref = Number(copy.ref_balance_usd);
   const d = decimalsForPair(sig.pair, registryRow(sig.pair));
+  // R103b-fix7 (D5): desimal qty terisi dari step_size pair.
+  const stepSize = Number((registryRow(sig.pair) || {}).step_size);
+  const qd = decimalsOf(Number.isFinite(stepSize) && stepSize > 0 ? stepSize : 0.001);
   const revoked = copy.status === 'revoked';
   const canRetry = !revoked && (copy.order_status === 'failed' || copy.order_status === 'replacing');
   const row = (label, value) => `<div class="sf-stat"><dt>${esc(label)}</dt><dd>${esc(value)}</dd></div>`;
@@ -2752,6 +2755,9 @@ async function openCopySummary(signalId) {
     + row(t('cpLeverage'), copy.leverage != null ? `${Number(copy.leverage)}x` : '\u2014')
     + row(t('cpRefBalance'), Number.isFinite(ref) ? fmtUsd(ref) : '\u2014')
     + (copy.binance_order_id ? row(t('cpOrderId'), String(copy.binance_order_id)) : '')
+    + (copy.binance_sl_order_id ? row(t('cpOrderSlId'), String(copy.binance_sl_order_id)) : '')
+    + (copy.binance_tp_order_id ? row(t('cpOrderTpId'), String(copy.binance_tp_order_id)) : '')
+    + (copy.binance_filled_qty != null ? row(t('cpFilledQty'), ds(fmtNum(Number(copy.binance_filled_qty), qd))) : '')
     + (copy.binance_liquidation_price != null ? row(t('cpLiqPrice'), fmtNum(Number(copy.binance_liquidation_price), d)) : '')
     + row('Status', copyOrderStatusText(copy))
     + `</dl>`
@@ -3690,6 +3696,24 @@ function openSignalDetail(id) {
   // menilai hasil, bukan label kunci). Ronde 84: CANCELLED/EXPIRED tidak
   // pernah aktif, jadi catatan "Entry tersentuh" salah untuk keduanya.
   const lockNote = (sig.status === 'PENDING' || histClosed) ? '' : esc(t('detLockedNote'));
+  // R103b-fix7 (D5): bagian salinan viewer di jalur TIDAK terkunci.
+  // Judul memakai kunci cpSummaryTitle yang sudah ada (tidak ada kunci
+  // baru selain 3 kunci §2.3). Bila binance_order_id null (belum
+  // terkirim), bagian tidak tampil sama sekali.
+  const myCopy = (S.myCopies || []).find((c) => c.signal_id === sig.id);
+  let copyHtml = '';
+  if (myCopy && myCopy.binance_order_id) {
+    const stepSize = Number((registryRow(sig.pair) || {}).step_size);
+    const qd = decimalsOf(Number.isFinite(stepSize) && stepSize > 0 ? stepSize : 0.001);
+    const crow = (label, value) => `<div class="sf-stat"><dt>${esc(label)}</dt><dd>${esc(value)}</dd></div>`;
+    copyHtml = `<h3 class="section">${esc(t('cpSummaryTitle'))}</h3><dl class="sf-stats">`
+      + crow(t('cpOrderId'), String(myCopy.binance_order_id))
+      + (myCopy.binance_sl_order_id ? crow(t('cpOrderSlId'), String(myCopy.binance_sl_order_id)) : '')
+      + (myCopy.binance_tp_order_id ? crow(t('cpOrderTpId'), String(myCopy.binance_tp_order_id)) : '')
+      + (myCopy.binance_filled_qty != null ? crow(t('cpFilledQty'), ds(fmtNum(Number(myCopy.binance_filled_qty), qd))) : '')
+      + crow('Status', copyOrderStatusText(myCopy))
+      + `</dl>`;
+  }
   const actions = [];
   // R19: "Unduh kartu (PNG)" hanya untuk sinyal selesai (WIN/LOSS) —
   // `done` sudah didefinisikan di atas (status WIN/LOSS). PENDING/AKTIF
@@ -3708,6 +3732,7 @@ function openSignalDetail(id) {
     ${dupHtml}
     <div class="sig-main"><span class="sig-pair sig-pair-lg">${pairHtml(sig.pair)}</span><span class="dir ${dirCls}">${esc(sig.direction)}</span><span class="spacer"></span>${lockNote ? `<span class="det-lock-note">${lockNote}</span>` : ''}</div>
     ${rowsHtml}
+    ${copyHtml}
     ${actions.length ? `<div class="detail-actions">${actions.join('')}</div>` : ''}`);
   const closeBtn2 = $('#ov-close2');
   if (closeBtn2) closeBtn2.onclick = closeOverlay;

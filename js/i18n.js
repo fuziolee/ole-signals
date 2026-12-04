@@ -236,6 +236,9 @@ const STR = {
     cpOrderAutoLegs: 'SL/TP terpasang otomatis saat entry terisi.',
     // Ronde 103b: status pengiriman order (kolom order DB) + galat kirim.
     cpOrderId: 'Order ID',
+    cpOrderSlId: 'ID Order SL',
+    cpOrderTpId: 'ID Order TP',
+    cpFilledQty: 'Qty terisi',
     cpLiqPrice: 'Harga likuidasi',
     cpOrderSending: 'Mengirim order...',
     cpOrderSent: 'Order terkirim - menunggu entry',
@@ -1126,6 +1129,9 @@ const STR = {
     cpOrderAutoLegs: 'SL/TP are placed automatically when the entry fills.',
     // Ronde 103b: status pengiriman order (kolom order DB) + galat kirim.
     cpOrderId: 'Order ID',
+    cpOrderSlId: 'SL Order ID',
+    cpOrderTpId: 'TP Order ID',
+    cpFilledQty: 'Filled qty',
     cpLiqPrice: 'Liquidation price',
     cpOrderSending: 'Sending order...',
     cpOrderSent: 'Order sent - waiting for entry',

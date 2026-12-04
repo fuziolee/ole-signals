@@ -50,6 +50,20 @@ export function decimalsForPair(pair, registryRow) {
   return fallback[pair] ?? 2;
 }
 
+// Desimal dari nilai step/tick (cermin _shared/binance-orders.ts
+// decimalsOf, R103b-fix4): 0.0001 -> 4, 0.1 -> 1, 1 -> 0. Dipakai
+// format qty terisi (R103b-fix7 D5); JANGAN hitung desimal dari
+// step dengan cara lain di tempat lain.
+export function decimalsOf(step) {
+  const s = String(step);
+  if (s.includes('e') || s.includes('E')) {
+    const [mant, exp] = s.split(/[eE]/);
+    const mDec = (mant.split('.')[1] || '').length;
+    return Math.max(0, mDec - Number(exp));
+  }
+  return (s.split('.')[1] || '').length;
+}
+
 // Ukuran 1 poin dalam harga absolut, dari harga acuan (entry sinyal).
 export function cryptoPointSize(price) {
   const p = Number(price);
