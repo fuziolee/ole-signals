@@ -42,11 +42,13 @@
 import { createClient } from "jsr:@supabase/supabase-js@2";
 import {
   BinanceClient,
+  cancelCloseLeg,
   cancelEntryOrder,
   cancelOrdersForEndedSignals,
   fetchAlgoFill,
   fetchEntryState,
   formatSyncSummary,
+  mapBinanceCode,
   performReplaceCopyOrders,
   placeMissingCloseLegs,
   type BinanceError,
@@ -120,6 +122,7 @@ Deno.serve(async (req) => {
     updated: 0,
     cancelled: 0,
     closed: 0,
+    legs_cleaned: 0,
     revoked_cancelled: 0,
     replaced: 0,
     replace_blocked: 0,
@@ -239,10 +242,40 @@ Deno.serve(async (req) => {
     // (4) Salinan 'revoked' (Q3): batalkan paket bila entry masih NEW.
     if (row.status === "revoked") {
       if (!row.binance_order_id) continue;
-      if (row.order_status === "filled" || row.order_status === "tp_hit" || row.order_status === "sl_hit") {
+      // R103b-fix7 (D6): getClient dipanggil SEBELUM cek lewati,
+      // supaya klien tersedia untuk penanganan tp_hit/sl_hit di bawah.
+      const client = await getClient(row.follower_id);
+      if (row.order_status === "tp_hit" || row.order_status === "sl_hit") {
+        // Posisi sudah tertutup; batalkan kaki lawan dari ID tersimpan
+        // (tanpa fetch baru; status tersimpan menyatakan kaki mana
+        // yang terisi). ID lawan di-null-kan hanya bila batal sukses
+        // atau -2011; gagal kode lain dicatat, ID dipertahankan.
+        if (!client) {
+          result.skipped_disconnected++;
+          continue;
+        }
+        try {
+          const oppositeId = row.order_status === "sl_hit"
+            ? row.binance_tp_order_id
+            : row.binance_sl_order_id;
+          if (oppositeId) {
+            await cancelCloseLeg(client, Number(oppositeId));
+            result.legs_cleaned++;
+            await updateCopy(row.id, {
+              order_status: row.order_status,
+              ...(row.order_status === "sl_hit"
+                ? { binance_tp_order_id: null }
+                : { binance_sl_order_id: null }),
+            });
+          }
+        } catch (e) {
+          result.errors.push(row.id + ": " + (e as Error).message);
+        }
         continue;
       }
-      const client = await getClient(row.follower_id);
+      if (row.order_status === "filled") {
+        continue;
+      }
       if (!client) {
         result.skipped_disconnected++;
         continue;
@@ -665,6 +698,34 @@ Deno.serve(async (req) => {
         if (tpId) {
           tpHit = await fetchAlgoFill(client, sig.pair, tpId);
         }
+        // R103b-fix7 (D6): posisi tertutup lewat satu kaki (state
+        // live dari fetchAlgoFill); batalkan kaki lawan SEBELUM patch
+        // akhir, supaya tidak yatim. ID lawan di-null-kan hanya bila
+        // batal sukses atau -2011; gagal kode lain -> ID dipertahankan
+        // + order_error, retry lewat backstop settle.
+        let oppositeCancelled = false;
+        let oppositeError: string | null = null;
+        if (slHit && tpId) {
+          try {
+            await cancelCloseLeg(client, tpId);
+            oppositeCancelled = true;
+            result.legs_cleaned++;
+          } catch (e) {
+            const err = e as BinanceError;
+            oppositeError = err.code !== undefined ? mapBinanceCode(err.code, err.message) : "network";
+            result.errors.push(row.id + ": " + oppositeError);
+          }
+        } else if (tpHit && slId) {
+          try {
+            await cancelCloseLeg(client, slId);
+            oppositeCancelled = true;
+            result.legs_cleaned++;
+          } catch (e) {
+            const err = e as BinanceError;
+            oppositeError = err.code !== undefined ? mapBinanceCode(err.code, err.message) : "network";
+            result.errors.push(row.id + ": " + oppositeError);
+          }
+        }
         const patch: Record<string, unknown> = {
           order_status: slHit ? "sl_hit" : tpHit ? "tp_hit" : "filled",
           binance_filled_qty: entry.executedQty,
@@ -674,6 +735,9 @@ Deno.serve(async (req) => {
             binance_tp_order_id: legs.tpOrderId == null ? null : String(legs.tpOrderId),
             ...(legs.error ? { order_error: legs.error } : { order_error: null }),
           } : {}),
+          ...(slHit && oppositeCancelled ? { binance_tp_order_id: null } : {}),
+          ...(tpHit && oppositeCancelled ? { binance_sl_order_id: null } : {}),
+          ...(oppositeError ? { order_error: oppositeError } : {}),
         };
         try {
           const risks = await client.getPositionRisk(sig.pair);
@@ -739,6 +803,7 @@ Deno.serve(async (req) => {
       });
       result.cancelled += outs.filter((o) => o.action === "cancelled" || o.action === "adjusted").length;
       result.closed += outs.filter((o) => o.action === "closed").length;
+      result.legs_cleaned += outs.filter((o) => o.action === "cleaned").length;
       for (const o of outs) {
         if (o.action === "failed") result.errors.push(o.copyId + ": " + (o.detail ?? "cancel gagal"));
       }
