@@ -5,7 +5,7 @@
 //
 // Ronde 99 (migrasi Q1): forex DIHAPUS - tidak ada lagi lot, ukuran
 // kontrak, konversi quote, atau pips. Ukuran posisi dalam USDT (notional),
-// leverage manual, margin isolated dikunci, risiko = notional x jarak
+// leverage manual, margin cross, risiko = notional x jarak
 // entry-SL / entry. Jarak minimum pending dinyatakan dalam POIN
 // (1 poin = 0,00275% harga pair; minimum 20 poin).
 //
@@ -93,22 +93,41 @@ export function calcCryptoRisk({ entry, sl, notional, refBalanceUsd }) {
   return { riskUsd, riskPct };
 }
 
-// Margin isolated = notional / leverage.
+// Margin (initial margin) = notional / leverage. Sama di cross dan
+// isolated: margin awal yang dikunci saat buka posisi.
 export function calcCryptoMargin(notional, leverage) {
   if (!(notional > 0) || !(leverage > 0)) return null;
   return notional / leverage;
 }
 
-// Estimasi harga likuidasi (rumus Binance, DENGAN maintenance
-// margin MAINT_MARGIN - label "estimasi" wajib tampil di form;
-// nilai resmi dari Binance baru ada setelah posisi terbuka, Q7).
-// LONG: entry x (1 - 1/lev + m); SHORT: entry x (1 + 1/lev - m).
-// null bila input tidak valid.
-export function calcLiquidationEstimate(direction, entry, leverage) {
+// Estimasi harga likuidasi CROSS Binance (satu posisi, tanpa posisi
+// lain). Rumus resmi Binance (FAQ "How to Calculate Liquidation
+// Price", one-way mode):
+//   LP = (WB - TMM1 + UPNL1 + cumB - Side x Q x E) / (Q x MMR - Side x Q)
+// Dengan TMM1 = UPNL1 = cumB = 0 dan MMR = MAINT_MARGIN:
+//   LONG:  (Q x E - WB) / (Q x (1 - m))  = E x (N - WB) / (N x (1 - m))
+//   SHORT: (Q x E + WB) / (Q x (1 + m))  = E x (N + WB) / (N x (1 + m))
+// Q = qty koin, E = entry, WB = wallet balance (totalWalletBalance
+// Binance), N = notional = Q x E, m = 0,004 (tier pertama).
+// null bila input tak valid, WB tak diketahui, atau LP long <= 0
+// (WB >= notional: posisi takkan terlikuidasi oleh gerakan harga).
+// Batasan: MMR tier lebih tinggi lebih besar (estimasi memakai 0,004);
+// posisi lain tidak dimodelkan; saldo adalah snapshot. Angka resmi
+// Binance baru ada sesudah posisi terbuka (positionRisk).
+// Guard leverage (lev < 1/(slFrac + m)) TETAP berlaku sebagai batas
+// konservatif: di cross likuidasi lebih jauh daripada isolated bila
+// WB > margin awal (lihat plan fix11 §1.1).
+export function calcCrossLiquidationEstimate(direction, entry, qty, walletBalance) {
   if (!Number.isFinite(entry) || !(entry > 0)) return null;
-  if (!Number.isFinite(leverage) || !(leverage > 0)) return null;
-  if (direction === 'BUY') return entry * (1 - 1 / leverage + MAINT_MARGIN);
-  if (direction === 'SELL') return entry * (1 + 1 / leverage - MAINT_MARGIN);
+  if (!Number.isFinite(qty) || !(qty > 0)) return null;
+  if (!Number.isFinite(walletBalance) || !(walletBalance >= 0)) return null;
+  if (direction === 'BUY') {
+    const lp = (qty * entry - walletBalance) / (qty * (1 - MAINT_MARGIN));
+    return lp > 0 ? lp : null;
+  }
+  if (direction === 'SELL') {
+    return (qty * entry + walletBalance) / (qty * (1 + MAINT_MARGIN));
+  }
   return null;
 }
 
@@ -128,13 +147,16 @@ export function calcCryptoLeverageGuard({ entry, sl, leverage }) {
 // Validasi client meniru aturan server (sql/45 7c2 + sql/46 guard 7c).
 // Kembalikan kode error pertama yang kena, atau null bila lolos. Server
 // tetap memeriksa ulang semuanya. Urutan cermin server: pair -> invalid
-// -> invalid-order -> rr -> risk -> minnotional -> leverage -> maxleverage
-// -> entrytype -> distance. Kode baru R99: minnotional, leverage,
-// entrytype. Kode baru R102: maxleverage (param maxLeverage = registry
-// crypto_pairs.max_leverage, tier pertama leverageBracket; null = belum
-// diketahui -> lolos, fail-open; guard likuidasi tetap jalan).
+// -> invalid-order -> rr -> risk -> minnotional -> leverage -> brackets
+// -> maxleverage -> entrytype -> distance. Kode baru R99: minnotional,
+// leverage, entrytype. Kode baru R102: maxleverage (param maxLeverage =
+// registry crypto_pairs.max_leverage, tier pertama leverageBracket;
+// null = belum diketahui -> lolos, fail-open; guard likuidasi tetap
+// jalan). Kode baru R103b-fix10: brackets (tier Binance untuk notional
+// tidak bisa ditentukan -> fail-closed; param leverageBrackets +
+// bracketsUpdatedAt).
 // R102-fix: guard 'leverage' memakai MAINT_MARGIN (1/(slFrac + m)).
-export function validateCryptoSignal({ pair, direction, entry, sl, tp, notional, leverage, entryType, refBalanceUsd, prices, maxLeverage }) {
+export function validateCryptoSignal({ pair, direction, entry, sl, tp, notional, leverage, entryType, refBalanceUsd, prices, maxLeverage, leverageBrackets, bracketsUpdatedAt }) {
   if (!CRYPTO_PAIRS.includes(pair)) return 'pair';
   if (direction !== 'BUY' && direction !== 'SELL') return 'invalid';
   if (![entry, sl, tp].every((v) => typeof v === 'number' && Number.isFinite(v) && v > 0)) {
@@ -166,7 +188,14 @@ export function validateCryptoSignal({ pair, direction, entry, sl, tp, notional,
   // R102: maks leverage Binance pair itu (perintah user 2026-12-01
   // 07:48). Persis sesudah guard likuidasi, cermin server (sql/45
   // 7c2). null = registry belum terisi -> lolos (fail-open).
-  if (Number.isFinite(maxLeverage) && leverage > maxLeverage) return 'maxleverage';
+  // R103b-fix10: SEBELUM cek maks, tier Binance untuk notional sinyal
+  // harus bisa ditentukan: tidak bisa -> 'brackets' (FAIL-CLOSED).
+  // Bila tier diketahui, cap = min(tierMax, maxLeverage bila finite).
+  const tierMax = isBracketsFresh(bracketsUpdatedAt)
+    ? maxLeverageForNotional(leverageBrackets, notional)
+    : null;
+  if (tierMax === null) return 'brackets';
+  if (leverage > (Number.isFinite(maxLeverage) ? Math.min(tierMax, maxLeverage) : tierMax)) return 'maxleverage';
   // Jenis entry vs sisi (Q7 + keputusan 2026-11-30 20:31 WIB): trader
   // MEMILIH Stop/Limit; server menolak sisi yang salah. Tanpa harga live,
   // fail-closed 'invalid' (server juga menolak tanpa harga).
@@ -215,7 +244,13 @@ export function calcEffectiveNotional(notional, entry, stepSize) {
 // riskCapUsd, riskCapRatio } - errors berisi kode ('invalid' | 'risk' |
 // 'minnotional' | 'leverage' | 'maxleverage') dalam urutan server;
 // riskCapRatio = risiko / batas 1% (1,0 = tepat di batas).
-export function validateCopySignal({ entry, stopLoss, notional, leverage, refBalanceUsd, stepSize, minNotional, maxLeverage }) {
+// R103b-fix10: param leverageBrackets + bracketsUpdatedAt (tabel tier
+// Binance dari crypto_pairs). Cap leverage = min(maks tier untuk
+// notional EFEKTIF, maxLeverage registry). Bila tier tidak bisa
+// ditentukan (bracket kosong/basi/rusak) -> kode 'brackets'
+// (FAIL-CLOSED, bukan fail-open ke maks registry). Return tambah
+// tierMaxLeverage (int | null) untuk hint + atribut max di dialog.
+export function validateCopySignal({ entry, stopLoss, notional, leverage, refBalanceUsd, stepSize, minNotional, maxLeverage, leverageBrackets, bracketsUpdatedAt }) {
   const errors = [];
   const pushOnce = (code) => { if (!errors.includes(code)) errors.push(code); };
   const eff = calcEffectiveNotional(notional, entry, stepSize);
@@ -242,7 +277,19 @@ export function validateCopySignal({ entry, stopLoss, notional, leverage, refBal
   if (pricesOk && typeof leverage === 'number' && Number.isFinite(leverage) && Number.isInteger(leverage) && leverage >= 1) {
     if (!calcCryptoLeverageGuard({ entry, sl: stopLoss, leverage }).ok) pushOnce('leverage');
   }
-  if (Number.isFinite(maxLeverage) && typeof leverage === 'number' && Number.isFinite(leverage) && leverage > maxLeverage) pushOnce('maxleverage');
+  // R103b-fix10: tier Binance untuk notional EFEKTIF (yang benar-benar
+  // dikirim). Tier tidak bisa ditentukan -> 'brackets' (fail-closed).
+  const tierMax = (eff !== null && pricesOk)
+    ? (isBracketsFresh(bracketsUpdatedAt) ? maxLeverageForNotional(leverageBrackets, eff) : null)
+    : null;
+  if (eff !== null && pricesOk && typeof leverage === 'number' && Number.isFinite(leverage) && Number.isInteger(leverage) && leverage >= 1) {
+    if (tierMax === null) {
+      pushOnce('brackets');
+    } else {
+      const cap = Number.isFinite(maxLeverage) ? Math.min(tierMax, maxLeverage) : tierMax;
+      if (leverage > cap) pushOnce('maxleverage');
+    }
+  }
   return {
     ok: errors.length === 0,
     errors,
@@ -250,5 +297,56 @@ export function validateCopySignal({ entry, stopLoss, notional, leverage, refBal
     riskUsd,
     riskCapUsd,
     riskCapRatio: (riskUsd !== null && riskCapUsd !== null && riskCapUsd > 0) ? riskUsd / riskCapUsd : null,
+    tierMaxLeverage: tierMax,
   };
+}
+
+// ------------------------------------------------------- Ronde 103b-fix10 ------
+// Tabel tier leverage Binance (crypto_pairs.leverage_brackets).
+// Bracket berlaku bila notionalFloor <= notional < notionalCap
+// (arti field diverifikasi dari dok resmi Binance, lihat plan fix10 §1.2).
+
+// Data bracket dianggap basi sesudah 7 hari (keputusan plan fix10 §2.3:
+// tier jarang berubah; hourly refresh + 7 hari memberi tenggang bila
+// cron rusak sebelum dialog terkunci fail-closed).
+export const BRACKETS_STALE_MS = 7 * 24 * 3600 * 1000;
+
+// true bila updatedAt adalah tanggal valid dan umurnya <= 7 hari.
+// null / bukan tanggal / basi -> false (fail-closed).
+export function isBracketsFresh(updatedAt, nowMs = Date.now()) {
+  if (updatedAt === null || updatedAt === undefined) return false;
+  const t = Date.parse(updatedAt);
+  if (!Number.isFinite(t)) return false;
+  return nowMs - t <= BRACKETS_STALE_MS;
+}
+
+// Maks leverage yang diizinkan Binance untuk satu notional, dari tabel
+// tier. Kembalikan int, atau null bila: brackets bukan array tak kosong,
+// ada baris tak valid, tidak urut/kontigu (floor pertama harus 0, tiap
+// floor == cap sebelumnya), leverage naik seiring bracket, atau notional
+// di luar semua bracket (>= cap terakhir). SATU sumber kebenaran lookup;
+// dipakai validator + paint dialog + paint form posting.
+export function maxLeverageForNotional(brackets, notional) {
+  if (!Array.isArray(brackets) || brackets.length === 0) return null;
+  if (typeof notional !== 'number' || !Number.isFinite(notional) || notional < 0) return null;
+  const rows = [];
+  for (const b of brackets) {
+    if (!b || typeof b !== 'object') return null;
+    const lev = Number(b.initialLeverage);
+    const floor = Number(b.notionalFloor);
+    const cap = Number(b.notionalCap);
+    if (!Number.isInteger(lev) || lev < 1 || lev > 1000) return null;
+    if (!Number.isFinite(floor) || floor < 0) return null;
+    if (!Number.isFinite(cap) || cap <= floor) return null;
+    rows.push({ lev, floor, cap });
+  }
+  rows.sort((a, b) => a.floor - b.floor);
+  if (rows[0].floor !== 0) return null;
+  for (let i = 1; i < rows.length; i++) {
+    if (rows[i].floor !== rows[i - 1].cap || rows[i].lev > rows[i - 1].lev) return null;
+  }
+  for (const r of rows) {
+    if (notional >= r.floor && notional < r.cap) return r.lev;
+  }
+  return null;
 }

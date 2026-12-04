@@ -7,7 +7,7 @@ import { supabase } from './supabase.js';
 import { SUPABASE_URL } from './config.js';
 import { t, setLang, getLang } from './i18n.js';
 import { levelName, levelRef, nextLevelRef, downLevelRef, PAY_GATE_LEVEL, START_BALANCE_USD } from './levels.js';
-import { CRYPTO_PAIRS, calcRr, calcCryptoRisk, calcCryptoMargin, calcLiquidationEstimate, calcCryptoLeverageGuard, cryptoPendingDistancePoints, validateCryptoSignal, validateCopySignal, COPY_REF_MIN, COPY_REF_MAX, COPY_REF_DEFAULT, decimalsForPair, decimalsOf, CRYPTO_MIN_NOTIONAL, MIN_PENDING_POINTS } from './risk.js';
+import { CRYPTO_PAIRS, calcRr, calcCryptoRisk, calcCryptoMargin, calcCrossLiquidationEstimate, calcCryptoLeverageGuard, cryptoPendingDistancePoints, validateCryptoSignal, validateCopySignal, COPY_REF_MIN, COPY_REF_MAX, COPY_REF_DEFAULT, decimalsForPair, decimalsOf, CRYPTO_MIN_NOTIONAL, MIN_PENDING_POINTS, isBracketsFresh, maxLeverageForNotional } from './risk.js';
 import { computeStats, rankedTraders, pointSize, pointsPnl } from './stats.js';
 import * as api from './api.js';
 
@@ -77,6 +77,8 @@ const S = {
   trader: null, // baris traders + trader_progress (null bila belum ada)
   prices: new Map(),
   cryptoPairs: [], // R99: registry pair Binance (crypto_pairs), dimuat sekali saat boot
+  binanceWalletBalance: null, // R103b-fix11: totalWalletBalance Binance pemanggil (estimasi likuidasi cross; null = tak diketahui)
+  binanceWalletBalanceAt: 0, // R103b-fix11: stempel ms pengambilan saldo (cache 5 menit)
   prevPrices: new Map(), // R37b: harga SEBELUM gerakan terakhir per pair (sticky; pembanding panah ticker; kosong = tanpa panah)
   view: 'home',
   officeTab: 'ALL',
@@ -2431,6 +2433,9 @@ function sendErrorMessage(res) {
     signature: 'cpErrSendSignature', rate_limit: 'cpErrSendRateLimit',
     invalid_order: 'cpErrSendInvalidOrder', params_not_read: 'cpErrSendParamsNotRead',
     precision: 'cpErrSendPrecision', algo_order_required: 'cpErrSendAlgoRequired',
+    leverage_rejected: 'cpErrSendLeverageRejected',
+    margin_type_blocked: 'cpErrSendMarginTypeBlocked',
+    margin_type_rejected: 'cpErrSendMarginTypeRejected',
   };
   if (res.code && map[res.code]) return t(map[res.code]);
   return t('binErrUnknown');
@@ -2519,6 +2524,9 @@ async function openCopyForm(sig, o) {
   const stepSize = Number(reg.step_size) || null;
   const minNotional = Number(reg.min_notional) || CRYPTO_MIN_NOTIONAL[sig.pair] || null;
   const maxLev = Number(reg.max_leverage) || null;
+  // R103b-fix10: tabel tier leverage Binance + stempel refresh pair ini.
+  const brackets = Array.isArray(reg.leverage_brackets) ? reg.leverage_brackets : null;
+  const bracketsUpdatedAt = reg.brackets_updated_at || null;
   const refDefault = o.refDefault;
   const notionalDefault = o.notionalDefault;
   const levDefault = o.levDefault;
@@ -2527,13 +2535,21 @@ async function openCopyForm(sig, o) {
   openOverlay(`<div class="overlay-head"><h2>${esc(t(o.titleKey))}</h2><span class="spacer"></span><button class="btn" id="ov-close2" type="button">${esc(t('close'))}</button></div>`
     + `<div class="cp-sig"><span class="p mono">${esc(sig.pair)}</span> <span class="dir ${sig.direction === 'BUY' ? 'buy' : 'sell'}" style="font-size:11px;padding:3px 9px">${esc(sig.direction)}</span><span style="color:var(--muted)">Entry ${esc(fmtNum(entry, d))} · SL ${esc(fmtNum(sl, d))} · TP ${esc(fmtNum(Number(sig.take_profit), d))}</span></div>`
     + `<div class="cp-grid"><div class="field"><label for="cp-notional">${esc(t('cpNotional'))}</label><input id="cp-notional" type="number" min="0" step="any" inputmode="decimal" value="${esc(String(notionalDefault))}"></div>`
-    + `<div class="field"><label for="cp-leverage">${esc(t('cpLeverage'))}</label><input id="cp-leverage" type="number" min="1" step="1" inputmode="numeric" value="${esc(String(levDefault))}"></div></div>`
+    + `<div class="field"><label for="cp-leverage">${esc(t('cpLeverage'))}</label><input id="cp-leverage" type="number" min="1" step="1" inputmode="numeric" value="${esc(String(levDefault))}"><div class="cp-hint" id="cp-tierhint"></div></div></div>`
     + `<div class="field"><label for="cp-ref">${esc(t('cpRefBalance'))}</label><input id="cp-ref" type="number" min="${COPY_REF_MIN}" max="${COPY_REF_MAX}" step="any" inputmode="decimal" value="${esc(String(refDefault))}"><div class="cp-hint">${esc(t('cpRefHint'))}</div></div>`
     + `<div class="sf-calc"><div class="sf-riskbox"><div class="sf-risk-top"><span>${esc(t('cpRisk'))}</span><b class="num" id="cp-riskval">\u2014</b></div><div class="sf-riskbar"><div id="cp-riskfill"></div></div><div class="sf-riskcap" id="cp-riskcap"></div></div>`
-    + `<dl class="sf-stats"><div class="sf-stat"><dt>${esc(t('cpEffective'))}</dt><dd id="cp-eff">\u2014</dd></div><div class="sf-stat"><dt>${esc(t('cpMargin'))}</dt><dd id="cp-margin">\u2014</dd></div><div class="sf-stat"><dt>${esc(t('cpLiq'))}</dt><dd id="cp-liq">\u2014</dd></div></dl></div>`
+    + `<dl class="sf-stats"><div class="sf-stat"><dt>${esc(t('cpEffective'))}</dt><dd id="cp-eff">\u2014</dd></div><div class="sf-stat"><dt>${esc(t('cpMargin'))}</dt><dd id="cp-margin">\u2014</dd></div><div class="sf-stat"><dt>${esc(t('cpLiq'))}</dt><dd id="cp-liq">\u2014</dd></div></dl><div class="cp-hint" id="cp-liqhint"></div></div>`
     + `<ul class="sf-errors" id="cp-errors"></ul><div class="cp-warn" id="cp-warn" hidden></div>`
     + `<div class="detail-actions"><button class="btn primary" id="cp-confirm" type="button">${esc(o.mode === 'edit' ? t('cpEditConfirm') : (connected ? t('cpConfirm') : t('cpConfirmManual')))}</button></div>`);
   $('#ov-close2').onclick = closeOverlay;
+  // R103b-fix11: saldo wallet Binance pemanggil untuk estimasi
+  // likuidasi CROSS (null = belum/tak diketahui -> liq "\u2014" + hint).
+  // Diambil sekali saat dialog dibuka; paint() ulang saat resolve.
+  let dialogWalletBalance = null;
+  api.getBinanceAccountBalance().then((b) => {
+    dialogWalletBalance = b ? b.totalWalletBalance : null;
+    if (document.getElementById('cp-liq')) paint(); // dialog mungkin sudah ditutup
+  });
   const readInputs = () => ({
     notional: parseFloat($('#cp-notional').value),
     leverage: parseInt($('#cp-leverage').value, 10),
@@ -2541,7 +2557,19 @@ async function openCopyForm(sig, o) {
   });
   const paint = () => {
     const inp = readInputs();
-    const v = validateCopySignal({ entry, stopLoss: sl, notional: inp.notional, leverage: inp.leverage, refBalanceUsd: inp.ref, stepSize, minNotional, maxLeverage: maxLev });
+    const v = validateCopySignal({ entry, stopLoss: sl, notional: inp.notional, leverage: inp.leverage, refBalanceUsd: inp.ref, stepSize, minNotional, maxLeverage: maxLev, leverageBrackets: brackets, bracketsUpdatedAt });
+    // R103b-fix10: cap leverage efektif (tier Binance untuk notional
+    // EFEKTIF) -> atribut max input + hint. Leverage yang terisi TIDAK
+    // diturunkan otomatis bila melebihi cap (submit diblokir pesan);
+    // menurunkan diam-diam mengubah margin + likuidasi pilihan user.
+    const capEff = v.tierMaxLeverage !== null
+      ? (Number.isFinite(maxLev) ? Math.min(v.tierMaxLeverage, maxLev) : v.tierMaxLeverage)
+      : null;
+    const levInput = $('#cp-leverage');
+    if (capEff !== null) levInput.max = String(capEff);
+    else levInput.removeAttribute('max');
+    const tierHint = $('#cp-tierhint');
+    if (tierHint) tierHint.textContent = capEff !== null ? t('cpTierHint', { max: capEff }) : '';
     const riskEl = $('#cp-riskval');
     const capEl = $('#cp-riskcap');
     const fillEl = $('#cp-riskfill');
@@ -2555,8 +2583,14 @@ async function openCopyForm(sig, o) {
     $('#cp-eff').textContent = v.effectiveNotional !== null ? fmtUsd(v.effectiveNotional) : '\u2014';
     const margin = (v.effectiveNotional !== null && Number.isInteger(inp.leverage) && inp.leverage >= 1) ? calcCryptoMargin(v.effectiveNotional, inp.leverage) : null;
     $('#cp-margin').textContent = margin !== null ? fmtUsd(margin) : '\u2014';
-    const liq = (Number.isInteger(inp.leverage) && inp.leverage >= 1) ? calcLiquidationEstimate(sig.direction, entry, inp.leverage) : null;
+    // R103b-fix11: likuidasi CROSS (butuh saldo wallet; qty = notional
+    // EFEKTIF / entry). Saldo tak diketahui -> "\u2014" + hint, JANGAN
+    // tampilkan angka isolated.
+    const qty = (v.effectiveNotional !== null && entry > 0) ? v.effectiveNotional / entry : null;
+    const liq = calcCrossLiquidationEstimate(sig.direction, entry, qty, dialogWalletBalance);
     $('#cp-liq').textContent = liq !== null ? fmtNum(liq, d) : '\u2014';
+    const liqHint = $('#cp-liqhint');
+    if (liqHint) liqHint.textContent = dialogWalletBalance === null ? t('cpLiqHint') : '';
     // Pesan galat: saldo acuan di luar rentang disebut spesifik; sisanya
     // memakai kode validator (urutan server).
     const msgs = [];
@@ -2568,7 +2602,8 @@ async function openCopyForm(sig, o) {
       else if (code === 'risk') msgs.push(t('cpErrRisk'));
       else if (code === 'minnotional') msgs.push(t('cpErrMinNotional'));
       else if (code === 'leverage') msgs.push(t('cpErrLeverage'));
-      else if (code === 'maxleverage') msgs.push(t('cpErrMaxLeverage') + (maxLev ? ` (${maxLev}x)` : ''));
+      else if (code === 'brackets') msgs.push(t('cpErrBrackets'));
+      else if (code === 'maxleverage') msgs.push(t('cpErrMaxLeverage') + (capEff !== null ? ` (${capEff}x)` : (maxLev ? ` (${maxLev}x)` : '')));
     }
     $('#cp-errors').innerHTML = msgs.map((m) => `<li>${esc(m)}</li>`).join('');
     const warnEl = $('#cp-warn');
@@ -2588,7 +2623,7 @@ async function openCopyForm(sig, o) {
   $('#cp-confirm').addEventListener('click', async () => {
     const btn = $('#cp-confirm');
     const inp = readInputs();
-    const v = validateCopySignal({ entry, stopLoss: sl, notional: inp.notional, leverage: inp.leverage, refBalanceUsd: inp.ref, stepSize, minNotional, maxLeverage: maxLev });
+    const v = validateCopySignal({ entry, stopLoss: sl, notional: inp.notional, leverage: inp.leverage, refBalanceUsd: inp.ref, stepSize, minNotional, maxLeverage: maxLev, leverageBrackets: brackets, bracketsUpdatedAt });
     if (!v.ok) { paint(); return; }
     btn.disabled = true;
     try {
@@ -5252,7 +5287,7 @@ function signalFormHtml(editing) {
     <div class="sf-pills">
       <span class="sf-pill">Level ${sfLevel} · <b>${esc(levelName(sfLevel, getLang()))}</b></span>
       <span class="sf-pill">${esc(t('sfRefLbl'))}: <b>${esc(fmtUsd(sfRef))}</b></span>
-      <span class="sf-pill">Margin: <b>ISOLATED</b></span>
+      <span class="sf-pill">Margin: <b>CROSS</b></span>
       <span class="sf-pill">${esc(t('sfTriggerLbl'))}: <b>Mark Price</b></span>
     </div>
     <div class="risk-note"><span>${t('formRisk')}</span></div>
@@ -5334,6 +5369,7 @@ function signalFormHtml(editing) {
           <div class="sf-stat"><dt>${esc(t('sfDistLbl'))}</dt><dd class="num" id="sf-stat-dist">\u2014</dd></div>
           <div class="sf-stat"><dt>${esc(t('sfStatusLbl'))}</dt><dd><span class="sf-badge sf-badge-pending">PENDING</span></dd></div>
         </dl>
+        <div class="sf-note" id="sf-liqhint"></div>
         <div class="sf-quota" id="sf-quota"></div>
         <div class="sf-note" id="sf-entrynote"></div>
         <div class="sf-rrnote" id="sf-rrnote"></div>
@@ -5416,7 +5452,17 @@ function collectFormErrors(v, ctx) {
     const guard = calcCryptoLeverageGuard({ entry: v.entry, sl: v.sl, leverage: v.leverage });
     if (!guard.ok) errors.push({ key: 'errLeverage', text: t('errLeverage') });
   }
-  if (Number.isInteger(v.leverage) && v.leverage >= 1 && ctx.maxLev !== null && v.leverage > ctx.maxLev) errors.push({ key: 'errMaxLeverage', text: t('errMaxLeverage', { pair: v.pair, max: ctx.maxLev }) });
+  if (Number.isInteger(v.leverage) && v.leverage >= 1 && finPos(v.notional)) {
+    // R103b-fix10: tier Binance untuk notional ini harus bisa
+    // ditentukan (fail-closed); bila bisa, cap = min(tier, registry).
+    const tierMax = isBracketsFresh(ctx.bracketsUpdatedAt) ? maxLeverageForNotional(ctx.brackets, v.notional) : null;
+    if (tierMax === null) {
+      errors.push({ key: 'errBrackets', text: t('errBrackets') });
+    } else {
+      const cap = Number.isFinite(ctx.maxLev) ? Math.min(tierMax, ctx.maxLev) : tierMax;
+      if (v.leverage > cap) errors.push({ key: 'errMaxLeverage', text: t('errMaxLeverage', { pair: v.pair, max: cap }) });
+    }
+  }
   if (ctx.mark === null) errors.push({ key: 'sfErrNoPrice', text: t('sfErrNoPrice') });
   if (ctx.mark !== null && finPos(v.entry)) {
     const sideOk = v.entryType === 'limit'
@@ -5451,10 +5497,13 @@ function refreshRiskBox() {
   const full = nExcl >= 2;
   const maxLev = registryRow(v.pair)?.max_leverage ?? null;
   const minNotional = CRYPTO_MIN_NOTIONAL[v.pair] ?? 5;
+  // R103b-fix10: tabel tier leverage Binance + stempel refresh pair ini.
+  const brackets = registryRow(v.pair)?.leverage_brackets ?? null;
+  const bracketsUpdatedAt = registryRow(v.pair)?.brackets_updated_at ?? null;
   // S.prices adalah Map<pair, mark> (angka), bukan objek {mark}.
   const rawMark = S.prices.get(v.pair);
   const mark = (typeof rawMark === 'number' && rawMark > 0) ? rawMark : null;
-  const ctx = { refBalance, maxLev, minNotional, mark };
+  const ctx = { refBalance, maxLev, minNotional, mark, brackets, bracketsUpdatedAt };
   const dec = decimalsForPair(v.pair, registryRow(v.pair));
   const fmtPrice = (x) => fmtNum(x, dec);
   // Harga terakhir (live mark) + hint min notional / maks leverage.
@@ -5462,16 +5511,27 @@ function refreshRiskBox() {
   if (lp) lp.textContent = mark !== null ? fmtPrice(mark) : '\u2014';
   const mnh = $('#sf-minnotional-hint');
   if (mnh) mnh.textContent = t('formNotionalHint', { min: minNotional });
+  // R103b-fix10: cap leverage efektif = min(tier Binance untuk
+  // notional ini, maks registry, guard likuidasi). Hint menampilkan
+  // cap efektif; bila tier tidak bisa ditentukan, hint dikosongkan
+  // dan error 'brackets' (collectFormErrors) yang memblokir submit.
+  const tierMax = isBracketsFresh(bracketsUpdatedAt) ? maxLeverageForNotional(brackets, v.notional) : null;
+  const guardMax = (Number.isFinite(v.entry) && Number.isFinite(v.sl) && v.sl !== v.entry)
+    ? calcCryptoLeverageGuard({ entry: v.entry, sl: v.sl, leverage: 1 }).maxLeverage : null;
+  const guardCap = Number.isFinite(guardMax) ? Math.ceil(guardMax) - 1 : null;
+  const capEff = tierMax !== null
+    ? Math.min(tierMax, Number.isFinite(maxLev) ? maxLev : tierMax, Number.isFinite(guardCap) && guardCap >= 1 ? guardCap : tierMax)
+    : null;
   const mlh = $('#sf-maxlev-hint');
-  if (mlh) mlh.textContent = Number.isFinite(maxLev) ? t('binLevHint', { max: maxLev, pair: v.pair }) : '';
+  if (mlh) mlh.textContent = capEff !== null ? t('binLevHint', { max: capEff, pair: v.pair }) : '';
   // Slider + input angka leverage: batas live per pair (fix11).
   const range = $('#sf-levrange');
   if (range) {
-    range.max = String(maxLev ?? 50);
+    range.max = String(capEff ?? maxLev ?? 50);
     if (Number.isInteger(v.leverage) && v.leverage >= 1) range.value = String(v.leverage);
   }
   const levIn = $('#sf-leverage');
-  if (levIn) levIn.max = String(maxLev ?? 125);
+  if (levIn) levIn.max = String(capEff ?? maxLev ?? 125);
   // Chip USDT + chip leverage: tekan yang cocok dengan nilai saat ini.
   document.querySelectorAll('#sig-form [data-sf-usdt]').forEach((b) => {
     b.setAttribute('aria-pressed', String(Number.isFinite(v.notional) && Number(b.dataset.sfUsdt) === v.notional));
@@ -5512,7 +5572,13 @@ function refreshRiskBox() {
     : null;
   const margin = calcCryptoMargin(v.notional, v.leverage);
   const profit = (risk && rr !== null && Number.isFinite(rr)) ? risk.riskUsd * rr : null;
-  const liq = calcLiquidationEstimate(v.direction, v.entry, v.leverage);
+  // R103b-fix11: likuidasi CROSS (butuh saldo wallet; qty = notional
+  // / entry). Saldo tak diketahui -> "\u2014" + hint, JANGAN tampilkan
+  // angka isolated.
+  const liqQty = (Number.isFinite(v.notional) && v.notional > 0 && Number.isFinite(v.entry) && v.entry > 0) ? v.notional / v.entry : null;
+  const liq = calcCrossLiquidationEstimate(v.direction, v.entry, liqQty, S.binanceWalletBalance);
+  const liqHintEl = $('#sf-liqhint');
+  if (liqHintEl) liqHintEl.textContent = S.binanceWalletBalance === null ? t('sfLiqHint') : '';
   const set = (id, val, color) => {
     const n = $(id);
     if (!n) return;
@@ -5580,7 +5646,31 @@ function refreshRiskBox() {
   }
 }
 
+// R103b-fix11: ambil saldo wallet Binance pemanggil untuk estimasi
+// likuidasi CROSS (cache 5 menit + dedup request berjalan). Gagal
+// -> null (tampilan "\u2014" + hint). Dipanggil sekali saat form posting
+// dibuka; refreshRiskBox() ulang saat resolve bila form masih tampil.
+const BINANCE_BALANCE_TTL_MS = 5 * 60 * 1000;
+let binanceBalancePromise = null;
+function ensureBinanceBalance() {
+  const now = Date.now();
+  if (S.binanceWalletBalance !== null && now - S.binanceWalletBalanceAt < BINANCE_BALANCE_TTL_MS) {
+    return Promise.resolve(S.binanceWalletBalance);
+  }
+  if (binanceBalancePromise) return binanceBalancePromise;
+  binanceBalancePromise = api.getBinanceAccountBalance().then((b) => {
+    binanceBalancePromise = null;
+    S.binanceWalletBalance = b ? b.totalWalletBalance : null;
+    S.binanceWalletBalanceAt = Date.now();
+    if (document.getElementById('sf-stat-liq')) refreshRiskBox();
+    return S.binanceWalletBalance;
+  });
+  return binanceBalancePromise;
+}
+
 function bindSignalForm(editing) {
+  // R103b-fix11: saldo untuk estimasi likuidasi cross.
+  ensureBinanceBalance();
   const buyBtn = $('#sf-buy');
   const sellBtn = $('#sf-sell');
   const guideLink = $('#sf-guide-link');
@@ -5652,13 +5742,13 @@ function bindSignalForm(editing) {
     // Ronde 35: validasi client memakai saldo acuan level (server yang memutuskan).
     const prog = progressOf(S.trader);
     const refBalance = prog && Number(prog.level_ref_balance) > 0 ? Number(prog.level_ref_balance) : START_BALANCE_USD;
-    const code = validateCryptoSignal({ ...v, refBalanceUsd: refBalance, prices: S.prices, maxLeverage: registryRow(v.pair)?.max_leverage ?? null });
+    const code = validateCryptoSignal({ ...v, refBalanceUsd: refBalance, prices: S.prices, maxLeverage: registryRow(v.pair)?.max_leverage ?? null, leverageBrackets: registryRow(v.pair)?.leverage_brackets ?? null, bracketsUpdatedAt: registryRow(v.pair)?.brackets_updated_at ?? null });
     // Ronde 59: kode yang sudah ditampilkan di rail Hitungan langsung
     // (#sf-errors) JANGAN diulang di #sf-err: kalimat yang sama dua
     // kali berurutan adalah cacat (prinsip tanpa-teks-berulang, R57).
     // refreshRiskBox() dipanggil ulang supaya pesannya sinkron dengan
     // harga terbaru.
-    if (code === 'invalid-order' || code === 'rr' || code === 'risk' || code === 'distance' || code === 'minnotional' || code === 'leverage' || code === 'maxleverage' || code === 'entrytype') {
+    if (code === 'invalid-order' || code === 'rr' || code === 'risk' || code === 'distance' || code === 'minnotional' || code === 'leverage' || code === 'maxleverage' || code === 'brackets' || code === 'entrytype') {
       refreshRiskBox();
       return;
     }

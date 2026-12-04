@@ -625,7 +625,7 @@ export async function getCryptoPrices() {
 export async function getCryptoPairs() {
   const { data, error } = await supabase
     .from('crypto_pairs')
-    .select('symbol, price_precision, tick_size, step_size, min_notional, max_leverage, active')
+    .select('symbol, price_precision, tick_size, step_size, min_notional, max_leverage, leverage_brackets, brackets_updated_at, active')
     .eq('active', true)
     .order('symbol', { ascending: true });
   if (error) throw error;
@@ -678,4 +678,23 @@ export async function disconnectBinance() {
   const { data, error } = await supabase.rpc('disconnect_binance');
   if (error) throw error;
   return data;
+}
+
+// R103b-fix11: saldo akun Binance MILIK pemanggil (untuk estimasi
+// likuidasi cross di form + dialog Salin). Edge Function
+// binance-account membaca key pemanggil sendiri (JWT) dan hanya
+// mengembalikan dua saldo - tidak ada secret. Gagal apa pun
+// (belum terhubung / jaringan / Binance galat) -> null, bukan
+// throw, supaya UI menampilkan "\u2014" + hint, bukan crash.
+export async function getBinanceAccountBalance() {
+  try {
+    const { data, error } = await supabase.functions.invoke('binance-account', { body: {} });
+    if (error || !data || data.ok !== true) return null;
+    const wb = Number(data.totalWalletBalance);
+    const av = Number(data.availableBalance);
+    if (!Number.isFinite(wb) || wb < 0) return null;
+    return { totalWalletBalance: wb, availableBalance: Number.isFinite(av) && av >= 0 ? av : null };
+  } catch {
+    return null;
+  }
 }
