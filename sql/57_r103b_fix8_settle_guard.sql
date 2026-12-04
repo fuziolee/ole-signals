@@ -1,0 +1,336 @@
+-- ============================================================================
+-- OLE Signals - sql/57_r103b_fix8_settle_guard.sql
+-- Ronde R103b-fix13, butir 4B (fix8-B): guard kontradiksi settle.
+--
+-- Dua perubahan pada settle_signals() (badan fungsi disalin dari
+-- sql/43 baris 1316-1586; selain dua blok bertanda R103b-fix13 di
+-- bawah, isi fungsi IDENTIK dengan sql/43):
+--   1. Fill salinan paling awal (tp_hit/sl_hit, ORDER BY filled_at
+--      ASC) mengalahkan sampel harga saat menentukan WIN/LOSS sinyal
+--      (kasus V4-1). Guard hanya menimpa ARAH, bukan memicu tutup.
+--   2. Salinan TANPA order Binance (binance_order_id NULL) tidak
+--      boleh settle sebagai WIN/LOSS hasil trading: ditandai closed +
+--      failed + order_error 'never_sent' (order_error lama yang nyata
+--      dipertahankan). Sinyal tetap settle dari harga.
+--
+-- TIDAK BERUBAH: rumus profit/R/poin, notifikasi, recalc level,
+-- aktivasi, kedaluwarsa, grant (HANYA service_role, ditegaskan ulang
+-- di bawah seperti sql/43). Indeks copies(signal_id) sudah ada
+-- (sql/01:244, copies_signal_idx); tidak ada indeks baru.
+-- Opsi C DIBATALKAN user (tidak ada di file ini). sql/55 = R103c.
+-- ============================================================================
+
+create or replace function public.settle_signals()
+returns jsonb
+language plpgsql
+security definer
+set search_path = public
+as $func$
+declare
+  v_now timestamptz := now();
+  v_fresh interval := interval '120 seconds';
+  v_activated integer := 0;
+  v_wins integer := 0;
+  v_losses integer := 0;
+  v_expired integer := 0;
+  v_failures jsonb := '[]'::jsonb;
+  v_stale_pairs text[] := '{}';
+  v_sig record;
+  v_is_win boolean;
+  v_close_price numeric;
+  v_profit numeric;
+  v_points numeric;
+  v_r numeric;
+  v_hold integer;
+  v_recalc jsonb;
+  v_ok boolean;
+  v_username text;
+  v_title text;
+  v_msg_trader text;
+  v_msg_copy text;
+  v_new public.signals%rowtype;
+  v_fill_status text;
+begin
+  -- -------------------------------------------------------------------------
+  -- 0. PENDING kedaluwarsa -> EXPIRED (tanpa notifikasi - itu Fase 5).
+  --    Audit dicatat; kuota pair pulih otomatis (EXPIRED bukan terbuka).
+  -- -------------------------------------------------------------------------
+  with expired as (
+    update public.signals
+    set status = 'EXPIRED',
+        closed_at = v_now,
+        version = version + 1,
+        updated_at = v_now
+    where status = 'PENDING'
+      and expires_at <= v_now
+    returning *
+  )
+  insert into public.audit_log (actor_id, action, signal_id, before_data, after_data)
+  select
+    trader_id,
+    'signal_expire',
+    id,
+    jsonb_build_object('id', id, 'status', 'PENDING'),
+    to_jsonb(expired)
+  from expired;
+  get diagnostics v_expired = row_count;
+
+  -- -------------------------------------------------------------------------
+  -- 1. Aktivasi PENDING -> AKTIF (hanya mark SEGAR <= 120 detik; PENDING
+  --    kedaluwarsa sudah diubah di langkah 0 sehingga tidak bisa aktif
+  --    lagi). Cabang mengikuti entry_type (Ronde 35): LIMIT - BUY aktif
+  --    bila mark <= entry, SELL bila mark >= entry; STOP - BUY aktif
+  --    bila mark >= entry, SELL bila mark <= entry.
+  -- -------------------------------------------------------------------------
+  for v_sig in
+    select s.*
+    from public.signals s
+    join public.binance_prices pr
+      on pr.pair = s.pair
+     and pr.fetched_at >= v_now - v_fresh
+    where s.status = 'PENDING'
+      and s.expires_at > v_now
+      and (((s.entry_type = 'limit')
+            and ((s.direction = 'BUY' and pr.mark_price <= s.entry)
+              or (s.direction = 'SELL' and pr.mark_price >= s.entry)))
+        or ((s.entry_type = 'stop')
+            and ((s.direction = 'BUY' and pr.mark_price >= s.entry)
+              or (s.direction = 'SELL' and pr.mark_price <= s.entry))))
+    order by s.created_at
+    for update of s skip locked
+  loop
+    v_ok := false;
+    begin
+      update public.signals
+      set status = 'AKTIF',
+          activated_at = v_now,
+          version = version + 1,
+          updated_at = v_now
+      where id = v_sig.id
+        and status = 'PENDING'
+      returning * into v_new;
+      if found then
+        insert into public.audit_log (actor_id, action, signal_id, before_data, after_data)
+        values (v_sig.trader_id, 'signal_activate', v_sig.id, to_jsonb(v_sig), to_jsonb(v_new));
+        v_ok := true;
+      end if;
+    exception when others then
+      v_failures := v_failures || jsonb_build_object(
+        'signal_id', v_sig.id, 'stage', 'activate', 'error', sqlerrm);
+    end;
+    if v_ok then
+      v_activated := v_activated + 1;
+    end if;
+  end loop;
+
+  -- -------------------------------------------------------------------------
+  -- 2. Penutupan AKTIF -> WIN / LOSS (termasuk yang baru diaktifkan di
+  --    langkah 1 - putaran ini membaca ulang tabel, jadi sinyal yang baru
+  --    AKTIF ikut dievaluasi dengan harga yang sama). Mark price yang
+  --    sama tidak bisa menyentuh TP dan SL sekaligus (SL < entry < TP
+  --    untuk BUY, TP < entry < SL untuk SELL).
+  -- -------------------------------------------------------------------------
+  for v_sig in
+    select s.*, pr.mark_price as live_price
+    from public.signals s
+    join public.binance_prices pr
+      on pr.pair = s.pair
+     and pr.fetched_at >= v_now - v_fresh
+    where s.status = 'AKTIF'
+      and ((s.direction = 'BUY' and (pr.mark_price >= s.take_profit or pr.mark_price <= s.stop_loss))
+        or (s.direction = 'SELL' and (pr.mark_price <= s.take_profit or pr.mark_price >= s.stop_loss)))
+    order by s.created_at
+    for update of s skip locked
+  loop
+    v_ok := false;
+    begin
+      -- Menang bila mark menyentuh TP ke arah trade; kalah bila SL.
+      v_is_win := (v_sig.direction = 'BUY' and v_sig.live_price >= v_sig.take_profit)
+        or (v_sig.direction = 'SELL' and v_sig.live_price <= v_sig.take_profit);
+      -- R103b-fix13 (fix8-B): fill salinan paling awal mengalahkan
+      -- sampel harga. Bila ada salinan yang order Binance-nya sudah
+      -- terisi di TP/SL, putusan sinyal mengikuti fill itu, bukan
+      -- sampel mark (kasus V4-1: sampel SL tapi salinan tp_hit
+      -- tetap settle LOSS). Guard hanya menimpa ARAH putusan, bukan
+      -- memicu tutup: sinyal tetap ditutup karena sampel menyentuh
+      -- TP/SL (B5). filled_at NULL diurutkan terakhir; seri dipecah
+      -- created_at salinan.
+      select c.order_status into v_fill_status
+      from public.copies c
+      where c.signal_id = v_sig.id
+        and c.order_status in ('tp_hit', 'sl_hit')
+      order by c.filled_at asc nulls last, c.created_at asc
+      limit 1;
+      if v_fill_status is not null then
+        v_is_win := (v_fill_status = 'tp_hit');
+      end if;
+      v_close_price := case when v_is_win then v_sig.take_profit else v_sig.stop_loss end;
+
+      -- Fail-closed: sinyal crypto tanpa notional tidak bisa dinilai
+      -- (profit akan $0 palsu). Sinyal tetap AKTIF + tercatat gagal.
+      if v_sig.notional_usdt is null then
+        raise exception 'notional_usdt kosong pada sinyal %', v_sig.id;
+      end if;
+
+      -- Profit crypto (rencana pasal 3.2 langkah 4): LONG WIN = notional
+      -- x (TP - entry) / entry; LONG LOSS = -notional x (entry - SL) /
+      -- entry; SHORT cermin. Ditulis sebagai |close - entry| / entry x
+      -- notional dengan tanda WIN/LOSS (sama hasilnya karena close =
+      -- TP/SL). r_value = profit / risiko (WIN = RR, LOSS = -1).
+      -- profit_pips berisi POIN: (close - entry) / ukuran poin entry.
+      v_profit := round(
+        abs(v_close_price - v_sig.entry)
+        / v_sig.entry
+        * v_sig.notional_usdt, 2);
+      if not v_is_win then
+        v_profit := -v_profit;
+      end if;
+      v_points := round(
+        (case when v_sig.direction = 'SELL' then -1 else 1 end)
+        * (v_close_price - v_sig.entry)
+        / public.crypto_point_size(v_sig.entry), 2);
+      v_r := case when v_is_win then
+          round(
+            abs(v_sig.take_profit - v_sig.entry)
+            / nullif(abs(v_sig.entry - v_sig.stop_loss), 0), 4)
+        else -1 end;
+      v_hold := greatest(0,
+        floor(extract(epoch from (v_now - coalesce(v_sig.activated_at, v_sig.created_at))) / 60)
+      )::integer;
+
+      update public.signals
+      set status = case when v_is_win then 'WIN' else 'LOSS' end,
+          close_price = v_close_price,
+          profit_usd = v_profit,
+          profit_pips = v_points,
+          r_value = v_r,
+          holding_minutes = v_hold,
+          closed_at = v_now,
+          version = version + 1,
+          updated_at = v_now
+      where id = v_sig.id
+        and status = 'AKTIF'
+      returning * into v_new;
+
+      if found then
+        -- R103b-fix13 (fix8-B + V6): salinan TANPA order Binance
+        -- (binance_order_id NULL: tidak pernah terkirim / kirim
+        -- gagal) TIDAK PERNAH berdagang, jadi tidak boleh settle
+        -- sebagai WIN/LOSS hasil trading (kasus V6: WIN +$50/+1R
+        -- tanpa aktivitas Binance). Tandai closed + failed +
+        -- never_sent; order_error lama yang nyata dipertahankan
+        -- (jangan timpa). Sinyal itu sendiri tetap settle dari
+        -- harga (panggilan trader; WIN V6 dibiarkan berdiri).
+        -- Dijalankan SEBELUM update tutup umum di bawah, dengan
+        -- filter status='copied' supaya hanya baris sinyal ini
+        -- yang disentuh.
+        update public.copies
+        set status = 'closed',
+            order_status = 'failed',
+            order_error = coalesce(nullif(order_error, ''), 'never_sent')
+        where signal_id = v_sig.id
+          and status = 'copied'
+          and binance_order_id is null;
+        -- Salinan ikut tertutup (frontend membagi dari status sinyal).
+        update public.copies
+        set status = 'closed'
+        where signal_id = v_sig.id and status = 'copied';
+
+        insert into public.audit_log (actor_id, action, signal_id, before_data, after_data)
+        values (v_sig.trader_id, 'signal_close', v_sig.id, to_jsonb(v_sig), to_jsonb(v_new));
+
+        -- Notifikasi hasil ke trader + penyalin (tipe 'tp_sl' sudah
+        -- dipetakan frontend). Pesan memakai @username, bukan nama.
+        -- Hasil WIN/LOSS tetap publik (keputusan user).
+        select username into v_username
+        from public.traders where profile_id = v_sig.trader_id;
+        v_username := coalesce(v_username, 'trader');
+        v_title := case when v_is_win
+          then 'Sinyal mencapai Take Profit'
+          else 'Sinyal mencapai Stop Loss' end;
+        v_msg_trader := '@' || v_username || ' ' || v_sig.pair || ' ' || v_sig.direction
+          || case when v_is_win then ' mencapai Take Profit: +$' else ' mencapai Stop Loss: -$' end
+          || to_char(abs(v_profit), 'FM999999990.00')
+          || ' (' || case when v_is_win then '+' else '' end
+          || to_char(v_r, 'FM999990.00') || 'R).';
+        v_msg_copy := '@' || v_username || ' ' || v_sig.pair || ' ' || v_sig.direction
+          || ' yang Anda salin'
+          || case when v_is_win then ' mencapai Take Profit: +$' else ' mencapai Stop Loss: -$' end
+          || to_char(abs(v_profit), 'FM999999990.00')
+          || ' (' || case when v_is_win then '+' else '' end
+          || to_char(v_r, 'FM999990.00') || 'R).';
+
+        insert into public.notifications (user_id, type, title, message, signal_id)
+        values (v_sig.trader_id, 'tp_sl', v_title, v_msg_trader, v_sig.id);
+
+        insert into public.notifications (user_id, type, title, message, signal_id)
+        select c.follower_id, 'tp_sl', v_title, v_msg_copy, v_sig.id
+        from public.copies c
+        where c.signal_id = v_sig.id
+          and c.follower_id <> v_sig.trader_id;
+
+        -- Terapkan ke saldo/level trader (gagal -> sinyal tetap AKTIF,
+        -- blok exception di bawah mengembalikan subtransaksi ini).
+        v_recalc := public.recalc_trader_progress(v_sig.trader_id, v_sig.id);
+        if (v_recalc ->> 'ok') <> 'true' then
+          raise exception 'recalc gagal: %', (v_recalc ->> 'code');
+        end if;
+
+        if v_is_win then
+          v_wins := v_wins + 1;
+        else
+          v_losses := v_losses + 1;
+        end if;
+        v_ok := true;
+      end if;
+    exception when others then
+      v_failures := v_failures || jsonb_build_object(
+        'signal_id', v_sig.id, 'stage', 'close', 'error', sqlerrm);
+    end;
+  end loop;
+
+  -- -------------------------------------------------------------------------
+  -- 3. Pair terbuka yang mark-nya hilang/basi (info, bukan galat).
+  -- -------------------------------------------------------------------------
+  select coalesce(array_agg(distinct s.pair), '{}'::text[])
+  into v_stale_pairs
+  from public.signals s
+  left join public.binance_prices pr
+    on pr.pair = s.pair
+   and pr.fetched_at >= v_now - v_fresh
+  where s.status in ('PENDING', 'AKTIF')
+    and pr.pair is null;
+
+  insert into public.settlement_runs (summary)
+  values (jsonb_build_object(
+    'ok', true,
+    'market', 'crypto',
+    'run_at', v_now,
+    'activated', v_activated,
+    'wins', v_wins,
+    'losses', v_losses,
+    'expired', v_expired,
+    'stale_pairs', to_jsonb(v_stale_pairs),
+    'failures', v_failures
+  ));
+
+  return jsonb_build_object(
+    'ok', true,
+    'market', 'crypto',
+    'run_at', v_now,
+    'activated', v_activated,
+    'wins', v_wins,
+    'losses', v_losses,
+    'expired', v_expired,
+    'stale_pairs', to_jsonb(v_stale_pairs),
+    'failures', v_failures
+  );
+end;
+$func$;
+
+-- Hak eksekusi: HANYA service_role (Edge Function). JANGAN beri grant ke
+-- anon/authenticated - fungsi ini menulis saldo/level semua trader.
+-- (CREATE OR REPLACE mempertahankan grant sql/43; ditegaskan ulang di
+-- sini supaya file ini berdiri sendiri.)
+revoke execute on function public.settle_signals() from public;
+grant execute on function public.settle_signals() to service_role;
