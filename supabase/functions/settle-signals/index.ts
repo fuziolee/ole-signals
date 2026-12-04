@@ -62,12 +62,16 @@ Deno.serve(async (req) => {
   }
 
   // --- R103b Q6: cancel pass langsung (bukan pg_net, bukan sync loop) ---
-  const cancelSummary = { checked: 0, cancelled: 0, closed: 0, left_running: 0, errors: [] as string[] };
+  const cancelSummary = { checked: 0, cancelled: 0, closed: 0, cleaned: 0, left_running: 0, errors: [] as string[] };
   try {
     const { data: ended, error: endedError } = await supabase
       .from("copies")
       .select("id,signal_id,follower_id,order_status,binance_filled_qty,binance_order_id,binance_sl_order_id,binance_tp_order_id,signals!inner(pair,stop_loss,take_profit,status,entry_type)")
-      .in("order_status", ["sent", "partial", "filled", "replacing"])
+      // R103b-fix7 (D6, backstop; SATU PAKET ATOMIK dengan split
+      // helper tp_hit/sl_hit di cancelOrdersForEndedSignals): baris
+      // yang sudah tertutup ikut dipilih supaya kaki lawannya
+      // dibatalkan, bukan dibiarkan yatim.
+      .in("order_status", ["sent", "partial", "filled", "replacing", "tp_hit", "sl_hit"])
       .not("binance_order_id", "is", null)
       .in("signals.status", ["WIN", "LOSS", "CANCELLED", "EXPIRED"])
       .limit(50);
@@ -136,6 +140,7 @@ Deno.serve(async (req) => {
         for (const o of outs) {
           if (o.action === "cancelled" || o.action === "adjusted") cancelSummary.cancelled++;
           else if (o.action === "closed") cancelSummary.closed++;
+          else if (o.action === "cleaned") cancelSummary.cleaned++;
           else if (o.action === "left_running") cancelSummary.left_running++;
           else cancelSummary.errors.push(o.copyId + ": " + (o.detail ?? "cancel gagal"));
         }
