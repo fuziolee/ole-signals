@@ -33,6 +33,7 @@ import { createClient } from "jsr:@supabase/supabase-js@2";
 import {
   BINANCE_TESTNET_BASE_URL,
   parseLeverageBracket,
+  parseLeverageBracketsFull,
   signBinance,
 } from "../_shared/binance.ts";
 
@@ -155,21 +156,29 @@ Deno.serve(async (req) => {
   }
 
   // (4) leverageBracket -> isi crypto_pairs.max_leverage (tier
-  // pertama). Gagal di langkah ini TIDAK membatalkan koneksi yang
-  // sudah tersimpan - client tetap mendapat status tersambung,
-  // dengan leverage yang tidak terisi (fail-open di form).
+  // pertama) + leverage_brackets (tabel tier LENGKAP, fix10) +
+  // brackets_updated_at. Gagal di langkah ini TIDAK membatalkan
+  // koneksi yang sudah tersimpan - client tetap mendapat status
+  // tersambung, dengan leverage yang tidak terisi (fail-open di form).
   // fix9: langkah ini me-log ringkasan + tiap kegagalan ke console
   // (tag "[binance-connect leverage]") supaya penyebab gagal
   // diam-diam bisa dibaca di Logs. Logging TIDAK mengubah respons
   // atau logika apa pun; key/secret TIDAK PERNAH dilog.
+  // fix10: parse PENUH (parseLeverageBracketsFull) jalan dari respons
+  // yang SAMA, berdampingan dengan parse lama. Bila parse penuh gagal
+  // (bukan array), max_leverage tetap diisi dari parse lama;
+  // brackets dibiarkan apa adanya + brackets_error dicatat.
   const serviceClient = createClient(supabaseUrl, serviceRoleKey);
   let leverage: Record<string, number> = {};
   let leverageUpdated: string[] = [];
   let leverageError: string | null = null;
+  let bracketsUpdated: string[] = [];
+  let bracketsError: string | null = null;
   let levStage = "signedGet";
   let levRawCount = 0;
   let levParsedCount = 0;
   let levInvalid: string[] = [];
+  let levFullInvalid: string[] = [];
   let levWantedCount = 0;
   let levFailed: Array<{ symbol: string; message: string }> = [];
   try {
@@ -194,6 +203,18 @@ Deno.serve(async (req) => {
       levParsedCount = Object.keys(parsed.bySymbol).length;
       levInvalid = parsed.invalid;
       levStage = "registry";
+      // fix10: parse penuh dari respons yang sama (tabel tier lengkap).
+      const full = parseLeverageBracketsFull(raw);
+      if (!full.ok) {
+        bracketsError = full.error;
+        console.error(
+          "[binance-connect leverage] parse penuh gagal",
+          JSON.stringify({ error: full.error }),
+        );
+      } else {
+        levFullInvalid = full.invalid;
+      }
+      const fullBySymbol = full.ok ? full.bySymbol : {};
       const { data: registry, error: regError } = await serviceClient
         .from("crypto_pairs")
         .select("symbol")
@@ -216,12 +237,22 @@ Deno.serve(async (req) => {
         levWantedCount = Object.keys(leverage).length;
         levStage = "update";
         for (const [symbol, max] of Object.entries(leverage)) {
+          // fix10: simpan tabel tier lengkap + stempel refresh bersama
+          // max_leverage, dalam satu UPDATE per symbol. Bila parse
+          // penuh tidak punya symbol ini, hanya max_leverage yang
+          // ditulis (brackets lama dibiarkan).
+          const patch: Record<string, unknown> = { max_leverage: max };
+          if (fullBySymbol[symbol]) {
+            patch.leverage_brackets = fullBySymbol[symbol];
+            patch.brackets_updated_at = new Date().toISOString();
+          }
           const { error } = await serviceClient
             .from("crypto_pairs")
-            .update({ max_leverage: max })
+            .update(patch)
             .eq("symbol", symbol);
           if (!error) {
             leverageUpdated.push(symbol);
+            if (fullBySymbol[symbol]) bracketsUpdated.push(symbol);
           } else {
             levFailed.push({ symbol, message: error.message ?? "?" });
           }
@@ -261,10 +292,13 @@ Deno.serve(async (req) => {
       raw: levRawCount,
       parsed: levParsedCount,
       invalid: levInvalid,
+      fullInvalid: levFullInvalid,
       wanted: levWantedCount,
       updated: leverageUpdated.length,
+      bracketsUpdated: bracketsUpdated.length,
       failed: levFailed,
       error: leverageError,
+      bracketsError,
     }),
   );
 
@@ -276,5 +310,7 @@ Deno.serve(async (req) => {
     leverage,
     leverage_updated: leverageUpdated.sort(),
     leverage_error: leverageError,
+    brackets_updated: bracketsUpdated.sort(),
+    brackets_error: bracketsError,
   });
 });
