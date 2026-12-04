@@ -801,6 +801,26 @@ export async function cancelEntryOrder(
   // CANCELED/EXPIRED/REJECTED/FINISHED tanpa order aktual: sudah tiada.
 }
 
+// Batalkan SATU order algo penutup (SL/TP). -2011 (sudah tiada) DITELAN
+// dan dilaporkan sebagai alreadyGone; kode lain dilempar ke pemanggil
+// (pola cancelOne yang sama). Dipakai di ketiga tempat R103b-fix7
+// (D6): cabang (2) FILLED sync, cabang (4) revoked sync, dan helper
+// cancel pass (backstop settle).
+export async function cancelCloseLeg(
+  client: BinanceClient,
+  orderId: number,
+): Promise<{ cancelled: boolean; alreadyGone: boolean }> {
+  try {
+    await client.cancelAlgoOrder(orderId);
+    return { cancelled: true, alreadyGone: false };
+  } catch (e) {
+    if ((e as BinanceError).code === -2011) {
+      return { cancelled: true, alreadyGone: true };
+    }
+    throw e;
+  }
+}
+
 // --- Replace paket salinan (R103b-fix5, Q2-A lengkap) -----------------------
 // Satu implementasi replace yang dipakai binance-send-order (jalur
 // action replace, fast path klien) dan binance-sync-orders (cabang
@@ -1048,6 +1068,7 @@ export function formatSyncSummary(result: {
   updated: number;
   cancelled: number;
   closed: number;
+  legs_cleaned: number;
   revoked_cancelled: number;
   replaced: number;
   replace_blocked: number;
@@ -1060,6 +1081,7 @@ export function formatSyncSummary(result: {
     updated: result.updated,
     cancelled: result.cancelled,
     closed: result.closed,
+    legs_cleaned: result.legs_cleaned,
     revoked_cancelled: result.revoked_cancelled,
     replaced: result.replaced,
     replace_blocked: result.replace_blocked,
@@ -1098,7 +1120,7 @@ export interface EndedCopyRow {
 
 export interface CancelPassResult {
   copyId: string;
-  action: "cancelled" | "adjusted" | "left_running" | "closed" | "failed";
+  action: "cancelled" | "adjusted" | "left_running" | "closed" | "cleaned" | "failed";
   detail?: string;
 }
 
@@ -1114,7 +1136,32 @@ export async function cancelOrdersForEndedSignals(
         out.push({ copyId: row.copyId, action: "left_running", detail: "no order" });
         continue;
       }
-      if (row.orderStatus === "filled" || row.orderStatus === "tp_hit" || row.orderStatus === "sl_hit") {
+      if (row.orderStatus === "tp_hit" || row.orderStatus === "sl_hit") {
+        // R103b-fix7 (D6): posisi SUDAH tertutup lewat satu kaki;
+        // batalkan kaki LAWAN saja. JANGAN PERNAH menempatkan kaki
+        // di cabang ini (posisi tidak ada lagi). ID kaki yang terisi
+        // dipertahankan sebagai riwayat; ID lawan di-null-kan hanya
+        // bila batal sukses atau -2011.
+        const oppositeId = row.orderStatus === "sl_hit" ? row.tpOrderId : row.slOrderId;
+        if (!oppositeId) {
+          out.push({ copyId: row.copyId, action: "left_running", detail: "no opposite leg" });
+          continue;
+        }
+        try {
+          await cancelCloseLeg(client, oppositeId);
+          if (row.orderStatus === "sl_hit") {
+            await onUpdate(row.copyId, { orderStatus: "sl_hit", tpOrderId: null });
+          } else {
+            await onUpdate(row.copyId, { orderStatus: "tp_hit", slOrderId: null });
+          }
+          out.push({ copyId: row.copyId, action: "cleaned", detail: "opposite leg cancelled" });
+        } catch (e) {
+          const err = e as BinanceError;
+          out.push({ copyId: row.copyId, action: "failed", detail: err.message });
+        }
+        continue;
+      }
+      if (row.orderStatus === "filled") {
         // Posisi berjalan (Q9.2): bila ada kaki tertunda, tempatkan
         // dulu supaya berpelindung. Sisi penutup + kuantitas terisi
         // dibaca dari entry (status entry juga memastikan posisi
