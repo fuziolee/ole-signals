@@ -345,7 +345,7 @@ Deno.serve(async (req) => {
         binance_tp_order_id: res.tpOrderId == null ? null : String(res.tpOrderId),
         order_status: "sent",
         synced_at: new Date().toISOString(),
-        order_error: null,
+        order_error: res.orderError ?? null,
       }).eq("id", copyId);
       return json({
         ok: true,
@@ -497,13 +497,15 @@ Deno.serve(async (req) => {
 
   // (13) Simpan id order + status. Kaki yang tertunda (-2021)
   // disimpan NULL supaya sync menempatkannya saat entry terisi.
+  // R103b-fix13 (F-06): kaki yang terverifikasi ditolak mesin juga
+  // NULL; catat 'leg_rejected' supaya terlihat di baris + sync tahu.
   await serviceClient.from("copies").update({
     binance_order_id: String(entryOrderId),
     binance_sl_order_id: legs.slOrderId == null ? null : String(legs.slOrderId),
     binance_tp_order_id: legs.tpOrderId == null ? null : String(legs.tpOrderId),
     order_status: "sent",
     synced_at: new Date().toISOString(),
-    order_error: null,
+    order_error: legs.verifiedRejected.length > 0 ? "leg_rejected" : null,
   }).eq("id", copyId);
 
   return json({
