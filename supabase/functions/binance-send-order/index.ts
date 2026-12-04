@@ -34,7 +34,9 @@
 //   Q9, tidak memblokir) -> validasi ulang dari nilai tersimpan
 //   (min notional, leverage, risiko <= 1% ref, guard likuidasi,
 //   maks registry) -> qty = floor(notional/entry/step)*step (Q10)
-//   -> kirim entry; SL/TP best effort sesudah entry NEW.
+//   -> (11) R103b-fix9: marginType CROSSED (fix11 membalikkan Q2),
+//   lalu leverage dari copies (keduanya fail-closed: ditolak ->
+//   markFailed) -> kirim entry; SL/TP best effort sesudah entry NEW.
 //
 // Q1 (opsi B): kaki SL/TP yang -2021 DITUNDA (NULL), bukan gagal.
 // -2022 tetap kegagalan 'reduce_only_rejected'.
@@ -47,6 +49,8 @@ import {
   calcQty,
   cancelEntryOrder,
   clientOrderIds,
+  ensureCrossedMargin,
+  ensureLeverage,
   mapBinanceCode,
   performReplaceCopyOrders,
   placeCloseLegsBestEffort,
@@ -419,6 +423,18 @@ Deno.serve(async (req) => {
   if (effNotional * slFrac > 0.01 * refBalance) {
     return await markFailed("risk", 400);
   }
+
+  // (11) R103b-fix9: terapkan pengaturan akun SEBELUM entry, urutan:
+  // marginType dulu (CROSSED, fix11 membalikkan Q2), lalu leverage
+  // dari copies. Keduanya fail-closed: gagal -> markFailed, TIDAK
+  // PERNAH lanjut dengan pengaturan yang salah. Baris sudah diklaim
+  // 'sending' dan belum ada paket live, jadi markFailed benar di sini.
+  // Bila (11a) sukses lalu (11b) gagal, margin type TETAP CROSSED
+  // (persisten, sesuai aturan baru; tidak ada rollback).
+  const mt = await ensureCrossedMargin(bclient, s.pair);
+  if (!mt.ok) return await markFailed(mt.code, mt.code === "network" ? 502 : 400);
+  const lv = await ensureLeverage(bclient, s.pair, c.leverage);
+  if (!lv.ok) return await markFailed(lv.code, lv.code === "network" ? 502 : 400);
 
   // (12) Kirim entry; SL/TP best effort (opsi B).
   // R103b-fix4: entry Stop lewat Algo Order API (baca algoId);
