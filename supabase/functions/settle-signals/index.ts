@@ -66,7 +66,7 @@ Deno.serve(async (req) => {
   try {
     const { data: ended, error: endedError } = await supabase
       .from("copies")
-      .select("id,signal_id,follower_id,order_status,binance_filled_qty,binance_order_id,binance_sl_order_id,binance_tp_order_id,signals!inner(pair,stop_loss,take_profit,status,entry_type)")
+      .select("id,signal_id,follower_id,order_status,binance_filled_qty,binance_order_id,binance_sl_order_id,binance_tp_order_id,signals!inner(pair,direction,stop_loss,take_profit,status,entry_type)")
       // R103b-fix7 (D6, backstop; SATU PAKET ATOMIK dengan split
       // helper tp_hit/sl_hit di cancelOrdersForEndedSignals): baris
       // yang sudah tertutup ikut dipilih supaya kaki lawannya
@@ -90,10 +90,11 @@ Deno.serve(async (req) => {
       const rows: EndedCopyRow[] = (ended as unknown as {
         id: string; follower_id: string; order_status: string; binance_filled_qty: number | null;
         binance_order_id: string; binance_sl_order_id: string | null; binance_tp_order_id: string | null;
-        signals: { pair: string; stop_loss: number; take_profit: number; status: string; entry_type: "stop" | "limit" };
+        signals: { pair: string; direction: "BUY" | "SELL"; stop_loss: number; take_profit: number; status: string; entry_type: "stop" | "limit" };
       }[]).map((c) => ({
         copyId: c.id,
         symbol: c.signals.pair,
+        closeSide: c.signals.direction === "BUY" ? "SELL" : "BUY",
         entryOrderId: Number(c.binance_order_id),
         slOrderId: c.binance_sl_order_id ? Number(c.binance_sl_order_id) : null,
         tpOrderId: c.binance_tp_order_id ? Number(c.binance_tp_order_id) : null,
@@ -148,6 +149,13 @@ Deno.serve(async (req) => {
     }
   } catch (e) {
     cancelSummary.errors.push("cancel pass: " + (e as Error).message);
+  }
+
+  // R103b-fix13 (fix8-A4): satu baris log per pass yang melakukan
+  // sesuatu (atau gagal), supaya aksi batal bisa diatribusikan.
+  // Settle jalan tiap harga baru masuk, jadi pass kosong tidak di-log.
+  if (cancelSummary.checked > 0 || cancelSummary.errors.length > 0) {
+    console.log("settle cancel " + JSON.stringify({ ...cancelSummary, errors: cancelSummary.errors.slice(0, 5) }));
   }
 
   const base = (data ?? {}) as Record<string, unknown>;
