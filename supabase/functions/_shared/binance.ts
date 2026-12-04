@@ -194,3 +194,101 @@ export function parseLeverageBracket(data: unknown): ParsedLeverage {
   }
   return { ok: true, bySymbol, invalid };
 }
+
+// ---------------------------------------------------------------------------
+// R103b-fix10 - tabel bracket LENGKAP per symbol (bukan hanya maks tier
+// pertama). Arti field diverifikasi dari dok resmi Binance
+// (developers.binance.info, "Notional and Leverage Brackets"):
+//   bracket = nomor tier (1, 2, 3, ...);
+//   initialLeverage = "Max initial leverage for this bracket";
+//   notionalFloor = "Notional threshold of this bracket" (batas bawah,
+//     inklusif); notionalCap = "Cap notional of this bracket" (batas
+//     atas, eksklusif). Bracket berlaku bila floor <= notional < cap.
+//   maintMarginRatio / cum tidak dipakai ronde ini.
+// ---------------------------------------------------------------------------
+
+/** Satu baris bracket yang disimpan ke crypto_pairs.leverage_brackets. */
+export type LeverageBracketRow = {
+  bracket: number;
+  initialLeverage: number;
+  notionalFloor: number;
+  notionalCap: number;
+};
+
+/** Hasil parse penuh leverageBracket: tabel tier per symbol. */
+export type ParsedLeverageBracketsFull =
+  | { ok: true; bySymbol: Record<string, LeverageBracketRow[]>; invalid: string[] }
+  | { ok: false; error: string };
+
+function parseBracketRow(row: unknown): LeverageBracketRow | null {
+  if (!row || typeof row !== "object") return null;
+  const r = row as Record<string, unknown>;
+  const bracket = Number(r.bracket);
+  const lev = Number(r.initialLeverage);
+  const floor = Number(r.notionalFloor);
+  const cap = Number(r.notionalCap);
+  if (!Number.isInteger(bracket) || bracket < 1) return null;
+  if (!Number.isInteger(lev) || lev < 1 || lev > 1000) return null;
+  if (!Number.isFinite(floor) || floor < 0) return null;
+  if (!Number.isFinite(cap) || cap <= floor) return null;
+  return { bracket, initialLeverage: lev, notionalFloor: floor, notionalCap: cap };
+}
+
+/**
+ * Parse PENUH respons GET /fapi/v1/leverageBracket: seluruh tabel tier
+ * per symbol. Aturan per symbol: `brackets` array tak kosong; tiap
+ * baris valid (lihat parseBracketRow); urut naik menurut floor; floor
+ * pertama == 0; tiap floor == cap sebelumnya (kontigu); initialLeverage
+ * tak naik seiring bracket. Symbol yang gagal dilewati dan dicatat di
+ * `invalid` (bukan gagal total) - satu symbol rusak tidak boleh
+ * menggagalkan 9 pair lain.
+ */
+export function parseLeverageBracketsFull(data: unknown): ParsedLeverageBracketsFull {
+  if (!Array.isArray(data)) {
+    return { ok: false, error: "respons leverageBracket bukan array" };
+  }
+  const bySymbol: Record<string, LeverageBracketRow[]> = {};
+  const invalid: string[] = [];
+  for (const row of data) {
+    if (!row || typeof row !== "object") continue;
+    const r = row as Record<string, unknown>;
+    if (typeof r.symbol !== "string") continue;
+    const raw = r.brackets;
+    if (!Array.isArray(raw) || raw.length === 0) {
+      invalid.push(r.symbol);
+      continue;
+    }
+    const rows: LeverageBracketRow[] = [];
+    let ok = true;
+    for (const b of raw) {
+      const parsed = parseBracketRow(b);
+      if (!parsed) {
+        ok = false;
+        break;
+      }
+      rows.push(parsed);
+    }
+    if (!ok) {
+      invalid.push(r.symbol);
+      continue;
+    }
+    rows.sort((a, b) => a.notionalFloor - b.notionalFloor);
+    if (rows[0].notionalFloor !== 0) {
+      invalid.push(r.symbol);
+      continue;
+    }
+    for (let i = 1; i < rows.length; i++) {
+      if (rows[i].notionalFloor !== rows[i - 1].notionalCap
+        || rows[i].initialLeverage > rows[i - 1].initialLeverage) {
+        ok = false;
+        break;
+      }
+    }
+    if (!ok) {
+      invalid.push(r.symbol);
+      continue;
+    }
+    bySymbol[r.symbol] = rows;
+  }
+  return { ok: true, bySymbol, invalid };
+}

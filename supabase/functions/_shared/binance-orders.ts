@@ -24,6 +24,17 @@
 //   Bila kaki tertunda gagal -2021 LAGI di sync (harga lewat
 //   trigger antara fill dan sync), posisi DITUTUP DI MARKET
 //   (lihat placeMissingCloseLegs).
+// - R103b-fix9 (leverage + margin type): sebelum entry, server mengatur
+//   margin type ke CROSSED (R103b-fix11 membalikkan Q2: ISOLATED ->
+//   CROSSED, perintah user 2026-12-04 20:38 WIB) lalu leverage dari
+//   copies, lewat POST /fapi/v1/marginType dan POST /fapi/v1/leverage
+//   (helper ensureCrossedMargin / ensureLeverage). Keduanya
+//   fail-closed: ditolak -> kirim gagal, tidak pernah lanjut
+//   diam-diam. -4046 (sudah CROSSED) = sukses; -4047/-4048
+//   (order/posisi terbuka) = margin_type_blocked. Di replace,
+//   leverage diatur sebelum batal paket lama (pre_cancel), marginType
+//   sesudah batal (post_cancel) karena -4047 melarang ubah margin
+//   selagi ada order terbuka.
 import { signBinance } from "./binance.ts";
 
 // --- Pembulatan harga/kuantitas (cermin risk.js + sql/50 Q10) -------------
@@ -323,6 +334,66 @@ export class BinanceClient {
 
   getPositionRisk(symbol: string): Promise<Record<string, unknown>[]> {
     return this.signed<Record<string, unknown>[]>("GET", "/fapi/v2/positionRisk", { symbol });
+  }
+
+  // R103b-fix9: atur leverage + margin type per symbol SEBELUM entry.
+  // Keduanya endpoint signed, bobot 1. Respons leverage mengembalikan
+  // leverage yang diterapkan (echo); respons marginType {code:200,
+  // msg:"success"}.
+  setLeverage(symbol: string, leverage: number): Promise<Record<string, unknown>> {
+    return this.signed<Record<string, unknown>>("POST", "/fapi/v1/leverage", { symbol, leverage });
+  }
+
+  setMarginType(symbol: string, marginType: "ISOLATED" | "CROSSED"): Promise<Record<string, unknown>> {
+    return this.signed<Record<string, unknown>>("POST", "/fapi/v1/marginType", { symbol, marginType });
+  }
+}
+
+// --- Penyiapan akun sebelum entry (R103b-fix9) ---------------------------
+// Leverage + margin type adalah state per symbol di Binance, bukan
+// bagian order. Keduanya HARUS diterapkan sebelum entry, fail-closed:
+// gagal -> kirim gagal dengan kode jelas, tidak pernah lanjut dengan
+// pengaturan yang salah.
+// - POST /fapi/v1/leverage mengembalikan leverage yang diterapkan
+//   (echo); bila echo beda dari yang diminta (silent cap) -> tolak.
+// - POST /fapi/v1/marginType sukses {code:200, msg:"success"}; -4046
+//   (sudah di mode itu) = sukses; -4047 (order terbuka) / -4048
+//   (posisi terbuka) = blocked.
+// Pemetaan galat code-agnostic: kode infra dipertahankan, kode lain
+// jatuh ke fallback (kode penolakan tier leverage persis belum
+// terverifikasi live, jadi rancangan tidak boleh bergantung padanya).
+function setupErrorCode(err: BinanceError, fallback: string): string {
+  if (err.code === undefined) return "network";
+  if ([-2014, -2015, -1021, -1022, -1003].includes(err.code)) return mapBinanceCode(err.code);
+  return fallback;
+}
+
+export async function ensureLeverage(
+  client: BinanceClient,
+  symbol: string,
+  leverage: number,
+): Promise<{ ok: true } | { ok: false; code: string }> {
+  try {
+    const res = await client.setLeverage(symbol, leverage);
+    if (Number(res.leverage) !== leverage) return { ok: false, code: "leverage_rejected" };
+    return { ok: true };
+  } catch (e) {
+    return { ok: false, code: setupErrorCode(e as BinanceError, "leverage_rejected") };
+  }
+}
+
+export async function ensureCrossedMargin(
+  client: BinanceClient,
+  symbol: string,
+): Promise<{ ok: true; alreadyCrossed?: boolean } | { ok: false; code: string }> {
+  try {
+    await client.setMarginType(symbol, "CROSSED");
+    return { ok: true };
+  } catch (e) {
+    const err = e as BinanceError;
+    if (err.code === -4046) return { ok: true, alreadyCrossed: true };
+    if (err.code === -4047 || err.code === -4048) return { ok: false, code: "margin_type_blocked" };
+    return { ok: false, code: setupErrorCode(err, "margin_type_rejected") };
   }
 }
 
@@ -830,13 +901,13 @@ export async function cancelCloseLeg(
 // tanpa auth/klaim/tulis DB: pemanggil yang menulis status.
 // Kontrak hasil:
 // - pre_cancel: gagal SEBELUM paket lama dibatalkan (pre-flight,
-//   validasi, fetchEntryState, batal gagal). Paket lama masih live:
-//   pemanggil MENULIS 'replacing' + order_error, JANGAN 'failed'
-//   (baris 'failed' keluar dari batch sync dan paket lama jadi
-//   orphan; retry-as-send tanpa replace akan double-place).
-// - post_cancel: gagal SESUDAH paket lama dibatalkan (entry baru
-//   gagal, atau kaki baru gagal non--2021). Tidak ada yang live:
-//   pemanggil boleh markFailed ('failed'), retry-as-send aman.
+//   validasi, fetchEntryState, leverage (3b), batal gagal). Paket lama
+//   masih live: pemanggil MENULIS 'replacing' + order_error, JANGAN
+//   'failed' (baris 'failed' keluar dari batch sync dan paket lama
+//   jadi orphan; retry-as-send tanpa replace akan double-place).
+// - post_cancel: gagal SESUDAH paket lama dibatalkan (marginType (5b),
+//   entry baru gagal, atau kaki baru gagal non--2021). Tidak ada yang
+//   live: pemanggil boleh markFailed ('failed'), retry-as-send aman.
 // - ok: 'sent' (paket penuh baru) atau 'filled'/'partial' (entry
 //   sudah terisi: hanya SL/TP diganti untuk executedQty; kaki yang
 //   gagal kode apa pun DITUNDA (NULL + orderError), bukan gagal,
@@ -939,6 +1010,14 @@ export async function performReplaceCopyOrders(
     }
   }
 
+  // 3b. R103b-fix9: terapkan leverage SEBELUM batal paket lama
+  // (pre_cancel: gagal -> paket lama utuh, 'replacing' + retry).
+  // Hanya bila entry belum terisi: posisi terisi tidak disentuh.
+  if (!entryFilled) {
+    const lv = await ensureLeverage(client, s.pair, c.leverage);
+    if (!lv.ok) return preFail(lv.code);
+  }
+
   // 4. Batalkan paket lama (SL/TP dulu, lalu entry bila belum terisi).
   const closeSide = s.direction === "BUY" ? "SELL" : "BUY";
   try {
@@ -996,6 +1075,14 @@ export async function performReplaceCopyOrders(
   }
 
   // 5b. Entry NEW: tempatkan entry baru, lalu SL/TP best effort (opsi B).
+  // R103b-fix9: marginType CROSSED sesudah paket lama dibatalkan
+  // (Binance -4047: margin type TIDAK BISA diubah bila masih ada order
+  // terbuka pair ini, jadi TIDAK BISA sebelum langkah (4)).
+  // Gagal di sini = post_cancel (paket lama sudah tiada) -> markFailed.
+  const mt = await ensureCrossedMargin(client, s.pair);
+  if (!mt.ok) {
+    return { ok: false, code: mt.code, stage: "post_cancel" };
+  }
   const entryParams = buildEntryParams({
     symbol: s.pair,
     side: s.direction,
