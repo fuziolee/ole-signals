@@ -35,6 +35,18 @@
 //   leverage diatur sebelum batal paket lama (pre_cancel), marginType
 //   sesudah batal (post_cancel) karena -4047 melarang ubah margin
 //   selagi ada order terbuka.
+// - R103b-fix13 (fix12, F-07): ensureCrossedMargin membaca mode dulu
+//   lewat GET /fapi/v2/positionRisk dan MELEWATI POST bila sudah
+//   CROSSED (POST ditolak -4067 bila ada order terbuka padahal mode
+//   sudah benar, log live 2026-12-04 17:37:19Z). -4067 dipetakan ke
+//   margin_type_blocked seperti -4047/-4048. Baca gagal -> POST seperti
+//   perilaku lama (fail-safe, jangan gagalkan kirim).
+// - R103b-fix13 (F-06 + fix8-A): SATU helper verifyAlgoOrderStatus
+//   untuk verifikasi-setelah-pasang, verifikasi-setelah-batal, dan
+//   gap-close. cancelCloseLeg kini tri-state (gone/open/unknown);
+//   hanya "gone" yang men-null-kan ID + menghitung legs_cleaned.
+//   Gap-close (maybeGapClosePosition) hanya cadangan: tutup market
+//   bila kaki hilang/mati DAN mark sudah menyentuh SL/TP.
 import { signBinance } from "./binance.ts";
 
 // --- Pembulatan harga/kuantitas (cermin risk.js + sql/50 Q10) -------------
@@ -382,17 +394,46 @@ export async function ensureLeverage(
   }
 }
 
+// R103b-fix13 (fix12): baca mode margin simbol saat ini dari
+// GET /fapi/v2/positionRisk. Dokumen resmi Binance (Position
+// Information V2): baris dikembalikan walau tanpa posisi (contoh
+// respons: positionAmt "0.000" + marginType), tidak seperti V3 yang
+// eksplisit hanya mengembalikan simbol berposisi/order. Gagal baca /
+// tanpa baris / marginType tak dikenal -> null (fail-safe: pemanggil
+// POST seperti perilaku lama).
+export async function getSymbolMarginType(
+  client: BinanceClient,
+  symbol: string,
+): Promise<"cross" | "isolated" | null> {
+  try {
+    const rows = await client.getPositionRisk(symbol);
+    if (!Array.isArray(rows) || rows.length === 0) return null;
+    const row = rows.find((r) => String(r.symbol ?? "") === symbol) ?? rows[0];
+    const mt = typeof row.marginType === "string" ? row.marginType.toLowerCase() : "";
+    if (mt === "cross") return "cross";
+    if (mt === "isolated") return "isolated";
+    return null;
+  } catch {
+    return null;
+  }
+}
+
 export async function ensureCrossedMargin(
   client: BinanceClient,
   symbol: string,
-): Promise<{ ok: true; alreadyCrossed?: boolean } | { ok: false; code: string }> {
+): Promise<{ ok: true; alreadyCrossed?: boolean; skippedPost?: boolean } | { ok: false; code: string }> {
+  // R103b-fix13 (fix12, F-07): baca mode dulu; lewati POST bila sudah
+  // CROSSED. POST marginType ditolak -4067 bila ada order terbuka
+  // padahal mode sudah benar (log live 2026-12-04 17:37:19Z).
+  const current = await getSymbolMarginType(client, symbol);
+  if (current === "cross") return { ok: true, alreadyCrossed: true, skippedPost: true };
   try {
     await client.setMarginType(symbol, "CROSSED");
     return { ok: true };
   } catch (e) {
     const err = e as BinanceError;
     if (err.code === -4046) return { ok: true, alreadyCrossed: true };
-    if (err.code === -4047 || err.code === -4048) return { ok: false, code: "margin_type_blocked" };
+    if (err.code === -4047 || err.code === -4048 || err.code === -4067) return { ok: false, code: "margin_type_blocked" };
     return { ok: false, code: setupErrorCode(err, "margin_type_rejected") };
   }
 }
@@ -575,6 +616,9 @@ export interface BestEffortLegs {
   tpOrderId: number | null;
   failedLeg: "sl" | "tp" | null;
   failedErr: BinanceError | null;
+  // R103b-fix13 (F-06): kaki yang mendapat ID lalu terverifikasi DITOLAK
+  // mesin (ID di-null-kan di sini). Pemanggil mencatat 'leg_rejected'.
+  verifiedRejected: Array<"sl" | "tp">;
 }
 
 export async function placeCloseLegsBestEffort(
@@ -592,6 +636,21 @@ export async function placeCloseLegsBestEffort(
   },
 ): Promise<BestEffortLegs> {
   const close = buildCloseParams(input.symbol, input.closeSide, input.qty, input.stopLoss, input.takeProfit, input.tickSize, input.ids);
+  const verifiedRejected: Array<"sl" | "tp"> = [];
+  // R103b-fix13 (F-06): kaki yang BARU dipasang diverifikasi ulang.
+  // POST algoOrder bisa mengembalikan ID lalu mesin menolaknya
+  // (kasus live SL 1000000314813675: reduce-only, belum ada posisi).
+  // gone -> ID di-null-kan supaya sync memasang pengganti saat entry
+  // terisi; finished -> ID dipertahankan (kaki sudah terpicu, cek fill
+  // yang berwenang); unknown -> ID dipertahankan (fail-safe).
+  const verifyPlaced = async (id: number, leg: "sl" | "tp"): Promise<number | null> => {
+    const v = await verifyAlgoOrderStatus(client, id, input.symbol);
+    if (v.outcome === "gone") {
+      verifiedRejected.push(leg);
+      return null;
+    }
+    return id;
+  };
   let slOrderId: number | null = null;
   // R103b-fix6 (D2, A2): adopsi SL yang sudah ada sebelum menempatkan.
   const adoptedSl = await findExistingLeg(client, {
@@ -602,13 +661,13 @@ export async function placeCloseLegsBestEffort(
     slOrderId = adoptedSl;
   } else {
     try {
-      slOrderId = Number((await client.placeAlgoOrder(close.sl)).algoId);
+      slOrderId = await verifyPlaced(Number((await client.placeAlgoOrder(close.sl)).algoId), "sl");
     } catch (e) {
       const err = e as BinanceError;
       if (err.code === -2021) {
         // ditunda sampai entry terisi; lanjut ke TP
       } else {
-        return { slOrderId: null, tpOrderId: null, failedLeg: "sl", failedErr: err };
+        return { slOrderId: null, tpOrderId: null, failedLeg: "sl", failedErr: err, verifiedRejected };
       }
     }
   }
@@ -622,17 +681,17 @@ export async function placeCloseLegsBestEffort(
     tpOrderId = adoptedTp;
   } else {
     try {
-      tpOrderId = Number((await client.placeAlgoOrder(close.tp)).algoId);
+      tpOrderId = await verifyPlaced(Number((await client.placeAlgoOrder(close.tp)).algoId), "tp");
     } catch (e) {
       const err = e as BinanceError;
       if (err.code === -2021) {
         // ditunda sampai entry terisi
       } else {
-        return { slOrderId, tpOrderId: null, failedLeg: "tp", failedErr: err };
+        return { slOrderId, tpOrderId: null, failedLeg: "tp", failedErr: err, verifiedRejected };
       }
     }
   }
-  return { slOrderId, tpOrderId, failedLeg: null, failedErr: null };
+  return { slOrderId, tpOrderId, failedLeg: null, failedErr: null, verifiedRejected };
 }
 
 // Penempatan kaki yang masih hilang untuk posisi yang sudah terisi
@@ -669,6 +728,69 @@ export interface MissingLegsResult {
   closed: "sl" | "tp" | null;
   closeOrderId?: number;
   error?: string;
+  // R103b-fix13 (F-06): kaki yang mendapat ID lalu terverifikasi
+  // ditolak mesin (ID di-null-kan di sini).
+  verifiedRejected?: Array<"sl" | "tp">;
+}
+
+// --- Tutup market posisi (R103b-fix13) ------------------------------------
+// SATU sumber kebenaran tutup-market posisi. Dipakai placeMissingCloseLegs
+// (kaki gagal -2021 lagi) dan gap-close (maybeGapClosePosition).
+// Membatalkan dulu kaki yang diketahui (best effort, -2011 ditelan
+// sebagai sudah tiada; gagal kode lain -> tutup gagal), lalu POST
+// MARKET reduceOnly. Gagal -> ok:false; pemanggil membiarkan kaki
+// tetap NULL supaya dicoba lagi menit berikut.
+export interface MarketCloseResult {
+  ok: boolean;
+  closeOrderId?: number;
+  slCancelled: boolean;
+  tpCancelled: boolean;
+}
+
+export async function marketClosePosition(
+  client: BinanceClient,
+  input: {
+    symbol: string;
+    closeSide: "BUY" | "SELL";
+    qty: number;
+    closeClientOrderId: string;
+    slOrderId: number | null;
+    tpOrderId: number | null;
+  },
+): Promise<MarketCloseResult> {
+  let slCancelled = false;
+  let tpCancelled = false;
+  try {
+    if (input.slOrderId != null) {
+      try {
+        await client.cancelAlgoOrder(input.slOrderId);
+        slCancelled = true;
+      } catch (e) {
+        if ((e as BinanceError).code === -2011) slCancelled = true;
+        else throw e;
+      }
+    }
+    if (input.tpOrderId != null) {
+      try {
+        await client.cancelAlgoOrder(input.tpOrderId);
+        tpCancelled = true;
+      } catch (e) {
+        if ((e as BinanceError).code === -2011) tpCancelled = true;
+        else throw e;
+      }
+    }
+    const placed = await client.placeOrder({
+      symbol: input.symbol,
+      side: input.closeSide,
+      type: "MARKET",
+      quantity: input.qty,
+      reduceOnly: true,
+      newClientOrderId: input.closeClientOrderId,
+    });
+    return { ok: true, closeOrderId: Number((placed as Record<string, unknown>).orderId), slCancelled, tpCancelled };
+  } catch {
+    return { ok: false, slCancelled, tpCancelled };
+  }
 }
 
 export async function placeMissingCloseLegs(
@@ -678,52 +800,28 @@ export async function placeMissingCloseLegs(
   const qty = roundToStep(input.filledQty, input.stepSize);
   const ids = clientOrderIds(input.copyId, input.idSuffix);
   const close = buildCloseParams(input.symbol, input.closeSide, qty, input.stopLoss, input.takeProfit, input.tickSize, ids);
+  const verifiedRejected: Array<"sl" | "tp"> = [];
   let sl = input.slOrderId;
   let tp = input.tpOrderId;
-  // Kaki mana yang batalnya sudah dipastikan (dipakai bila tutup
-  // market gagal, supaya ID yang dikembalikan tidak menunjuk order
-  // yang sudah tiada).
-  const cancelled = { sl: false, tp: false };
-  const cancelKnown = async () => {
-    if (sl != null) {
-      try {
-        await client.cancelAlgoOrder(sl);
-        cancelled.sl = true;
-      } catch (e) {
-        if ((e as BinanceError).code === -2011) cancelled.sl = true;
-        else throw e;
-      }
-    }
-    if (tp != null) {
-      try {
-        await client.cancelAlgoOrder(tp);
-        cancelled.tp = true;
-      } catch (e) {
-        if ((e as BinanceError).code === -2011) cancelled.tp = true;
-        else throw e;
-      }
-    }
-  };
   const marketClose = async (closed: "sl" | "tp"): Promise<MissingLegsResult> => {
-    try {
-      await cancelKnown();
-      const placed = await client.placeOrder({
-        symbol: input.symbol,
-        side: input.closeSide,
-        type: "MARKET",
-        quantity: qty,
-        reduceOnly: true,
-        newClientOrderId: ids.close,
-      });
-      return { slOrderId: null, tpOrderId: null, closed, closeOrderId: Number((placed as Record<string, unknown>).orderId) };
-    } catch {
-      return {
-        slOrderId: cancelled.sl ? null : sl,
-        tpOrderId: cancelled.tp ? null : tp,
-        closed: null,
-        error: "close_failed",
-      };
+    const res = await marketClosePosition(client, {
+      symbol: input.symbol,
+      closeSide: input.closeSide,
+      qty,
+      closeClientOrderId: ids.close,
+      slOrderId: sl,
+      tpOrderId: tp,
+    });
+    if (res.ok) {
+      return { slOrderId: null, tpOrderId: null, closed, closeOrderId: res.closeOrderId, verifiedRejected };
     }
+    return {
+      slOrderId: res.slCancelled ? null : sl,
+      tpOrderId: res.tpCancelled ? null : tp,
+      closed: null,
+      error: "close_failed",
+      verifiedRejected,
+    };
   };
   if (sl == null) {
     // R103b-fix6 (D2, A2): adopsi SL yang sudah ada di Binance (mis.
@@ -738,10 +836,18 @@ export async function placeMissingCloseLegs(
     } else {
       try {
         sl = Number((await client.placeAlgoOrder(close.sl)).algoId);
+        // R103b-fix13 (F-06): verifikasi kaki yang baru dipasang (lihat
+        // placeCloseLegsBestEffort). gone -> null + dicoba lagi tick
+        // berikut; finished/unknown -> ID dipertahankan.
+        const v = await verifyAlgoOrderStatus(client, sl, input.symbol);
+        if (v.outcome === "gone") {
+          sl = null;
+          verifiedRejected.push("sl");
+        }
       } catch (e) {
         const err = e as BinanceError;
         if (err.code === -2021) return await marketClose("sl");
-        return { slOrderId: sl, tpOrderId: tp, closed: null, error: err.code !== undefined ? mapBinanceCode(err.code, err.message) : "network" };
+        return { slOrderId: sl, tpOrderId: tp, closed: null, error: err.code !== undefined ? mapBinanceCode(err.code, err.message) : "network", verifiedRejected };
       }
     }
   }
@@ -756,14 +862,118 @@ export async function placeMissingCloseLegs(
     } else {
       try {
         tp = Number((await client.placeAlgoOrder(close.tp)).algoId);
+        const v = await verifyAlgoOrderStatus(client, tp, input.symbol);
+        if (v.outcome === "gone") {
+          tp = null;
+          verifiedRejected.push("tp");
+        }
       } catch (e) {
         const err = e as BinanceError;
         if (err.code === -2021) return await marketClose("tp");
-        return { slOrderId: sl, tpOrderId: tp, closed: null, error: err.code !== undefined ? mapBinanceCode(err.code, err.message) : "network" };
+        return { slOrderId: sl, tpOrderId: tp, closed: null, error: err.code !== undefined ? mapBinanceCode(err.code, err.message) : "network", verifiedRejected };
       }
     }
   }
-  return { slOrderId: sl, tpOrderId: tp, closed: null };
+  return {
+    slOrderId: sl,
+    tpOrderId: tp,
+    closed: null,
+    ...(verifiedRejected.length > 0 ? { error: "leg_rejected", verifiedRejected } : {}),
+  };
+}
+
+// --- Gap-close backstop (R103b-fix13, usul user) --------------------------
+// SATU sumber kebenaran definisi "mark menyentuh SL/TP" (cermin definisi
+// legs_crossed diagnosis fix8 §3.2): BUY: SL tersentuh bila mark <= SL,
+// TP bila mark >= TP; SELL cermin. Dipakai gap-close; JANGAN tulis ulang
+// perbandingan mark/SL/TP di tempat lain.
+export function legTouched(
+  direction: "BUY" | "SELL",
+  mark: number,
+  stopLoss: number,
+  takeProfit: number,
+): "sl" | "tp" | null {
+  if (direction === "BUY") {
+    if (mark <= stopLoss) return "sl";
+    if (mark >= takeProfit) return "tp";
+  } else {
+    if (mark >= stopLoss) return "sl";
+    if (mark <= takeProfit) return "tp";
+  }
+  return null;
+}
+
+export interface GapCloseInput {
+  symbol: string;
+  direction: "BUY" | "SELL";
+  closeSide: "BUY" | "SELL";
+  filledQty: number;
+  stopLoss: number;
+  takeProfit: number;
+  stepSize: number;
+  slOrderId: number | null;
+  tpOrderId: number | null;
+  // Mark HARUS sudah diperiksa segar oleh pemanggil (<= 120 detik,
+  // sumber binance_prices yang sama dengan settle); helper ini
+  // mempercayai nilai yang diberikan.
+  mark: number | null;
+  copyId: string;
+  idSuffix: string;
+}
+
+export interface GapCloseResult {
+  closed: "sl" | "tp" | null;
+  closeOrderId?: number;
+  error?: string;
+}
+
+// Gap-close: cadangan untuk jeda penempatan kaki, BUKAN pengganti kaki.
+// Dipanggil sync cabang (2) FILLED SETELAH penempatan kaki + cek fill
+// pada tick yang sama. Menutup market HANYA bila SEMUA benar: mark
+// tersedia, mark menyentuh sisi yang kakinya hilang/mati, dan kaki sisi
+// itu bukan live. Kaki non-null diverifikasi dulu: live/finished ->
+// jangan tutup (kaki/cek fill yang berwenang); gone -> dihitung hilang;
+// unknown -> jangan tutup (fail-safe). Tutup gagal -> closed null +
+// error 'gap_close_failed' (status tetap FILLED, tick berikut mencoba
+// lagi). Kaki Binance tetap utama: helper ini tidak pernah dipanggil
+// sebelum penempatan kaki pada tick yang sama.
+export async function maybeGapClosePosition(
+  client: BinanceClient,
+  input: GapCloseInput,
+): Promise<GapCloseResult> {
+  if (input.mark == null) return { closed: null };
+  if (input.filledQty <= 0) return { closed: null };
+  const touched = legTouched(input.direction, input.mark, input.stopLoss, input.takeProfit);
+  if (touched == null) return { closed: null };
+  // Sisi yang tersentuh diperiksa dulu; bila keduanya tersentuh
+  // (degenerat, SL == TP), SL didahulukan.
+  const sides: Array<"sl" | "tp"> = touched === "sl" ? ["sl", "tp"] : ["tp", "sl"];
+  const closeNow = async (side: "sl" | "tp"): Promise<GapCloseResult> => {
+    const res = await marketClosePosition(client, {
+      symbol: input.symbol,
+      closeSide: input.closeSide,
+      qty: roundToStep(input.filledQty, input.stepSize),
+      closeClientOrderId: clientOrderIds(input.copyId, input.idSuffix).close,
+      slOrderId: input.slOrderId,
+      tpOrderId: input.tpOrderId,
+    });
+    if (res.ok) return { closed: side, closeOrderId: res.closeOrderId };
+    return { closed: null, error: "gap_close_failed" };
+  };
+  for (const side of sides) {
+    const legId = side === "sl" ? input.slOrderId : input.tpOrderId;
+    const level = side === "sl" ? input.stopLoss : input.takeProfit;
+    const isTouched = input.direction === "BUY"
+      ? (side === "sl" ? input.mark <= level : input.mark >= level)
+      : (side === "sl" ? input.mark >= level : input.mark <= level);
+    if (!isTouched) continue;
+    if (legId == null) return await closeNow(side);
+    const v = await verifyAlgoOrderStatus(client, legId, input.symbol);
+    if (v.outcome === "gone") return await closeNow(side);
+    // live / finished / unknown -> kaki sisi ini masih berwenang;
+    // jangan tutup untuk sisi ini. Lanjut periksa sisi lain.
+  }
+  return { closed: null };
 }
 
 // --- Status entry ternormalisasi (R103b-fix3) ------------------------------
@@ -821,6 +1031,78 @@ export async function fetchAlgoFill(
   return o.status === "FILLED";
 }
 
+// --- Verifikasi status algo order (R103b-fix13: F-06 + fix8-A) ----------
+// SATU sumber kebenaran "apakah algo order ini masih ada di Binance".
+// Dipakai verifikasi-setelah-pasang (F-06: kaki yang mendapat ID lalu
+// ditolak mesin), verifikasi-setelah-batal (fix8-A), dan gap-close.
+// Klasifikasi 4-arah; FINISHED sengaja dipisah karena AMBIGU antar
+// pemakai (lihat pemakaian di cancelCloseLeg / place-verify / gap-close).
+//   live: NEW / TRIGGERING / TRIGGERED (masih terbuka / sedang terpicu).
+//   gone: CANCELED / EXPIRED / REJECTED, GET -2011 (tidak ditemukan),
+//     atau tidak ada di daftar open (fallback).
+//   finished: FINISHED (sudah terpicu dan selesai).
+//   unknown: status tak dikenal, atau GET + fallback sama-sama gagal.
+export type AlgoVerifyOutcome = "live" | "gone" | "finished" | "unknown";
+
+export async function verifyAlgoOrderStatus(
+  client: BinanceClient,
+  algoId: number,
+  symbol?: string,
+): Promise<{ outcome: AlgoVerifyOutcome }> {
+  let status: string | null = null;
+  try {
+    const a = await client.getAlgoOrder(algoId);
+    status = a.algoStatus;
+  } catch (e) {
+    if ((e as BinanceError).code === -2011) return { outcome: "gone" };
+    // GET gagal kode lain: lanjut ke fallback daftar (bila ada symbol).
+  }
+  if (status != null) {
+    if (status === "NEW" || status === "TRIGGERING" || status === "TRIGGERED") return { outcome: "live" };
+    if (status === "FINISHED") return { outcome: "finished" };
+    if (status === "CANCELED" || status === "EXPIRED" || status === "REJECTED") return { outcome: "gone" };
+    return { outcome: "unknown" };
+  }
+  if (symbol) {
+    try {
+      const open = await client.listOpenAlgoOrders(symbol);
+      return { outcome: open.some((o) => o.algoId === algoId) ? "live" : "gone" };
+    } catch {
+      return { outcome: "unknown" };
+    }
+  }
+  return { outcome: "unknown" };
+}
+
+// Batalkan SATU order algo penutup (SL/TP) dengan VERIFIKASI (fix8-A1).
+// Kontrak lama { cancelled, alreadyGone } BERUBAH dengan sengaja: hanya
+// outcome "gone" yang membuktikan kaki hilang; "open"/"unknown" berarti
+// pemanggil MEMPERTAHANKAN ID + retry (jangan null, jangan hitung).
+// -2011 saat DELETE ditelan sebagai alreadyGone (lanjut verifikasi,
+// BUKAN langsung sukses); kode lain dilempar seperti sebelumnya.
+// FINISHED dipetakan ke "gone": untuk kaki lawan itu berarti tidak ada
+// lagi yang perlu dibatalkan (plan fix8 §3.1).
+export async function cancelCloseLeg(
+  client: BinanceClient,
+  orderId: number,
+  symbol?: string,
+): Promise<{ outcome: "gone" | "open" | "unknown"; alreadyGone: boolean }> {
+  let alreadyGone = false;
+  try {
+    await client.cancelAlgoOrder(orderId);
+  } catch (e) {
+    if ((e as BinanceError).code === -2011) {
+      alreadyGone = true;
+    } else {
+      throw e;
+    }
+  }
+  const v = await verifyAlgoOrderStatus(client, orderId, symbol);
+  if (v.outcome === "live") return { outcome: "open", alreadyGone };
+  if (v.outcome === "finished") return { outcome: "gone", alreadyGone };
+  return { outcome: v.outcome, alreadyGone };
+}
+
 // Batalkan entry apa pun jalurnya. -2011 (sudah tiada) DITELAN di
 // sini; kode lain dilempar ke pemanggil (pola cancelOne yang sama).
 // Entry algo NEW dibatalkan lewat endpoint algo; entry algo yang
@@ -870,26 +1152,6 @@ export async function cancelEntryOrder(
     }
   }
   // CANCELED/EXPIRED/REJECTED/FINISHED tanpa order aktual: sudah tiada.
-}
-
-// Batalkan SATU order algo penutup (SL/TP). -2011 (sudah tiada) DITELAN
-// dan dilaporkan sebagai alreadyGone; kode lain dilempar ke pemanggil
-// (pola cancelOne yang sama). Dipakai di ketiga tempat R103b-fix7
-// (D6): cabang (2) FILLED sync, cabang (4) revoked sync, dan helper
-// cancel pass (backstop settle).
-export async function cancelCloseLeg(
-  client: BinanceClient,
-  orderId: number,
-): Promise<{ cancelled: boolean; alreadyGone: boolean }> {
-  try {
-    await client.cancelAlgoOrder(orderId);
-    return { cancelled: true, alreadyGone: false };
-  } catch (e) {
-    if ((e as BinanceError).code === -2011) {
-      return { cancelled: true, alreadyGone: true };
-    }
-    throw e;
-  }
 }
 
 // --- Replace paket salinan (R103b-fix5, Q2-A lengkap) -----------------------
@@ -1059,7 +1321,7 @@ export async function performReplaceCopyOrders(
     });
     const orderError = legs.failedErr
       ? (legs.failedErr.code !== undefined ? mapBinanceCode(legs.failedErr.code, legs.failedErr.message) : "network")
-      : null;
+      : (legs.verifiedRejected.length > 0 ? "leg_rejected" : null);
     return {
       ok: true,
       outcome: entryFilledStatus === "FILLED" ? "filled" : "partial",
@@ -1139,7 +1401,7 @@ export async function performReplaceCopyOrders(
     tpOrderId: legs.tpOrderId,
     refExceedsBalance,
     availableBalance,
-    orderError: null,
+    orderError: legs.verifiedRejected.length > 0 ? "leg_rejected" : null,
   };
 }
 
@@ -1150,12 +1412,17 @@ export async function performReplaceCopyOrders(
 // 5 pertama, tanpa key/secret/token (hanya counter + ID salinan di
 // errors). Kembalikan SATU baris JSON (tanpa "sync " di depan;
 // pemanggil yang menambahkan prefix).
+// R103b-fix13: legs_cleaned kini berarti "TERVERIFIKASI hilang"
+// (bukan "batal diterima"); cancel_attempts mencatat tiap upaya batal
+// kaki (maks 5); gap_closed menghitung penutupan gap-close.
 export function formatSyncSummary(result: {
   processed: number;
   updated: number;
   cancelled: number;
   closed: number;
   legs_cleaned: number;
+  gap_closed?: number;
+  cancel_attempts?: Array<{ copy: string; leg: "sl" | "tp"; algoId: number; result: string }>;
   revoked_cancelled: number;
   replaced: number;
   replace_blocked: number;
@@ -1169,6 +1436,8 @@ export function formatSyncSummary(result: {
     cancelled: result.cancelled,
     closed: result.closed,
     legs_cleaned: result.legs_cleaned,
+    gap_closed: result.gap_closed ?? 0,
+    cancel_attempts: (result.cancel_attempts ?? []).slice(0, 5),
     revoked_cancelled: result.revoked_cancelled,
     replaced: result.replaced,
     replace_blocked: result.replace_blocked,
@@ -1193,6 +1462,7 @@ export function formatSyncSummary(result: {
 export interface EndedCopyRow {
   copyId: string;
   symbol: string;
+  closeSide: "BUY" | "SELL";
   entryOrderId: number | null;
   slOrderId: number | null;
   tpOrderId: number | null;
@@ -1209,6 +1479,10 @@ export interface CancelPassResult {
   copyId: string;
   action: "cancelled" | "adjusted" | "left_running" | "closed" | "cleaned" | "failed";
   detail?: string;
+  // R103b-fix13 (fix8-A4): info verifikasi untuk cancel_attempts di summary.
+  leg?: "sl" | "tp";
+  algoId?: number;
+  verified?: "gone" | "open" | "unknown" | "failed";
 }
 
 export async function cancelOrdersForEndedSignals(
@@ -1228,23 +1502,63 @@ export async function cancelOrdersForEndedSignals(
         // batalkan kaki LAWAN saja. JANGAN PERNAH menempatkan kaki
         // di cabang ini (posisi tidak ada lagi). ID kaki yang terisi
         // dipertahankan sebagai riwayat; ID lawan di-null-kan hanya
-        // bila batal sukses atau -2011.
+        // bila batal TERVERIFIKASI hilang (fix8-A); gagal verifikasi
+        // -> ID dipertahankan, aksi "failed", retry lewat sync (2c)
+        // atau backstop berikut.
+        const oppositeLeg = row.orderStatus === "sl_hit" ? "tp" : "sl";
         const oppositeId = row.orderStatus === "sl_hit" ? row.tpOrderId : row.slOrderId;
+        const oppositeLevel = row.orderStatus === "sl_hit" ? row.takeProfit : row.stopLoss;
         if (!oppositeId) {
+          // R103b-fix13 (fix8-A3): sapuan yatim. ID lawan sudah null
+          // tapi kaki yatim mungkin masih hidup di Binance (kasus
+          // V4-2 bila terulang). Cari lewat prefix + sisi + trigger
+          // + kuantitas (findExistingLeg); bila ketemu, batalkan
+          // terverifikasi. Tanpa filledQty, sapuan dilewati (kaki
+          // tidak bisa diidentifikasi dengan aman).
+          if (row.filledQty != null && row.filledQty > 0) {
+            try {
+              const orphan = await findExistingLeg(client, {
+                symbol: row.symbol,
+                copyId: row.copyId,
+                closeSide: row.closeSide,
+                triggerPrice: oppositeLevel,
+                qty: row.filledQty,
+                tickSize: row.tickSize,
+                stepSize: row.stepSize,
+              });
+              if (orphan != null) {
+                const res = await cancelCloseLeg(client, orphan, row.symbol);
+                if (res.outcome === "gone") {
+                  out.push({ copyId: row.copyId, action: "cleaned", detail: "orphan leg cancelled", leg: oppositeLeg, algoId: orphan, verified: "gone" });
+                } else {
+                  out.push({ copyId: row.copyId, action: "failed", detail: "orphan cancel unverified", leg: oppositeLeg, algoId: orphan, verified: res.outcome });
+                }
+                continue;
+              }
+            } catch (e) {
+              const err = e as BinanceError;
+              out.push({ copyId: row.copyId, action: "failed", detail: err.message, leg: oppositeLeg });
+              continue;
+            }
+          }
           out.push({ copyId: row.copyId, action: "left_running", detail: "no opposite leg" });
           continue;
         }
         try {
-          await cancelCloseLeg(client, oppositeId);
-          if (row.orderStatus === "sl_hit") {
-            await onUpdate(row.copyId, { orderStatus: "sl_hit", tpOrderId: null });
+          const res = await cancelCloseLeg(client, oppositeId, row.symbol);
+          if (res.outcome === "gone") {
+            if (row.orderStatus === "sl_hit") {
+              await onUpdate(row.copyId, { orderStatus: "sl_hit", tpOrderId: null });
+            } else {
+              await onUpdate(row.copyId, { orderStatus: "tp_hit", slOrderId: null });
+            }
+            out.push({ copyId: row.copyId, action: "cleaned", detail: "opposite leg cancelled", leg: oppositeLeg, algoId: oppositeId, verified: "gone" });
           } else {
-            await onUpdate(row.copyId, { orderStatus: "tp_hit", slOrderId: null });
+            out.push({ copyId: row.copyId, action: "failed", detail: "opposite cancel unverified", leg: oppositeLeg, algoId: oppositeId, verified: res.outcome });
           }
-          out.push({ copyId: row.copyId, action: "cleaned", detail: "opposite leg cancelled" });
         } catch (e) {
           const err = e as BinanceError;
-          out.push({ copyId: row.copyId, action: "failed", detail: err.message });
+          out.push({ copyId: row.copyId, action: "failed", detail: err.message, leg: oppositeLeg, algoId: oppositeId, verified: "failed" });
         }
         continue;
       }
