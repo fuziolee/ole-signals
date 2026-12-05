@@ -57,24 +57,46 @@ Deno.serve(async (req) => {
 
   const supabase = createClient(supabaseUrl, serviceRoleKey);
   const { data, error } = await supabase.rpc("settle_signals");
-  if (error) {
-    return json({ ok: false, error: `settle_signals gagal: ${error.message}` }, 500);
-  }
+  // R103b-fix14 (D3): cancel pass di bawah adalah jalur primer Q6 dan
+  // TIDAK BOLEH bergantung pada suksesnya RPC settle. Dulu satu error
+  // RPC melewatkan seluruh pass pada tick itu (return 500 di sini).
+  // Kini error dicatat dan pass tetap jalan; base kosong bila RPC gagal.
+  const settleError = error ? `settle_signals gagal: ${error.message}` : null;
 
   // --- R103b Q6: cancel pass langsung (bukan pg_net, bukan sync loop) ---
   const cancelSummary = { checked: 0, cancelled: 0, closed: 0, cleaned: 0, left_running: 0, errors: [] as string[] };
-  try {
-    const { data: ended, error: endedError } = await supabase
+  if (settleError) cancelSummary.errors.push(settleError);
+  // R103b-fix14 (D1): seleksi DUA FASE. Dulu satu query limit 50 tanpa
+  // order: baris tp_hit/sl_hit yang sudah bersih TIDAK PERNAH keluar
+  // dari himpunan, sehingga baris 'sent' yang baru berakhir (order
+  // live yang bisa terisi, kasus V8) bisa terpotong selamanya. Kini
+  // fase 1 mengambil baris yang ordernya masih live dulu, fase 2
+  // mengambil baris tertutup (fix7 D6: supaya kaki lawannya dibatalkan,
+  // bukan dibiarkan yatim). Order synced_at ASC + onUpdate yang
+  // menyentuh synced_at membuat baris berotasi.
+  const ENDED_SELECT = "id,signal_id,follower_id,order_status,binance_filled_qty,binance_order_id,binance_sl_order_id,binance_tp_order_id,signals!inner(pair,direction,stop_loss,take_profit,status,entry_type)";
+  const fetchEndedPhase = async (statuses: string[]) => {
+    const { data: phase, error: phaseError } = await supabase
       .from("copies")
-      .select("id,signal_id,follower_id,order_status,binance_filled_qty,binance_order_id,binance_sl_order_id,binance_tp_order_id,signals!inner(pair,direction,stop_loss,take_profit,status,entry_type)")
-      // R103b-fix7 (D6, backstop; SATU PAKET ATOMIK dengan split
-      // helper tp_hit/sl_hit di cancelOrdersForEndedSignals): baris
-      // yang sudah tertutup ikut dipilih supaya kaki lawannya
-      // dibatalkan, bukan dibiarkan yatim.
-      .in("order_status", ["sent", "partial", "filled", "replacing", "tp_hit", "sl_hit"])
+      .select(ENDED_SELECT)
+      .in("order_status", statuses)
       .not("binance_order_id", "is", null)
       .in("signals.status", ["WIN", "LOSS", "CANCELLED", "EXPIRED"])
+      .order("synced_at", { ascending: true, nullsFirst: true })
       .limit(50);
+    if (phaseError) throw new Error("baca salinan berakhir: " + phaseError.message);
+    return (phase ?? []) as unknown[];
+  };
+  try {
+    let ended: unknown[] = [];
+    let endedError: { message: string } | null = null;
+    try {
+      const phase1 = await fetchEndedPhase(["sent", "partial", "replacing"]);
+      const phase2 = await fetchEndedPhase(["filled", "tp_hit", "sl_hit"]);
+      ended = [...phase1, ...phase2];
+    } catch (e) {
+      endedError = { message: (e as Error).message };
+    }
     if (endedError) {
       cancelSummary.errors.push("baca salinan berakhir: " + endedError.message);
     } else if (ended && ended.length > 0) {
@@ -159,5 +181,5 @@ Deno.serve(async (req) => {
   }
 
   const base = (data ?? {}) as Record<string, unknown>;
-  return json({ ...base, cancel: cancelSummary });
+  return json({ ...base, ...(settleError ? { ok: false, settle_error: settleError } : {}), cancel: cancelSummary });
 });
