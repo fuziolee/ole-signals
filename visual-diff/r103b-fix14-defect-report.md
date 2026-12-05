@@ -104,3 +104,29 @@ Parent membaca plan + laporan §1-§7, membaca diff lengkap 3 file fungsi baris 
 Deploy DITAHAN sampai uji live V8 selesai. Deploy di tengah uji akan mencemari bukti V8 (order baru dua arah sedang berjalan di kode fix13). Langkah berikut sesudah V8 selesai: commit lokal, deploy via GitHub + redeploy settle-signals dan binance-sync-orders (dengan verifikasi salinan _shared, pelajaran fix13), lalu uji live fixture ulang alur V8 (posting SELL PENDING + salin + batal lewat app, cek Binance 1-2 menit: entry + TP hilang, baris 'cancelled_signal').
 
 Batas yang dibawa ke deploy: hitungan baris live tidak terverifikasi (D1 struktural); sintaks supabase-js .not() di F4 butuh bukti live; celah tetangga §6 (cabang 'partial' batal mentah + catch luar -2011; fase 2 bisa dipadati) tetap terbuka untuk ronde berikut bila diperintahkan.
+
+## 9. Deploy (2026-12-05, selesai 21:20 WIB)
+
+Langkah 1 GitHub selesai ~15:00 WIB, HEAD 32ce081 (4 commit, satu per direktori; parent verifikasi lewat shallow clone: HEAD + jumlah baris + jangkar cocok).
+
+Langkah 2 redeploy dashboard memakan 5 kali percobaan dan selesai hanya lewat tab user sendiri:
+- Paste otomatis MATI di ketiga browser (cloud Env 1, cloud Env 2, device): Ctrl+V ditolak tool browser, Paste menu konteks Monaco no-op (bukti same-origin TESTPASTE123 di device).
+- Editor dashboard TIDAK menyimpan edit yang belum disimpan di sisi server: menutup tab membuang tempelan (terbukti di 3 jendela terpisah, hasil identik). Tempel + Deploy harus dalam satu sesi.
+- Pelajaran baru ronde ini: tempelan user bersifat lokal per tab. Agent yang membuka fungsi yang sama di jendela/tab lain hanya melihat konten DEPLOYED terakhir, bukan tempelan user. Verifikasi tempelan manual HARUS dilakukan di tab user sendiri yang dibagikan lewat kontrol (bukti: agent settle-signals memeriksa sync-orders dari jendelanya sendiri dan melihat konten lama 1662/953, padahal tempelan fix14 sudah ada di tab user adfbe1a0).
+- settle-signals Deploy #13 (21:12-21:16 WIB): diverifikasi di tab user (binance-orders.ts 1768 baris + cancelEntryOrderVerified 3 hasil, index.ts 185 baris + fetchEndedPhase 3 hasil, impor line 28 tetap ../_shared/binance-orders.ts), klik Deploy tanpa error, Overview "Last deployed a few seconds ago", DEPLOYMENTS 13.
+- binance-sync-orders Deploy #10 (21:16-21:20 WIB): diverifikasi di tab user (binance-orders.ts 1768 baris + cancelEntryOrderVerified di line 1169, index.ts 974 baris + selB1 line 163 + selB2 line 170), klik Deploy tanpa error, Overview "Last deployed a minute ago", deployment 5 Des 21:18 WIB, DEPLOYMENTS 10, 2 invocations sejak deploy terakhir, tanpa error.
+- Probe parent pasca-deploy (curl OPTIONS, 21:20 WIB): settle-signals 204, binance-sync-orders 204, binance-send-order 204 (tidak berubah).
+- Selisih nomor deployment TERSELESAIKAN: angka #20/#24 yang dilaporkan agent sebelumnya adalah salah baca. Angka benar #13/#10 konsisten dengan fix13 (#12/#9), masing-masing naik 1.
+
+Menunggu: uji live fixture ulang alur V8 (posting SELL PENDING + salin + batal lewat app, cek Binance 1-2 menit: entry + TP hilang, baris 'cancelled_signal'). Uji itu sekaligus bukti live sintaks .not() F4.
+
+## 10. Uji live pasca-deploy: LULUS (2026-12-05 21:29-21:38 WIB, browser perangkat, task 516a3c1d)
+
+Fixture (akun tes @trader_tes, BTCUSDT SELL Stop, RR 1:3, risiko $50,00): mark live saat posting 43.475,80 (mark persiapan 43.645,38 sudah basi, dihitung ulang dengan rumus fixture). Entry 43.325,80 / SL 43.340,80 / TP 43.280,80 / notional 144.419,33 / leverage 40x / qty 3,3333 / margin 3.610,48 / jarak entry ke mark 150 USD (125 poin). Baseline: app 0 sinyal terbuka (kuota 0/2), Total sinyal 21, WR 52,4%, profit bersih $70,78, Total R 3,20, saldo simulasi $10.070,78; Binance demo saldo 4.565,1315 USDT, 0 posisi, 0 open order, Cross 40x.
+- 21:31 sinyal diposting (validasi form lolos). 21:32 disalin (notional + leverage sama, saldo acuan 10.000). Binance 21:32:15: entry Stop Market Sell trigger Mark <= 43.325,80 (144.417,89 USDT, ID 1000000316304074) + TP Market Buy trigger Mark <= 43.280,80 (144.267,90 USDT, ID 1000000316304081), keduanya live di Open Orders.
+- 21:34 sinyal dibatalkan lewat UI app ("Dibatalkan pada 5 Des 2026, 21.34", kuota kembali 0/2).
+- 21:36 (~2 menit sesudah batal) Binance: Open Orders 0, Positions 0. Conditional Order History (USD-M, Bersyarat) menunjukkan KEDUA order "Dibatalkan", keduanya ditempatkan 21:32:15. Tidak ada pembatalan manual di Binance pada titik mana pun.
+- 21:37 baris copy di app berubah ke "Order dibatalkan - sinyal berakhir" (order_status 'cancelled_signal'). Tepat sesudah batal label sempat masih menampilkan "Order terkirim - menunggu entry" (display lag satu siklus sync; pembatalan Binance sendiri sudah selesai).
+- 21:38 snapshot akhir: saldo Binance 4.565,1315 USDT (tidak berubah), 0 posisi, 0 open order, Cross 40x; statistik app tidak berubah. Bukti penentu tambahan: pada 21:38 mark Binance sudah turun ke 43.257,3 (di bawah kedua trigger 43.325,80 dan 43.280,80) namun tidak ada posisi yang terbuka, membuktikan order sudah dibatalkan sebelum harga melewati trigger.
+
+Verifikasi independen parent lewat REST (akun tes): copy f4e2c0b7-d9ee-4f89-9c99-7c0207f89f4f order_status 'cancelled_signal', order_error null, binance_sl_order_id null, binance_tp_order_id null (kedua kaki terverifikasi hilang lalu di-nulled), binance_filled_qty null, created_at 14:32:13Z. Sinyal 26ea6d7c-2bac-47ca-a87a-07ce4c606973 status CANCELLED, entry 43325,8 / SL 43340,8 / TP 43280,8, closed_at 14:34:05Z. Dua sumber sepakat (Binance Conditional History + baris DB). Bug V8 TERTUTUP. Sintaks .not() F4 ikut terbukti live lewat seleksi fase yang mengembalikan baris segar ini.
