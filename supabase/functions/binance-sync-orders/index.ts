@@ -147,16 +147,37 @@ Deno.serve(async (req) => {
   // R103b-fix13 (fix8-A2): tp_hit/sl_hit ikut masuk batch supaya kaki
   // lawan yang ID-nya masih ada bisa di-retry batalkannya di cabang
   // (2c); cabang (2)/(2b) tidak menyentuh baris itu.
-  const { data: copies, error: copiesError } = await serviceClient
+  // R103b-fix14 (D1): batch TIGA SELEKSI. Dulu satu query limit 50
+  // order synced_at ASC: baris tp_hit/sl_hit yang ID kaki lawannya
+  // sudah null tidak melakukan apa pun di cabang (2c) dan synced_at-nya
+  // beku, sehingga jongkok di depan batch selamanya dan baris segar
+  // (synced_at = now) tidak pernah masuk. Kini seleksi A mengambil
+  // kerja live, B1/B2 hanya baris tertutup yang kaki lawannya MASIH
+  // ADA (satu-satunya yang cabang (2c) kerjakan).
+  const { data: selA, error: errA } = await serviceClient
     .from("copies")
     .select("*")
-    .in("order_status", ["sending", "sent", "partial", "filled", "replacing", "tp_hit", "sl_hit"])
+    .in("order_status", ["sending", "sent", "partial", "filled", "replacing"])
     .order("synced_at", { ascending: true, nullsFirst: true })
     .limit(BATCH_LIMIT);
-  if (copiesError || !copies) {
+  const { data: selB1, error: errB1 } = await serviceClient
+    .from("copies")
+    .select("*")
+    .eq("order_status", "tp_hit")
+    .not("binance_sl_order_id", "is", null)
+    .order("synced_at", { ascending: true, nullsFirst: true })
+    .limit(BATCH_LIMIT);
+  const { data: selB2, error: errB2 } = await serviceClient
+    .from("copies")
+    .select("*")
+    .eq("order_status", "sl_hit")
+    .not("binance_tp_order_id", "is", null)
+    .order("synced_at", { ascending: true, nullsFirst: true })
+    .limit(BATCH_LIMIT);
+  if (errA || errB1 || errB2 || !selA || !selB1 || !selB2) {
     return json({ ok: false, code: "db", error: "Gagal membaca salinan." }, 500);
   }
-  const rows = copies as unknown as CopyRow[];
+  const rows = [...(selA as unknown as CopyRow[]), ...(selB1 as unknown as CopyRow[]), ...(selB2 as unknown as CopyRow[])];
   result.processed = rows.length;
 
   // Sinyal + registry untuk batch ini.
