@@ -2431,6 +2431,7 @@ function sendErrorMessage(res) {
     invalid_key: 'binErrInvalidKey', invalid_permissions: 'binErrInvalidPerm',
     no_trade: 'binErrNoTrade', network: 'binErrNetwork',
     insufficient_balance: 'cpErrSendBalance', margin_insufficient: 'cpErrSendBalance',
+    trigger_passed: 'cpErrSendTriggerPassed',
     order_rejected: 'cpErrSendRejected', reduce_only_rejected: 'cpErrSendReduceOnly',
     not_connected: 'cpErrSendNotConnected', signal_not_pending: 'cpErrSendNotPending',
     locked: 'cpErrSendLocked', duplicate_flagged: 'cpErrSendDuplicate',
