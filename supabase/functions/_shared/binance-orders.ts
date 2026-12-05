@@ -1154,6 +1154,46 @@ export async function cancelEntryOrder(
   // CANCELED/EXPIRED/REJECTED/FINISHED tanpa order aktual: sudah tiada.
 }
 
+// Batalkan entry + VERIFIKASI hilang (R103b-fix14, D2).
+// cancelEntryOrder di atas tidak memverifikasi apa pun, dan pemakai
+// lamanya (cabang fall-through cancelOrdersForEndedSignals) langsung
+// menandai 'cancelled_signal' sesudahnya: satu -2011 dari kaki mana
+// pun menandai seluruh paket selesai tanpa menyentuh order lain.
+// Helper ini menutup celah itu: sesudah batal, baca ulang keadaan
+// entry lewat fetchEntryState; verifikasi yang berwenang, bukan
+// hasil cancel. FILLED dipetakan ke "open": posisi sudah terbuka,
+// JANGAN tandai selesai, biarkan tick berikut merutekan baris ke
+// jalur filled yang menempatkan kaki.
+export type EntryCancelOutcome = "gone" | "open" | "unknown";
+
+export async function cancelEntryOrderVerified(
+  client: BinanceClient,
+  symbol: string,
+  orderId: number,
+  entryType: "stop" | "limit",
+): Promise<{ outcome: EntryCancelOutcome; detail?: string }> {
+  let cancelError: string | null = null;
+  try {
+    await cancelEntryOrder(client, symbol, orderId, entryType);
+  } catch (e) {
+    cancelError = (e as Error).message;
+  }
+  try {
+    const st = await fetchEntryState(client, symbol, orderId, entryType);
+    if (st.status === "CANCELED" || st.status === "EXPIRED" || st.status === "REJECTED") {
+      return { outcome: "gone" };
+    }
+    if (st.status === "FILLED") {
+      return { outcome: "open", detail: "entry filled during cancel" };
+    }
+    return { outcome: "open", detail: cancelError ?? undefined };
+  } catch (e) {
+    const err = e as BinanceError;
+    if (err.code === -2011) return { outcome: "gone" };
+    return { outcome: "unknown", detail: cancelError ?? err.message };
+  }
+}
+
 // --- Replace paket salinan (R103b-fix5, Q2-A lengkap) -----------------------
 // Satu implementasi replace yang dipakai binance-send-order (jalur
 // action replace, fast path klien) dan binance-sync-orders (cabang
@@ -1643,11 +1683,77 @@ export async function cancelOrdersForEndedSignals(
         out.push({ copyId: row.copyId, action: "adjusted", detail: "filled=0" });
         continue;
       }
-      if (row.slOrderId) await client.cancelAlgoOrder(row.slOrderId);
-      if (row.tpOrderId) await client.cancelAlgoOrder(row.tpOrderId);
-      await cancelEntryOrder(client, row.symbol, row.entryOrderId, row.entryType);
-      await onUpdate(row.copyId, { orderStatus: "cancelled_signal" });
-      out.push({ copyId: row.copyId, action: "cancelled" });
+      // R103b-fix14 (D2): batal TERVERIFIKASI. Cabang lama membatalkan
+      // SL/TP/entry tanpa verifikasi lalu menandai 'cancelled_signal':
+      // satu -2011 dari kaki mana pun menandai SELURUH paket selesai
+      // tanpa menyentuh order lain (V8: order yatim). Kini tiap order
+      // diverifikasi hilang; hanya bila SEMUA hilang baris ditandai
+      // selesai; bila ada yang masih terbuka/tak diketahui, aksi
+      // "failed", ID dipertahankan, retry menit berikut. -2011
+      // ditangani DI DALAM cancelCloseLeg / cancelEntryOrderVerified
+      // (alreadyGone lalu verifikasi), tidak pernah menandai paket
+      // selesai sendirian.
+      // SEBELUM membatalkan apa pun, baca keadaan entry: bila sudah
+      // terisi (penuh/sebagian), kaki JANGAN dibatalkan (posisi butuh
+      // pelindung, Q9.2); tulis status filled/partial supaya tick
+      // berikut merutekan baris ke jalur yang menempatkan kaki
+      // (cabang 'filled'/'partial' helper ini, atau cabang (2) sync).
+      try {
+        const pre = await fetchEntryState(client, row.symbol, row.entryOrderId, row.entryType);
+        if (pre.status === "FILLED") {
+          await onUpdate(row.copyId, { orderStatus: "filled" });
+          out.push({ copyId: row.copyId, action: "left_running", detail: "entry filled, routed to filled" });
+          continue;
+        }
+        if (pre.status === "PARTIALLY_FILLED") {
+          await onUpdate(row.copyId, { orderStatus: "partial" });
+          out.push({ copyId: row.copyId, action: "left_running", detail: "entry partially filled, routed to partial" });
+          continue;
+        }
+      } catch (e) {
+        if ((e as BinanceError).code !== -2011) throw e;
+        // -2011: entry sudah tiada, lanjut batal kaki di bawah.
+      }
+      const outcomes: string[] = [];
+      let allGone = true;
+      let firstOpenLeg: { leg: "sl" | "tp"; algoId: number; verified: "open" | "unknown" } | null = null;
+      const gonePatch: { slOrderId?: number | null; tpOrderId?: number | null } = {};
+      if (row.slOrderId) {
+        const res = await cancelCloseLeg(client, row.slOrderId, row.symbol);
+        outcomes.push("sl:" + res.outcome);
+        if (res.outcome === "gone") gonePatch.slOrderId = null;
+        else {
+          allGone = false;
+          if (!firstOpenLeg) firstOpenLeg = { leg: "sl", algoId: row.slOrderId, verified: res.outcome };
+        }
+      }
+      if (row.tpOrderId) {
+        const res = await cancelCloseLeg(client, row.tpOrderId, row.symbol);
+        outcomes.push("tp:" + res.outcome);
+        if (res.outcome === "gone") gonePatch.tpOrderId = null;
+        else {
+          allGone = false;
+          if (!firstOpenLeg) firstOpenLeg = { leg: "tp", algoId: row.tpOrderId, verified: res.outcome };
+        }
+      }
+      const entryRes = await cancelEntryOrderVerified(client, row.symbol, row.entryOrderId, row.entryType);
+      outcomes.push("entry:" + entryRes.outcome + (entryRes.detail ? "(" + entryRes.detail + ")" : ""));
+      if (entryRes.outcome !== "gone") allGone = false;
+      if (allGone) {
+        await onUpdate(row.copyId, { orderStatus: "cancelled_signal", slOrderId: null, tpOrderId: null });
+        out.push({ copyId: row.copyId, action: "cancelled", detail: outcomes.join(", ") });
+      } else {
+        // Progres parsial: null-kan hanya kaki yang terverifikasi
+        // gone; order_status dipertahankan supaya baris tetap masuk
+        // seleksi dan retry menit berikut.
+        await onUpdate(row.copyId, { orderStatus: row.orderStatus ?? "sent", ...gonePatch });
+        out.push({
+          copyId: row.copyId,
+          action: "failed",
+          detail: outcomes.join(", "),
+          ...(firstOpenLeg ? { leg: firstOpenLeg.leg, algoId: firstOpenLeg.algoId, verified: firstOpenLeg.verified } : {}),
+        });
+      }
     } catch (e) {
       const err = e as BinanceError;
       if (err.code === -2011) {
