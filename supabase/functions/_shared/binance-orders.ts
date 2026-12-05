@@ -116,6 +116,7 @@ const BINANCE_CODE_MAP: Record<number, string> = {
   [-2018]: "insufficient_balance",
   [-2019]: "margin_insufficient",
   [-2022]: "reduce_only_rejected",
+  [-2021]: "trigger_passed",
   [-2011]: "order_not_found",
   [-4120]: "algo_order_required",
 };
