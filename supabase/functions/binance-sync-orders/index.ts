@@ -50,6 +50,7 @@ import {
   formatSyncSummary,
   mapBinanceCode,
   maybeGapClosePosition,
+  notifyOrderEvent,
   performReplaceCopyOrders,
   placeMissingCloseLegs,
   type BinanceError,
@@ -79,6 +80,7 @@ interface CopyRow {
   binance_sl_order_id: string | null;
   binance_tp_order_id: string | null;
   order_status: string | null;
+  order_error: string | null;
   binance_filled_qty: number | null;
   filled_at: string | null;
   synced_at: string | null;
@@ -125,6 +127,7 @@ Deno.serve(async (req) => {
     closed: 0,
     legs_cleaned: 0,
     gap_closed: 0,
+    notified: 0,
     cancel_attempts: [] as Array<{ copy: string; leg: "sl" | "tp"; algoId: number; result: string }>,
     revoked_cancelled: 0,
     replaced: 0,
@@ -281,6 +284,9 @@ Deno.serve(async (req) => {
       if (Date.now() - syncedAt > STALE_SENDING_MINUTES * 60_000) {
         await updateCopy(row.id, { order_status: "failed", order_error: "stale_sending" });
         result.stale_reset++;
+        // R103c (Q17): klaim 'sending' basi = pengiriman order
+        // tidak selesai. Best-effort.
+        if (await notifyOrderEvent(serviceClient, row.id, "failed", "stale_sending")) result.notified++;
         continue;
       }
       continue;
@@ -319,6 +325,11 @@ Deno.serve(async (req) => {
                 ...(row.order_status === "sl_hit"
                   ? { binance_tp_order_id: null }
                   : { binance_sl_order_id: null }),
+                // R103c (V7-F2): 'cancel_unverified' basi dari
+                // retry gagal sebelumnya dibersihkan saat batal
+                // akhirnya terverifikasi hilang. Nilai lain
+                // dipertahankan.
+                ...(row.order_error === "cancel_unverified" ? { order_error: null } : {}),
               });
             } else {
               await updateCopy(row.id, { order_status: row.order_status, order_error: "cancel_unverified" });
@@ -356,6 +367,9 @@ Deno.serve(async (req) => {
               binance_tp_order_id: null,
             });
             result.closed++;
+            // R103c (Q17): posisi revoked tertutup saat kaki
+            // ditempatkan (market close).
+            if (await notifyOrderEvent(serviceClient, row.id, legs.closed === "sl" ? "sl" : "tp")) result.notified++;
           } else {
             await updateCopy(row.id, {
               order_status: "filled",
@@ -434,6 +448,10 @@ Deno.serve(async (req) => {
               ...(row.order_status === "sl_hit"
                 ? { binance_tp_order_id: null }
                 : { binance_sl_order_id: null }),
+              // R103c (V7-F2): 'cancel_unverified' basi dari retry
+              // gagal sebelumnya dibersihkan saat batal akhirnya
+              // terverifikasi hilang. Nilai lain dipertahankan.
+              ...(row.order_error === "cancel_unverified" ? { order_error: null } : {}),
             });
           } else {
             await updateCopy(row.id, { order_status: row.order_status, order_error: "cancel_unverified" });
@@ -625,6 +643,9 @@ Deno.serve(async (req) => {
             // post_cancel: paket lama sudah dibatalkan, boleh
             // 'failed'; retry-as-send aman (tidak ada yang live).
             await updateCopy(row.id, { order_status: "failed", order_error: res.code ?? "unknown" });
+            // R103c (Q17): replace gagal sesudah batal -> paket
+            // lama hilang dan paket baru tidak terpasang.
+            if (await notifyOrderEvent(serviceClient, row.id, "failed", res.code ?? "unknown")) result.notified++;
           }
           continue;
         }
@@ -636,6 +657,9 @@ Deno.serve(async (req) => {
             order_status: "sent",
             order_error: res.orderError ?? null,
           });
+          // R103c (Q17): replace berhasil, paket baru terkirim.
+          // Idempotensi helper menekan 'sent' kedua.
+          if (await notifyOrderEvent(serviceClient, row.id, "sent")) result.notified++;
         } else {
           await updateCopy(row.id, {
             binance_sl_order_id: res.slOrderId == null ? null : String(res.slOrderId),
@@ -645,6 +669,8 @@ Deno.serve(async (req) => {
             filled_at: res.filledAt,
             order_error: res.orderError ?? null,
           });
+          // R103c (Q17): replace berhasil dan entry langsung terisi.
+          if (await notifyOrderEvent(serviceClient, row.id, "filled")) result.notified++;
         }
         result.replaced++;
       } catch (e) {
@@ -742,6 +768,9 @@ Deno.serve(async (req) => {
             binance_tp_order_id: null,
           });
           result.closed++;
+          // R103c (Q17): tick yang sama terisi + tutup -> HANYA
+          // notifikasi penutup (bukan order_filled).
+          if (await notifyOrderEvent(serviceClient, row.id, legs.closed === "sl" ? "sl" : "tp")) result.notified++;
           continue;
         }
         await updateCopy(row.id, {
@@ -751,6 +780,12 @@ Deno.serve(async (req) => {
           binance_tp_order_id: legs.tpOrderId == null ? null : String(legs.tpOrderId),
           ...(legs.error ? { order_error: legs.error } : { order_error: null }),
         });
+        // R103c (Q17): fill pertama (dari 'sent') -> 'filled'.
+        // Bila baris sudah 'partial', fill sudah dinotifikasi di
+        // tick lama; gerbang ini menghemat satu RPC.
+        if (row.order_status === "sent") {
+          if (await notifyOrderEvent(serviceClient, row.id, "filled")) result.notified++;
+        }
         continue;
       }
       if (entry.status === "FILLED") {
@@ -767,6 +802,9 @@ Deno.serve(async (req) => {
             binance_tp_order_id: null,
           });
           result.closed++;
+          // R103c (Q17): tick yang sama terisi + tutup -> HANYA
+          // notifikasi penutup (bukan order_filled).
+          if (await notifyOrderEvent(serviceClient, row.id, legs.closed === "sl" ? "sl" : "tp")) result.notified++;
           continue;
         }
         // R103b-fix6 (D2, A1 tulis-dulu): catat ID kaki + qty terisi
@@ -851,6 +889,13 @@ Deno.serve(async (req) => {
           ...(slHit && oppositeCancelled ? { binance_tp_order_id: null } : {}),
           ...(tpHit && oppositeCancelled ? { binance_sl_order_id: null } : {}),
           ...(oppositeError ? { order_error: oppositeError } : {}),
+          // R103c (V7-F2): kaki lawan batal terverifikasi, tapi patch
+          // ini tidak menulis order_error (legs null) -> string
+          // 'cancel_unverified' basi dari tick gagal sebelumnya
+          // bertahan. Bersihkan HANYA nilai itu, HANYA bila legs
+          // null (bila legs ada, order_error sudah ditulis dari
+          // legs.error di atas).
+          ...(oppositeCancelled && !legs && row.order_error === "cancel_unverified" ? { order_error: null } : {}),
         };
         try {
           const risks = await client.getPositionRisk(sig.pair);
@@ -896,6 +941,21 @@ Deno.serve(async (req) => {
           }
         }
         await updateCopy(row.id, patch);
+        // R103c (Q17): notifikasi transisi status akhir. Hanya saat
+        // status BERUBAH dari baris sebelumnya (helper juga
+        // mendedup): fill pertama dari 'sent' -> 'filled'; penutup
+        // sl_hit/tp_hit dari fill/leg/gap-close pada tick ini.
+        // 'filled' yang sudah 'filled' tidak dinotifikasi lagi.
+        {
+          const finalStatus = patch.order_status as string;
+          if (finalStatus === "sl_hit" && row.order_status !== "sl_hit") {
+            if (await notifyOrderEvent(serviceClient, row.id, "sl")) result.notified++;
+          } else if (finalStatus === "tp_hit" && row.order_status !== "tp_hit") {
+            if (await notifyOrderEvent(serviceClient, row.id, "tp")) result.notified++;
+          } else if (finalStatus === "filled" && row.order_status === "sent") {
+            if (await notifyOrderEvent(serviceClient, row.id, "filled")) result.notified++;
+          }
+        }
         continue;
       }
       if (entry.status === "CANCELED" || entry.status === "EXPIRED") {
@@ -947,6 +1007,19 @@ Deno.serve(async (req) => {
         // supaya kebenaran keluarnya tidak hilang.
         const status = rewriteStatus && patch.orderStatus === "cancelled_signal" ? rewriteStatus : patch.orderStatus;
         await updateCopy(copyId, mapPatch({ ...patch, orderStatus: status }));
+        // R103c (Q17): transisi lewat cancel pass. Status sebelumnya
+        // dibaca dari baris batch (belum ditulis ulang di sini):
+        // tutup market -> 'tp'/'sl'; fill pertama dari 'sent' ->
+        // 'filled'. 'cancelled'/'cancelled_signal'/'left_running'/
+        // 'adjusted'/'cleaned' TIDAK memicu notifikasi.
+        const prevStatus = rows.find((x) => x.id === copyId)?.order_status;
+        if (patch.orderStatus === "sl_hit" && prevStatus !== "sl_hit") {
+          if (await notifyOrderEvent(serviceClient, copyId, "sl")) result.notified++;
+        } else if (patch.orderStatus === "tp_hit" && prevStatus !== "tp_hit") {
+          if (await notifyOrderEvent(serviceClient, copyId, "tp")) result.notified++;
+        } else if ((patch.orderStatus === "filled" || patch.orderStatus === "partial") && prevStatus === "sent") {
+          if (await notifyOrderEvent(serviceClient, copyId, "filled")) result.notified++;
+        }
       });
       result.cancelled += outs.filter((o) => o.action === "cancelled" || o.action === "adjusted").length;
       result.closed += outs.filter((o) => o.action === "closed").length;
