@@ -828,13 +828,20 @@ Deno.serve(async (req) => {
         // Bila cek sesudahnya menemukan sl_hit/tp_hit, patch kedua
         // di bawah mengubah statusnya (penulisan ini idempotent).
         if (legs) {
+          // R103b-fix21 (F7, sisa fix16): tulis-dulu tidak boleh
+          // menghapus jejak failure lama dengan null. legs.error
+          // tetap ditulis segera; bila legs bersih, null hanya
+          // membersihkan 'cancel_unverified' sementara (R103c),
+          // nilai lama lain dipertahankan.
+          const writeFirstOrderError: string | null | undefined = legs.error
+            ?? (row.order_error === "cancel_unverified" ? null : undefined);
           await updateCopy(row.id, {
             order_status: "filled",
             binance_filled_qty: entry.executedQty,
             filled_at: row.filled_at ?? new Date().toISOString(),
             binance_sl_order_id: legs.slOrderId == null ? null : String(legs.slOrderId),
             binance_tp_order_id: legs.tpOrderId == null ? null : String(legs.tpOrderId),
-            ...(legs.error ? { order_error: legs.error } : { order_error: null }),
+            ...(writeFirstOrderError !== undefined ? { order_error: writeFirstOrderError } : {}),
           });
         }
         const slId = legs ? legs.slOrderId : (row.binance_sl_order_id ? Number(row.binance_sl_order_id) : null);
