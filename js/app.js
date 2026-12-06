@@ -2414,10 +2414,18 @@ function copyOrderStatusText(copy) {
 
 // Ronde phantom (V8): salinan yang gagal kirim tidak punya hasil
 // trading. Baris riwayatnya menampilkan status gagal, bukan profit
-// sinyal. Mengembalikan override {res, resCls, closedLbl} atau null
-// bila bukan salinan gagal (pemanggil memakai hasil sinyal biasa).
-function copyJournalOutcome(copy) {
-  if (!copy || copy.order_status !== 'failed') return null;
+// sinyal. Ronde 103b-fix18: salinan TANPA POSISI pada sinyal selesai
+// juga tidak punya hasil (entry tidak pernah terisi, order dibatalkan
+// sebelum terisi). Mengembalikan override {res, resCls, closedLbl}
+// atau null bila salinan punya posisi / sinyal belum selesai
+// (pemanggil memakai hasil sinyal biasa).
+function copyJournalOutcome(copy, sig) {
+  if (!copy) return null;
+  if (copy.order_status === 'failed') {
+    return { res: copyOrderStatusText(copy), resCls: '', closedLbl: null };
+  }
+  if (!sig || (sig.status !== 'WIN' && sig.status !== 'LOSS')) return null;
+  if (copyIsFilled(copy)) return null;
   return { res: copyOrderStatusText(copy), resCls: '', closedLbl: null };
 }
 
@@ -4225,15 +4233,15 @@ function journalRowHtml(sig, opts = {}) {
   // Ronde phantom (V8): salinan gagal kirim memakai override hasil
   // (bukan profit sinyal). Pill status sinyal dibiarkan (sinyal itu
   // memang WIN/LOSS); yang diperbaiki adalah hasil SALINAN.
-  const failedOutcome = opts.isCopy ? copyJournalOutcome(opts.copy) : null;
+  const copyOutcome = opts.isCopy ? copyJournalOutcome(opts.copy, sig) : null;
   // Ronde 84: hanya WIN berhak kelas positif, LOSS kelas negatif; baris
   // tanpa hasil (PENDING/AKTIF/CANCELLED/EXPIRED) netral.
-  const resCls = failedOutcome ? failedOutcome.resCls : (sig.status === 'WIN' ? 'pips-pos' : sig.status === 'LOSS' ? 'pips-neg' : '');
+  const resCls = copyOutcome ? copyOutcome.resCls : (sig.status === 'WIN' ? 'pips-pos' : sig.status === 'LOSS' ? 'pips-neg' : '');
   // D14 (r30b): salinan follower — AKTIF menampilkan floating, PENDING
   // "—" (belum ada hasil, pola Ronde 26); hasil tertutup bertanda (D13).
   let res;
-  if (failedOutcome) {
-    res = esc(failedOutcome.res);
+  if (copyOutcome) {
+    res = esc(copyOutcome.res);
   } else if (opts.isCopy && sig.status === 'PENDING') {
     res = '—';
   } else if (opts.isCopy && sig.status === 'AKTIF') {
@@ -4251,7 +4259,7 @@ function journalRowHtml(sig, opts = {}) {
   // Ronde 84: closed_at CANCELLED/EXPIRED memakai label baru, bukan dtTP/dtSL.
   // Ronde phantom (V8): salinan gagal tidak punya hasil tutup, jadi label
   // "TP/SL tersentuh" dihilangkan (tanggal posting/aktivasi tetap).
-  const closedLbl = failedOutcome ? failedOutcome.closedLbl
+  const closedLbl = copyOutcome ? copyOutcome.closedLbl
     : sig.status === 'WIN' ? t('dtTP')
     : sig.status === 'LOSS' ? t('dtSL')
     : sig.status === 'CANCELLED' ? t('detCancelledAt')
