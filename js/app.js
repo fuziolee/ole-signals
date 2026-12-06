@@ -790,6 +790,12 @@ function notifTypeLabel(type) {
     signal_cancelled: 'notifTypeCancelled',
     dupflag: 'notifTypeDupflag', dup: 'notifTypeDupflag',
     expiry: 'notifTypeExpiry', expired: 'notifTypeExpiry',
+    // R103c (Q17): label tag notifikasi order.
+    order_sent: 'notifTypeOrderSent',
+    order_failed: 'notifTypeOrderFailed',
+    order_filled: 'notifTypeOrderFilled',
+    order_tp: 'notifTypeOrderTp',
+    order_sl: 'notifTypeOrderSl',
   };
   return t(map[type] || 'notifGeneric');
 }

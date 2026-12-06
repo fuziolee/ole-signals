@@ -545,6 +545,12 @@ const STR = {
     notifTypeCancelled: 'Dibatalkan',
     notifTypeDupflag: 'Mirip sinyal',
     notifTypeExpiry: 'Kedaluwarsa',
+    // R103c (Q17): label tag notifikasi order.
+    notifTypeOrderSent: 'Order terkirim',
+    notifTypeOrderFailed: 'Order gagal',
+    notifTypeOrderFilled: 'Order terisi',
+    notifTypeOrderTp: 'TP kena',
+    notifTypeOrderSl: 'SL kena',
     notifGeneric: 'Info',
     formPairLbl: 'Pair',
     // R9-6: jujur — harga live BELUM ada (Fase 3 belum jalan), entry tidak
@@ -1449,6 +1455,12 @@ const STR = {
     notifTypeCancelled: 'Cancelled',
     notifTypeDupflag: 'Similar signal',
     notifTypeExpiry: 'Expired',
+    // R103c (Q17): order notification tag labels.
+    notifTypeOrderSent: 'Order sent',
+    notifTypeOrderFailed: 'Order failed',
+    notifTypeOrderFilled: 'Order filled',
+    notifTypeOrderTp: 'TP hit',
+    notifTypeOrderSl: 'SL hit',
     notifGeneric: 'Info',
     formPairLbl: 'Pair',
     // R9-6: honest — no live price yet (Phase 3 not running), entry is never
