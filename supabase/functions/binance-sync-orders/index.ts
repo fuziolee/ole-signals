@@ -901,7 +901,8 @@ Deno.serve(async (req) => {
         // R103b-fix16 (V7-F2): order_error patch dihitung sekali,
         // bukan tiga spread yang saling menimpa. Preseden:
         // legs.error (kaki gagal dipasang) > oppositeError (kaki
-        // lawan gagal batal) > null (legs bersih = sukses).
+        // lawan gagal batal) > null (legs bersih = sukses, hanya
+        // bila nilai lama null atau 'cancel_unverified').
         // Tulisan gagal tidak boleh menghancurkan nilai lama baris
         // yang informatif: oppositeError hanya ditulis bila baris
         // tidak punya nilai lama (null atau 'cancel_unverified').
@@ -910,7 +911,7 @@ Deno.serve(async (req) => {
         // tetap ditangani spread R103c di bawah).
         const patchOrderError: string | null | undefined = legs?.error
           ?? (oppositeError && (!row.order_error || row.order_error === "cancel_unverified") ? oppositeError : undefined)
-          ?? (legs && !oppositeError ? null : undefined);
+          ?? (legs && !oppositeError && (!row.order_error || row.order_error === "cancel_unverified") ? null : undefined);
         const patch: Record<string, unknown> = {
           order_status: slHit ? "sl_hit" : tpHit ? "tp_hit" : "filled",
           binance_filled_qty: entry.executedQty,
