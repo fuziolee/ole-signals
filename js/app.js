@@ -3369,10 +3369,13 @@ async function drawShareCard(sig) {
   cardSpark(ctx, sig, 72, 632, 540, 138, open);
   ctx.fillStyle = 'rgba(148,163,184,0.25)';
   ctx.fillRect(72, 800, 1080 - 144, 2);
+  const levN = Number(sig.leverage);
+  const levText = (Number.isFinite(levN) && levN >= 1) ? `${levN}x` : '-';
   const cols = [
     ['ENTRY', fmtNum(sig.entry, d)],
     ['STOP LOSS', fmtNum(sig.stop_loss, d)],
     ['TAKE PROFIT', fmtNum(sig.take_profit, d)],
+    ['LEVERAGE', levText],
   ];
   ctx.textBaseline = 'alphabetic';
   ctx.textAlign = 'left';
