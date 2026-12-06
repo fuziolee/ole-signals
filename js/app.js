@@ -2417,10 +2417,12 @@ function copyOrderStatusText(copy) {
 // sinyal. Ronde 103b-fix18: salinan TANPA POSISI pada sinyal selesai
 // juga tidak punya hasil (entry tidak pernah terisi, order dibatalkan
 // sebelum terisi). Ronde 103b-fix19: hal yang sama berlaku untuk
-// sinyal AKTIF (floating berjalan adalah angka sinyal, bukan angka
-// salinan). Mengembalikan override {res, resCls, closedLbl} atau
-// null bila salinan punya posisi / sinyal belum selesai (pemanggil
-// memakai hasil sinyal biasa).
+// sinyal AKTIF. Ronde 103b-fix20: salinan TERISI pada sinyal AKTIF
+// tampil tanda pisah di pemanggil (floating dihilangkan atas
+// perintah user); gerbang AKTIF di sini tetap berlaku untuk salinan
+// tanpa posisi. Mengembalikan override {res, resCls, closedLbl}
+// atau null bila salinan punya posisi / sinyal belum selesai
+// (pemanggil memakai hasil sinyal biasa).
 function copyJournalOutcome(copy, sig) {
   if (!copy) return null;
   if (copy.order_status === 'failed') {
@@ -4239,18 +4241,15 @@ function journalRowHtml(sig, opts = {}) {
   // Ronde 84: hanya WIN berhak kelas positif, LOSS kelas negatif; baris
   // tanpa hasil (PENDING/AKTIF/CANCELLED/EXPIRED) netral.
   const resCls = copyOutcome ? copyOutcome.resCls : (sig.status === 'WIN' ? 'pips-pos' : sig.status === 'LOSS' ? 'pips-neg' : '');
-  // D14 (r30b): salinan follower — AKTIF menampilkan floating, PENDING
-  // "—" (belum ada hasil, pola Ronde 26); hasil tertutup bertanda (D13).
+  // D14 (r30b): salinan follower, PENDING dan AKTIF tampil tanda pisah
+  // (belum ada hasil, pola Ronde 26); hasil tertutup bertanda (D13).
+  // Ronde 103b-fix20 (perintah user 2026-12-06): floating salinan
+  // dihilangkan, status AKTIF sudah cukup (pill + baris status).
   let res;
   if (copyOutcome) {
     res = esc(copyOutcome.res);
-  } else if (opts.isCopy && sig.status === 'PENDING') {
+  } else if (opts.isCopy && (sig.status === 'PENDING' || sig.status === 'AKTIF')) {
     res = '—';
-  } else if (opts.isCopy && sig.status === 'AKTIF') {
-    // R61: salinan sinyal terkunci (entry NULL dari view) — floating tidak
-    // bisa dihitung (entry 0 akan menghasilkan angka palsu); tampil '—'.
-    const fl = sig.entry == null ? null : floatingUsd(sig);
-    res = esc(t('jrnlFloating', { amt: fl !== null ? fmtUsd0(fl) : '—' }));
   } else {
     res = `${sig.profit_usd !== null && sig.profit_usd !== undefined ? fmtUsd0(sig.profit_usd) : '—'}`
       + `${sig.profit_pips !== null && sig.profit_pips !== undefined ? ` · ${fmtPointsSigned(sig.profit_pips)}` : ''}`
