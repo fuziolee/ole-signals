@@ -3267,20 +3267,20 @@ function cardFooter(ctx, sig) {
   ctx.textAlign = 'left';
   ctx.fillStyle = '#FFFFFF';
   ctx.font = '700 30px Inter, sans-serif';
-  ctx.fillText('OLE Signals', tx, 912);
+  ctx.fillText('OLE Signals', tx, 925);
   const w1 = ctx.measureText('OLE Signals').width;
   ctx.fillStyle = '#94A3B8';
   ctx.font = '500 30px Inter, sans-serif';
-  ctx.fillText(`  ·  ID ${cardId}`, tx + w1, 912);
-  ctx.fillText(t('cardVerifyCode'), tx, 946);
+  ctx.fillText(`  ·  ID ${cardId}`, tx + w1, 925);
+  ctx.fillText(t('cardVerifyCode'), tx, 957);
   const w2 = ctx.measureText(t('cardVerifyCode')).width;
   ctx.fillStyle = '#FFFFFF';
   ctx.font = '700 30px Inter, sans-serif';
-  ctx.fillText(code, tx + w2 + 12, 946);
+  ctx.fillText(code, tx + w2 + 12, 957);
   ctx.fillStyle = '#94A3B8';
   ctx.font = '500 28px Inter, sans-serif';
   const open = sig.status === 'PENDING' || sig.status === 'AKTIF';
-  ctx.fillText(open ? `${t('cardPriceAsOf')}${cardDateStr(new Date())}  ·  ${t('cardNotFinal')}` : cardDateStr(new Date()), tx, 974);
+  ctx.fillText(open ? `${t('cardPriceAsOf')}${cardDateStr(new Date())}  ·  ${t('cardNotFinal')}` : cardDateStr(new Date()), tx, 989);
   // Catatan kaki: teks peringatan risiko (bukan "DATA CONTOH" — data live
   // nyata). Dibungkus maks. 3 baris, font adaptif 18→14px.
   // B4-08 (lanjutan): teks digambar top-down MULAI DI BAWAH kotak QR
@@ -3529,19 +3529,19 @@ function cardPortfolioFooter(ctx, tr) {
   ctx.textAlign = 'left';
   ctx.fillStyle = '#FFFFFF';
   ctx.font = '700 30px Inter, sans-serif';
-  ctx.fillText('OLE Signals', tx, 912);
+  ctx.fillText('OLE Signals', tx, 925);
   const w1 = ctx.measureText('OLE Signals').width;
   ctx.fillStyle = '#94A3B8';
   ctx.font = '500 30px Inter, sans-serif';
-  ctx.fillText(`  ·  ID ${cardId}`, tx + w1, 912);
-  ctx.fillText(t('cardVerifyCode'), tx, 946);
+  ctx.fillText(`  ·  ID ${cardId}`, tx + w1, 925);
+  ctx.fillText(t('cardVerifyCode'), tx, 957);
   const w2 = ctx.measureText(t('cardVerifyCode')).width;
   ctx.fillStyle = '#FFFFFF';
   ctx.font = '700 30px Inter, sans-serif';
-  ctx.fillText(code, tx + w2 + 12, 946);
+  ctx.fillText(code, tx + w2 + 12, 957);
   ctx.fillStyle = '#94A3B8';
   ctx.font = '500 28px Inter, sans-serif';
-  ctx.fillText(cardDateStr(new Date()), tx, 974);
+  ctx.fillText(cardDateStr(new Date()), tx, 989);
   const riskText = stripTags(t('riskWarn'));
   const riskMaxW = 1080 - 72 * 2;
   let riskFont = 14;
