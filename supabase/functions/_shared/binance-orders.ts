@@ -1447,6 +1447,41 @@ export async function performReplaceCopyOrders(
 }
 
 // --- Ringkasan log putaran sync (R103b-fix6, D4) --------------------------
+// R103c (Q17): pemanggil notifikasi order. Satu implementasi bersama
+// untuk binance-send-order dan binance-sync-orders: panggil RPC
+// notify_order_event lewat serviceClient. Kembalikan true hanya bila
+// helper SQL benar-benar menulis baris baru (code 'inserted').
+// Best-effort: RPC gagal / skipped / ignored -> false, alur utama
+// lanjut. Tipe klien minimal (hanya butuh .rpc) supaya _shared tetap
+// tanpa import supabase-js.
+export interface NotifyOrderClient {
+  rpc: (fn: string, args: Record<string, unknown>) => Promise<{ data: unknown; error: unknown }>;
+}
+
+export async function notifyOrderEvent(
+  client: NotifyOrderClient,
+  copyId: string,
+  event: "sent" | "failed" | "filled" | "tp" | "sl",
+  reasonCode?: string,
+): Promise<boolean> {
+  try {
+    const { data, error } = await client.rpc("notify_order_event", {
+      p_copy_id: copyId,
+      p_event: event,
+      p_reason_code: reasonCode ?? null,
+    });
+    if (error) {
+      console.error("notify_order_event rpc error", error);
+      return false;
+    }
+    const code = (data as { code?: string } | null)?.code;
+    return code === "inserted";
+  } catch (e) {
+    console.error("notify_order_event failed", e);
+    return false;
+  }
+}
+
 // Bentuk murni (tanpa console.*) supaya bisa diuji di Node;
 // binance-sync-orders memanggilnya TEPAT SEKALI sebelum return.
 // Aturan R4: MAKSIMAL 1 baris log per putaran, entri errors MAKSIMAL
@@ -1463,6 +1498,7 @@ export function formatSyncSummary(result: {
   closed: number;
   legs_cleaned: number;
   gap_closed?: number;
+  notified?: number;
   cancel_attempts?: Array<{ copy: string; leg: "sl" | "tp"; algoId: number; result: string }>;
   revoked_cancelled: number;
   replaced: number;
@@ -1478,6 +1514,7 @@ export function formatSyncSummary(result: {
     closed: result.closed,
     legs_cleaned: result.legs_cleaned,
     gap_closed: result.gap_closed ?? 0,
+    notified: result.notified ?? 0,
     cancel_attempts: (result.cancel_attempts ?? []).slice(0, 5),
     revoked_cancelled: result.revoked_cancelled,
     replaced: result.replaced,
