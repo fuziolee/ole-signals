@@ -48,9 +48,11 @@ import {
   buildEntryParams,
   calcQty,
   cancelEntryOrder,
+  cancelEntryOrderVerified,
   clientOrderIds,
   ensureCrossedMargin,
   ensureLeverage,
+  fetchEntryState,
   mapBinanceCode,
   notifyOrderEvent,
   performReplaceCopyOrders,
@@ -203,6 +205,26 @@ Deno.serve(async (req) => {
     }
     const keyRow = (keyRows as { api_key: string; api_secret: string }[])[0];
     const bclient = new BinanceClient({ apiKey: keyRow.api_key, apiSecret: keyRow.api_secret });
+    // R103b-fix17 (lubang batal PENDING): entry yang sudah terisi
+    // TIDAK BOLEH dihapus barisnya, posisinya akan yatim tanpa
+    // SL/TP dan tanpa yang mengelola. Cek status entry LIVE dulu:
+    // DB bisa tertinggal sampai 1 menit dari fill di Binance.
+    let entryStatus: string;
+    try {
+      entryStatus = (await fetchEntryState(bclient, s.pair, Number(c.binance_order_id), s.entry_type)).status;
+    } catch (e) {
+      if ((e as BinanceError).code === -2011) {
+        entryStatus = "CANCELED";
+      } else {
+        const code = (e as BinanceError).code !== undefined
+          ? mapBinanceCode((e as BinanceError).code as number)
+          : "network";
+        return json({ ok: false, code, error: "Tidak bisa memeriksa status entry di Binance." }, code === "network" ? 502 : 400);
+      }
+    }
+    if (entryStatus === "FILLED" || entryStatus === "PARTIALLY_FILLED") {
+      return json({ ok: false, code: "entry_filled", error: "Entry sudah terisi; tutup posisi di Binance." }, 400);
+    }
     // R103b-fix3: SL/TP selalu order algo; entry ikut entry_type.
     const cancelOne = async (orderId: string | null) => {
       if (!orderId) return;
@@ -213,9 +235,27 @@ Deno.serve(async (req) => {
       }
     };
     try {
+      // R103b-fix17: entry dibatalkan DULU dan terverifikasi hilang
+      // SEBELUM kaki disentuh. Bila entry terisi di tengah jalan,
+      // kaki tetap live melindungi posisi dan baris dipertahankan.
+      const verified = await cancelEntryOrderVerified(bclient, s.pair, Number(c.binance_order_id), s.entry_type);
+      if (verified.outcome === "open") {
+        let postStatus: string | null = null;
+        try {
+          postStatus = (await fetchEntryState(bclient, s.pair, Number(c.binance_order_id), s.entry_type)).status;
+        } catch {
+          postStatus = null;
+        }
+        if (postStatus === "FILLED" || postStatus === "PARTIALLY_FILLED" || verified.detail === "entry filled during cancel") {
+          return json({ ok: false, code: "entry_filled", error: "Entry sudah terisi; tutup posisi di Binance." }, 400);
+        }
+        return json({ ok: false, code: "cancel_failed", error: "Entry belum batal di Binance, coba lagi." }, 400);
+      }
+      if (verified.outcome === "unknown") {
+        return json({ ok: false, code: "network", error: "Tidak bisa memastikan entry sudah batal di Binance." }, 502);
+      }
       await cancelOne(c.binance_sl_order_id);
       await cancelOne(c.binance_tp_order_id);
-      await cancelEntryOrder(bclient, s.pair, Number(c.binance_order_id), s.entry_type);
     } catch (e) {
       const code = (e as BinanceError).code !== undefined
         ? mapBinanceCode((e as BinanceError).code as number)
