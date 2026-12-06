@@ -2429,6 +2429,16 @@ function copyHasPendingLegs(copy) {
     && (!copy.binance_sl_order_id || !copy.binance_tp_order_id);
 }
 
+// Ronde 103b-fix17 (lubang batal PENDING): salinan terisi tidak boleh
+// dihapus, posisinya akan yatim. Predikat dari kolom DB (bukan tebakan
+// UI): status keluarga terisi ATAU qty terisi > 0. Null-safe: tanpa
+// objek salinan -> false (perilaku kini; server tetap otoritas).
+function copyIsFilled(copy) {
+  if (!copy) return false;
+  return ['partial', 'filled', 'tp_hit', 'sl_hit'].includes(copy.order_status)
+    || Number(copy.binance_filled_qty) > 0;
+}
+
 // Ronde 103b: pesan galat pengiriman order (binance-send-order) per
 // kode. Kode tanpa pemetaan -> binErrUnknown (generik, tidak berbohong).
 function sendErrorMessage(res) {
@@ -2443,6 +2453,7 @@ function sendErrorMessage(res) {
     locked: 'cpErrSendLocked', duplicate_flagged: 'cpErrSendDuplicate',
     sending: 'cpErrSendSending', not_replacing: 'cpErrSendNotReplacing',
     invalid_state: 'cpErrSendInvalidState', signal_active: 'cpErrSendActive',
+    entry_filled: 'cpErrSendEntryFilled',
     has_order: 'cpErrSendActive', // R103b-fix6 (D3, §6.5): RPC delete_copy menolak hapus salinan yang masih ber-order (hanya mungkin lewat balapan antar-tab); tidak ada kunci khusus, pakai pesan terdekat ("tutup posisi di Binance" = tindakan yang benar).
     risk: 'cpErrRisk', minnotional: 'cpErrMinNotional', leverage: 'cpErrLeverage',
     maxleverage: 'cpErrMaxLeverage', notfound: 'cpErrSendNotFound',
@@ -2823,7 +2834,7 @@ async function openCopySummary(signalId) {
     + `</dl>`
     + (revoked ? `<div class="cp-note">${esc(t('cpRevokedNote'))}</div>` : `<div class="cp-note">${esc(t('cpEditHint'))}</div>`)
     + (copyHasPendingLegs(copy) ? `<div class="cp-note">${esc(t('cpOrderAutoLegs'))}</div>` : '')
-    + `<div class="detail-actions">${sig.status === 'PENDING' && copy.status === 'copied' ? `<button class="btn" id="cp-edit" type="button">${esc(t('cpEditBtn'))}</button>` : ''}${canRetry ? `<button class="btn primary" id="cp-retry" type="button">${esc(t('cpRetrySend'))}</button>` : ''}<button class="btn ${canRetry ? '' : 'primary'}" id="cp-view" type="button">${esc(t('cpViewCopies'))}</button>${revoked ? '' : `<button class="btn" id="cp-uncopy" type="button">${esc(t('uncopyBtn'))}</button>`}</div>`);
+    + `<div class="detail-actions">${sig.status === 'PENDING' && copy.status === 'copied' ? `<button class="btn" id="cp-edit" type="button">${esc(t('cpEditBtn'))}</button>` : ''}${canRetry ? `<button class="btn primary" id="cp-retry" type="button">${esc(t('cpRetrySend'))}</button>` : ''}<button class="btn ${canRetry ? '' : 'primary'}" id="cp-view" type="button">${esc(t('cpViewCopies'))}</button>${revoked || copyIsFilled(copy) ? '' : `<button class="btn" id="cp-uncopy" type="button">${esc(t('uncopyBtn'))}</button>`}</div>`);
   $('#ov-close2').onclick = closeOverlay;
   // Ronde 103a-fix1: tombol Ubah risiko di ringkasan salinan PENDING.
   const editBtn = $('#cp-edit');
@@ -4198,7 +4209,7 @@ function journalRowHtml(sig, opts = {}) {
     // Revisi Q6 Ronde 84 (01:58 WIB): riwayat permanen, tanpa tombol hapus.
     // Hanya salinan PENDING yang bisa dihapus; AKTIF tetap tombol nonaktif.
     if (opts.isCopy && opts.copyId && opts.copyStatus !== 'revoked') {
-      if (sig.status === 'PENDING') {
+      if (sig.status === 'PENDING' && !copyIsFilled(opts.copy)) {
         extraBtns += `<button class="iconbtn trashbtn" type="button" data-uncopy="${esc(opts.copyId)}" aria-label="${esc(t('uncopyBtn'))}" style="width:34px;height:34px;font-size:14px;">${ICONS.trash}</button>`;
       } else if (sig.status === 'AKTIF') {
         extraBtns += `<button class="iconbtn" type="button" disabled title="${esc(t('jrnlNoDeleteActive'))}" style="width:34px;height:34px;font-size:14px;">${ICONS.trash}</button>`;
@@ -4277,7 +4288,7 @@ function journalRowHtml(sig, opts = {}) {
       if (opts.copyStatus === 'copied') {
         extraBtns += `<button class="btn" type="button" data-cpedit="${esc(opts.copyId)}" style="min-height:34px;padding:6px 12px;font-size:12.5px;">${esc(t('cpEditBtn'))}</button>`;
       }
-      if (opts.copyStatus !== 'revoked') {
+      if (opts.copyStatus !== 'revoked' && !copyIsFilled(opts.copy)) {
         extraBtns += `<button class="iconbtn trashbtn" type="button" data-uncopy="${esc(opts.copyId)}" aria-label="${esc(t('uncopyBtn'))}" style="width:34px;height:34px;font-size:14px;">${ICONS.trash}</button>`;
       }
     } else if (sig.status === 'AKTIF') {
