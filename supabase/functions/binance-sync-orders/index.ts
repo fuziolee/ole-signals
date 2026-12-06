@@ -332,7 +332,14 @@ Deno.serve(async (req) => {
                 ...(row.order_error === "cancel_unverified" ? { order_error: null } : {}),
               });
             } else {
-              await updateCopy(row.id, { order_status: row.order_status, order_error: "cancel_unverified" });
+              await updateCopy(row.id, {
+                order_status: row.order_status,
+                // R103b-fix16 (V7-F2): 'cancel_unverified' hanya
+                // ditulis bila baris tidak punya nilai lama yang
+                // informatif; nilai lama dipertahankan, retry
+                // menit berikut tetap jalan.
+                ...(!row.order_error || row.order_error === "cancel_unverified" ? { order_error: "cancel_unverified" } : {}),
+              });
               result.errors.push(row.id + ": cancel_unverified (" + leg + ")");
             }
           }
@@ -454,7 +461,14 @@ Deno.serve(async (req) => {
               ...(row.order_error === "cancel_unverified" ? { order_error: null } : {}),
             });
           } else {
-            await updateCopy(row.id, { order_status: row.order_status, order_error: "cancel_unverified" });
+            await updateCopy(row.id, {
+              order_status: row.order_status,
+              // R103b-fix16 (V7-F2): 'cancel_unverified' hanya
+              // ditulis bila baris tidak punya nilai lama yang
+              // informatif; nilai lama dipertahankan, retry
+              // menit berikut tetap jalan.
+              ...(!row.order_error || row.order_error === "cancel_unverified" ? { order_error: "cancel_unverified" } : {}),
+            });
             result.errors.push(row.id + ": cancel_unverified (" + leg + ")");
           }
         } catch (e) {
@@ -877,6 +891,19 @@ Deno.serve(async (req) => {
             result.errors.push(row.id + ": " + oppositeError);
           }
         }
+        // R103b-fix16 (V7-F2): order_error patch dihitung sekali,
+        // bukan tiga spread yang saling menimpa. Preseden:
+        // legs.error (kaki gagal dipasang) > oppositeError (kaki
+        // lawan gagal batal) > null (legs bersih = sukses).
+        // Tulisan gagal tidak boleh menghancurkan nilai lama baris
+        // yang informatif: oppositeError hanya ditulis bila baris
+        // tidak punya nilai lama (null atau 'cancel_unverified').
+        // Bila legs null dan tidak ada oppositeError, patch tidak
+        // menyentuh order_error (clear 'cancel_unverified' basi
+        // tetap ditangani spread R103c di bawah).
+        const patchOrderError: string | null | undefined = legs?.error
+          ?? (oppositeError && (!row.order_error || row.order_error === "cancel_unverified") ? oppositeError : undefined)
+          ?? (legs && !oppositeError ? null : undefined);
         const patch: Record<string, unknown> = {
           order_status: slHit ? "sl_hit" : tpHit ? "tp_hit" : "filled",
           binance_filled_qty: entry.executedQty,
@@ -884,17 +911,16 @@ Deno.serve(async (req) => {
           ...(legs ? {
             binance_sl_order_id: legs.slOrderId == null ? null : String(legs.slOrderId),
             binance_tp_order_id: legs.tpOrderId == null ? null : String(legs.tpOrderId),
-            ...(legs.error ? { order_error: legs.error } : { order_error: null }),
           } : {}),
           ...(slHit && oppositeCancelled ? { binance_tp_order_id: null } : {}),
           ...(tpHit && oppositeCancelled ? { binance_sl_order_id: null } : {}),
-          ...(oppositeError ? { order_error: oppositeError } : {}),
+          ...(patchOrderError !== undefined ? { order_error: patchOrderError } : {}),
           // R103c (V7-F2): kaki lawan batal terverifikasi, tapi patch
-          // ini tidak menulis order_error (legs null) -> string
-          // 'cancel_unverified' basi dari tick gagal sebelumnya
-          // bertahan. Bersihkan HANYA nilai itu, HANYA bila legs
-          // null (bila legs ada, order_error sudah ditulis dari
-          // legs.error di atas).
+          // ini tidak menulis order_error (legs null, tanpa
+          // oppositeError) -> string 'cancel_unverified' basi dari
+          // tick gagal sebelumnya bertahan. Bersihkan HANYA nilai
+          // itu, HANYA bila legs null (bila legs ada, order_error
+          // sudah ditulis dari patchOrderError di atas).
           ...(oppositeCancelled && !legs && row.order_error === "cancel_unverified" ? { order_error: null } : {}),
         };
         try {
