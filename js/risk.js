@@ -100,6 +100,39 @@ export function calcCryptoMargin(notional, leverage) {
   return notional / leverage;
 }
 
+// Ronde fee-warning (2026-12-06): peringatan fee + NET di form posting
+// dan dialog salin. User 2026-12-06 01:01 WIB: "peringatan fee penting
+// untuk follower tapi hasil statistik jangan". Tarif taker reguler
+// Binance yang dipublikasikan (0,05% per sisi); kedua kaki (entry +
+// TP/SL) dihitung sebagai taker, karena TP maker DITOLAK user
+// 2026-12-05 02:13 WIB ("Biarkan dulu"). Dipilih tarif publikasi,
+// bukan tarif testnet terukur 0,04%/sisi, supaya biaya tidak pernah
+// diremehkan (arah aman) dan tetap benar saat mainnet. SATU sumber
+// kebenaran rumus fee: kedua permukaan memakai helper di bawah ini,
+// jangan tulis 0,0005 mentah di tempat lain.
+export const TAKER_FEE_RATE = 0.0005;
+
+// Fee pulang-pergi = 2 x tarif taker x notional (0,10% dari notional).
+// null bila notional tidak valid (<= 0 / bukan angka).
+export function calcRoundTripFee(notional) {
+  const n = Number(notional);
+  if (!Number.isFinite(n) || n <= 0) return null;
+  return 2 * TAKER_FEE_RATE * n;
+}
+
+// Menang/kalah bersih sesudah fee, dari risiko (USD) + RR sinyal:
+// netWin = risiko x RR - fee; netLoss = -(risiko + fee). null bila
+// input tak valid. HANYA memberi tahu: tidak dipakai gate mana pun.
+export function calcNetOutcome(riskUsd, rr, fee) {
+  const r = Number(riskUsd);
+  const q = Number(rr);
+  const f = Number(fee);
+  if (!Number.isFinite(r) || r <= 0) return null;
+  if (!Number.isFinite(q) || q <= 0) return null;
+  if (!Number.isFinite(f) || f < 0) return null;
+  return { netWin: r * q - f, netLoss: -(r + f) };
+}
+
 // Estimasi harga likuidasi CROSS Binance (satu posisi, tanpa posisi
 // lain). Rumus resmi Binance (FAQ "How to Calculate Liquidation
 // Price", one-way mode):

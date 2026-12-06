@@ -7,7 +7,7 @@ import { supabase } from './supabase.js';
 import { SUPABASE_URL } from './config.js';
 import { t, setLang, getLang } from './i18n.js';
 import { levelName, levelRef, nextLevelRef, downLevelRef, PAY_GATE_LEVEL, START_BALANCE_USD } from './levels.js';
-import { CRYPTO_PAIRS, calcRr, calcCryptoRisk, calcCryptoMargin, calcCrossLiquidationEstimate, calcCryptoLeverageGuard, cryptoPendingDistancePoints, validateCryptoSignal, validateCopySignal, COPY_REF_MIN, COPY_REF_MAX, COPY_REF_DEFAULT, decimalsForPair, decimalsOf, CRYPTO_MIN_NOTIONAL, MIN_PENDING_POINTS, isBracketsFresh, maxLeverageForNotional } from './risk.js';
+import { CRYPTO_PAIRS, calcRr, calcCryptoRisk, calcCryptoMargin, calcRoundTripFee, calcNetOutcome, calcCrossLiquidationEstimate, calcCryptoLeverageGuard, cryptoPendingDistancePoints, validateCryptoSignal, validateCopySignal, COPY_REF_MIN, COPY_REF_MAX, COPY_REF_DEFAULT, decimalsForPair, decimalsOf, CRYPTO_MIN_NOTIONAL, MIN_PENDING_POINTS, isBracketsFresh, maxLeverageForNotional } from './risk.js';
 import { computeStats, rankedTraders, pointSize, pointsPnl } from './stats.js';
 import * as api from './api.js';
 
@@ -2548,7 +2548,7 @@ async function openCopyForm(sig, o) {
     + `<div class="field"><label for="cp-leverage">${esc(t('cpLeverage'))}</label><input id="cp-leverage" type="number" min="1" step="1" inputmode="numeric" value="${esc(String(levDefault))}"><div class="cp-hint" id="cp-tierhint"></div></div></div>`
     + `<div class="field"><label for="cp-ref">${esc(t('cpRefBalance'))}</label><input id="cp-ref" type="number" min="${COPY_REF_MIN}" max="${COPY_REF_MAX}" step="any" inputmode="decimal" value="${esc(String(refDefault))}"><div class="cp-hint">${esc(t('cpRefHint'))}</div></div>`
     + `<div class="sf-calc"><div class="sf-riskbox"><div class="sf-risk-top"><span>${esc(t('cpRisk'))}</span><b class="num" id="cp-riskval">\u2014</b></div><div class="sf-riskbar"><div id="cp-riskfill"></div></div><div class="sf-riskcap" id="cp-riskcap"></div></div>`
-    + `<dl class="sf-stats"><div class="sf-stat"><dt>${esc(t('cpEffective'))}</dt><dd id="cp-eff">\u2014</dd></div><div class="sf-stat"><dt>${esc(t('cpMargin'))}</dt><dd id="cp-margin">\u2014</dd></div><div class="sf-stat"><dt>${esc(t('cpLiq'))}</dt><dd id="cp-liq">\u2014</dd></div></dl><div class="cp-hint" id="cp-liqhint"></div></div>`
+    + `<dl class="sf-stats"><div class="sf-stat"><dt>${esc(t('cpEffective'))}</dt><dd id="cp-eff">\u2014</dd></div><div class="sf-stat"><dt>${esc(t('cpMargin'))}</dt><dd id="cp-margin">\u2014</dd></div><div class="sf-stat"><dt>${esc(t('feeLbl'))}</dt><dd id="cp-fee">\u2014</dd></div><div class="sf-stat"><dt>${esc(t('cpLiq'))}</dt><dd id="cp-liq">\u2014</dd></div></dl><div class="cp-hint" id="cp-liqhint"></div><div class="cp-hint" id="cp-feenote"></div></div>`
     + `<ul class="sf-errors" id="cp-errors"></ul><div class="cp-warn" id="cp-warn" hidden></div>`
     + `<div class="detail-actions"><button class="btn primary" id="cp-confirm" type="button">${esc(o.mode === 'edit' ? t('cpEditConfirm') : (connected ? t('cpConfirm') : t('cpConfirmManual')))}</button></div>`);
   $('#ov-close2').onclick = closeOverlay;
@@ -2593,6 +2593,15 @@ async function openCopyForm(sig, o) {
     $('#cp-eff').textContent = v.effectiveNotional !== null ? fmtUsd(v.effectiveNotional) : '\u2014';
     const margin = (v.effectiveNotional !== null && Number.isInteger(inp.leverage) && inp.leverage >= 1) ? calcCryptoMargin(v.effectiveNotional, inp.leverage) : null;
     $('#cp-margin').textContent = margin !== null ? fmtUsd(margin) : '\u2014';
+    // Ronde fee-warning: fee pulang-pergi (notional EFEKTIF) + menang/
+    // kalah bersih sesudah fee. Hanya memberi tahu; tidak memengaruhi
+    // gate submit (#cp-confirm tetap hanya bergantung v.ok).
+    const fee = calcRoundTripFee(v.effectiveNotional);
+    $('#cp-fee').textContent = fee !== null ? fmtUsd(fee) : '\u2014';
+    const cpRr = calcRr(entry, sl, Number(sig.take_profit));
+    const cpNet = (fee !== null && v.riskUsd !== null) ? calcNetOutcome(v.riskUsd, cpRr, fee) : null;
+    const cpFeeNote = $('#cp-feenote');
+    if (cpFeeNote) cpFeeNote.textContent = cpNet === null ? '' : t('feeNote', { win: (cpNet.netWin >= 0 ? '+' : '') + fmtUsd(cpNet.netWin), loss: fmtUsd(cpNet.netLoss) });
     // R103b-fix11: likuidasi CROSS (butuh saldo wallet; qty = notional
     // EFEKTIF / entry). Saldo tak diketahui -> "\u2014" + hint, JANGAN
     // tampilkan angka isolated.
@@ -5383,12 +5392,14 @@ function signalFormHtml(editing) {
         <dl class="sf-stats">
           <div class="sf-stat"><dt>${esc(t('sfMarginLbl'))}</dt><dd class="num" id="sf-stat-margin">\u2014</dd></div>
           <div class="sf-stat"><dt>${esc(t('sfProfitLbl'))}</dt><dd class="num" id="sf-stat-profit">\u2014</dd></div>
+          <div class="sf-stat"><dt>${esc(t('feeLbl'))}</dt><dd class="num" id="sf-stat-fee">\u2014</dd></div>
           <div class="sf-stat"><dt>${esc(t('riskReward'))}</dt><dd class="num" id="sf-stat-rr">\u2014</dd></div>
           <div class="sf-stat"><dt>${esc(t('sfLiqLbl'))}</dt><dd class="num" id="sf-stat-liq">\u2014</dd></div>
           <div class="sf-stat"><dt>${esc(t('sfDistLbl'))}</dt><dd class="num" id="sf-stat-dist">\u2014</dd></div>
           <div class="sf-stat"><dt>${esc(t('sfStatusLbl'))}</dt><dd><span class="sf-badge sf-badge-pending">PENDING</span></dd></div>
         </dl>
         <div class="sf-note" id="sf-liqhint"></div>
+        <div class="sf-note" id="sf-feenote"></div>
         <div class="sf-quota" id="sf-quota"></div>
         <div class="sf-note" id="sf-entrynote"></div>
         <div class="sf-rrnote" id="sf-rrnote"></div>
@@ -5623,6 +5634,15 @@ function refreshRiskBox() {
   }
   set('#sf-stat-margin', margin === null ? '\u2014' : fmtUsd(margin));
   set('#sf-stat-profit', profit === null ? '\u2014' : fmtUsd(profit), profit === null ? undefined : 'var(--buy)');
+  // Ronde fee-warning: fee pulang-pergi (notional yang diketik) +
+  // menang/kalah bersih sesudah fee. Hanya memberi tahu; tidak
+  // memengaruhi validasi (collectFormErrors) atau gate submit.
+  // Baris "Potensi profit (TP)" di atas tetap BRUTO.
+  const fee = calcRoundTripFee(v.notional);
+  set('#sf-stat-fee', fee === null ? '\u2014' : fmtUsd(fee));
+  const net = (fee !== null && risk !== null) ? calcNetOutcome(risk.riskUsd, rr, fee) : null;
+  const feeNoteEl = $('#sf-feenote');
+  if (feeNoteEl) feeNoteEl.textContent = net === null ? '' : t('feeNote', { win: (net.netWin >= 0 ? '+' : '') + fmtUsd(net.netWin), loss: fmtUsd(net.netLoss) });
   set('#sf-stat-rr', rr === null ? '\u2014' : (Number.isFinite(rr) ? `1:${fmtNum(rr, 2)}` : '\u2014'));
   set('#sf-stat-liq', liq === null ? '\u2014' : fmtPrice(liq));
   set('#sf-stat-dist', (slPoints === null || tpPoints === null) ? '\u2014' : `${fmtNum(Math.round(slPoints), 0)} / ${fmtNum(Math.round(tpPoints), 0)} poin`);
