@@ -52,6 +52,7 @@ import {
   ensureCrossedMargin,
   ensureLeverage,
   mapBinanceCode,
+  notifyOrderEvent,
   performReplaceCopyOrders,
   placeCloseLegsBestEffort,
   type BinanceError,
@@ -159,6 +160,10 @@ Deno.serve(async (req) => {
       order_error: code,
       synced_at: new Date().toISOString(),
     }).eq("id", copyId);
+    // R103c (Q17): beri tahu follower pemilik salinan bahwa order
+    // gagal terkirim. Best-effort: kegagalan notifikasi tidak boleh
+    // mengubah hasil markFailed (status salinan tetap 'failed').
+    await notifyOrderEvent(serviceClient, copyId, "failed", code);
     return json({ ok: false, code }, httpStatus);
   };
 
@@ -347,6 +352,10 @@ Deno.serve(async (req) => {
         synced_at: new Date().toISOString(),
         order_error: res.orderError ?? null,
       }).eq("id", copyId);
+      // R103c (Q17): replace berhasil, paket baru terkirim.
+      // Idempotensi helper menekan 'sent' kedua (sudah ada dari
+      // kirim pertama), jadi aman dipanggil ulang.
+      await notifyOrderEvent(serviceClient, copyId, "sent");
       return json({
         ok: true,
         order_id: res.orderId,
@@ -364,6 +373,9 @@ Deno.serve(async (req) => {
       synced_at: new Date().toISOString(),
       order_error: res.orderError ?? null,
     }).eq("id", copyId);
+    // R103c (Q17): replace berhasil dan entry langsung terisi
+    // (penuh atau sebagian).
+    await notifyOrderEvent(serviceClient, copyId, "filled");
     return json({
       ok: true,
       order_id: res.orderId,
@@ -507,6 +519,8 @@ Deno.serve(async (req) => {
     synced_at: new Date().toISOString(),
     order_error: legs.verifiedRejected.length > 0 ? "leg_rejected" : null,
   }).eq("id", copyId);
+  // R103c (Q17): entry berhasil dikirim ke Binance. Best-effort.
+  await notifyOrderEvent(serviceClient, copyId, "sent");
 
   return json({
     ok: true,
