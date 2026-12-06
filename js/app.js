@@ -2416,15 +2416,17 @@ function copyOrderStatusText(copy) {
 // trading. Baris riwayatnya menampilkan status gagal, bukan profit
 // sinyal. Ronde 103b-fix18: salinan TANPA POSISI pada sinyal selesai
 // juga tidak punya hasil (entry tidak pernah terisi, order dibatalkan
-// sebelum terisi). Mengembalikan override {res, resCls, closedLbl}
-// atau null bila salinan punya posisi / sinyal belum selesai
-// (pemanggil memakai hasil sinyal biasa).
+// sebelum terisi). Ronde 103b-fix19: hal yang sama berlaku untuk
+// sinyal AKTIF (floating berjalan adalah angka sinyal, bukan angka
+// salinan). Mengembalikan override {res, resCls, closedLbl} atau
+// null bila salinan punya posisi / sinyal belum selesai (pemanggil
+// memakai hasil sinyal biasa).
 function copyJournalOutcome(copy, sig) {
   if (!copy) return null;
   if (copy.order_status === 'failed') {
     return { res: copyOrderStatusText(copy), resCls: '', closedLbl: null };
   }
-  if (!sig || (sig.status !== 'WIN' && sig.status !== 'LOSS')) return null;
+  if (!sig || (sig.status !== 'WIN' && sig.status !== 'LOSS' && sig.status !== 'AKTIF')) return null;
   if (copyIsFilled(copy)) return null;
   return { res: copyOrderStatusText(copy), resCls: '', closedLbl: null };
 }
