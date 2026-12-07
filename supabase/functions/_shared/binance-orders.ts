@@ -130,6 +130,9 @@ export function mapBinanceCode(code: number, msg?: string): string {
 // TRANSIENT: gangguan waktu/beban/jam yang bisa sembuh sendiri; retry
 // selama sinyal masih PENDING. 'network' dihasilkan pemanggil bila
 // galat tidak membawa kode Binance (fetch gagal).
+// R103b-fix37: "cancel_unverified" transient: batal kaki tak terverifikasi
+// hilang bisa sembuh sendiri tick berikut (kaki hilang, atau GET verifikasi
+// berhasil); retry, jangan fail-fast ke 'failed'.
 // DETERMINISTIK: tidak sembuh sendiri bila angka/keadaan sama; fail-fast
 // (batal terverifikasi + 'failed'). 'unknown' deterministik atas
 // perintah tugas: kode tak terpetakan tidak bisa dibedakan transient
@@ -137,7 +140,7 @@ export function mapBinanceCode(code: number, msg?: string): string {
 // preflight lokal tidak bisa mereproduksi 'unknown', jadi upaya
 // berikutnya jalan; bila penyebabnya transient (-1000 misalnya),
 // upaya itu berhasil.
-export const TRANSIENT_REPLACE_CODES = new Set(["network", "rate_limit", "timestamp", "signature"]);
+export const TRANSIENT_REPLACE_CODES = new Set(["network", "rate_limit", "timestamp", "signature", "cancel_unverified"]);
 export const CLAMPABLE_REPLACE_CODES = new Set(["leverage", "maxleverage"]);
 export const DETERMINISTIC_REPLACE_CODES = new Set([
   "invalid_key", "invalid_permissions", "invalid_order", "params_not_read",
@@ -1518,10 +1521,25 @@ export async function performReplaceCopyOrders(
         entryFilled = true;
         entryFilledStatus = st.status;
         entryExecutedQty = st.executedQty;
+      } else if ((st.status === "CANCELED" || st.status === "EXPIRED") && st.executedQty > 0) {
+        // R103b-fix37: entry dibatalkan sesudah terisi sebagian adalah
+        // posisi terisi sebagian, bukan NEW. Rute ke 5a (kaki baru untuk
+        // kuantitas terisi), jangan copot kaki lalu tempatkan entry baru.
+        entryFilled = true;
+        entryFilledStatus = "PARTIALLY_FILLED";
+        entryExecutedQty = st.executedQty;
       }
     } catch (e) {
       const err = e as BinanceError;
       if (err.code === -2011) {
+        // R103b-fix37 (analog N4-b fix35): entry sudah tiada, tapi DB
+        // mencatat posisi terisi: rute ke 5a seperti di atas. Tanpa
+        // bukti terisi, tetap NEW seperti sebelumnya.
+        if ((c.binance_filled_qty ?? 0) > 0) {
+          entryFilled = true;
+          entryFilledStatus = "PARTIALLY_FILLED";
+          entryExecutedQty = c.binance_filled_qty ?? 0;
+        }
         // order sudah tiada: anggap NEW, batal di bawah menelannya juga
       } else {
         return preFail(err.code !== undefined ? mapBinanceCode(err.code) : "network");
@@ -1540,15 +1558,15 @@ export async function performReplaceCopyOrders(
   // 4. Batalkan paket lama (SL/TP dulu, lalu entry bila belum terisi).
   const closeSide = s.direction === "BUY" ? "SELL" : "BUY";
   try {
-    if (c.binance_sl_order_id) {
-      try { await client.cancelAlgoOrder(Number(c.binance_sl_order_id)); } catch (e) {
-        if ((e as BinanceError).code !== -2011) throw e;
-      }
-    }
-    if (c.binance_tp_order_id) {
-      try { await client.cancelAlgoOrder(Number(c.binance_tp_order_id)); } catch (e) {
-        if ((e as BinanceError).code !== -2011) throw e;
-      }
+    // R103b-fix37: kaki lama dibatalkan TERVERIFIKASI (cancelCloseLeg,
+    // pola fix32 S3). DELETE mentah yang berbohong membiarkan kaki lama
+    // hidup lalu 5a/5b menempatkan kaki baru: kaki ganda. Bila batal tak
+    // terverifikasi hilang, gagal pre_cancel supaya paket lama tetap
+    // live + retry tick berikut (kode transient, D3).
+    for (const legId of [c.binance_sl_order_id, c.binance_tp_order_id]) {
+      if (!legId) continue;
+      const leg = await cancelCloseLeg(client, Number(legId), s.pair);
+      if (leg.outcome !== "gone") return preFail("cancel_unverified");
     }
     if (!entryFilled && c.binance_order_id) {
       await cancelEntryOrder(client, s.pair, Number(c.binance_order_id), s.entry_type);
