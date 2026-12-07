@@ -372,6 +372,23 @@ export class BinanceClient {
     return out;
   }
 
+  // R103b-fix34: daftar order reguler TERBUKA untuk satu symbol
+  // (dipakai adopsi entry Limit; entry Stop memakai
+  // listOpenAlgoOrders). GET /fapi/v1/openOrders, signed; symbol
+  // selalu dikirim (bobot 1). Respons BUKAN array -> [] (pemanggil
+  // fail-safe: adopsi luput, tempatkan baru). Entri tanpa orderId
+  // berhingga dilewati.
+  async listOpenOrders(symbol: string): Promise<ParsedOrder[]> {
+    const raw = await this.signed<unknown>("GET", "/fapi/v1/openOrders", { symbol });
+    if (!Array.isArray(raw)) return [];
+    const out: ParsedOrder[] = [];
+    for (const item of raw) {
+      const parsed = parseOrder(item as Record<string, unknown>);
+      if (Number.isFinite(parsed.orderId)) out.push(parsed);
+    }
+    return out;
+  }
+
   getPositionRisk(symbol: string): Promise<Record<string, unknown>[]> {
     return this.signed<Record<string, unknown>[]>("GET", "/fapi/v2/positionRisk", { symbol });
   }
@@ -630,6 +647,118 @@ export async function findExistingLeg(
     if (best === null || o.algoId < best) best = o.algoId;
   }
   return best;
+}
+
+// --- Adopsi entry yang sudah ada (R103b-fix34, cermin findExistingLeg)
+// Entry run sebelumnya yang ID-nya tidak sempat tercatat (tulis (2b)
+// gagal, atau crash antara place dan tulis (13)) masih live di Binance;
+// tanpa adopsi, upaya berikut menempatkan entry kedua (D2-7 fix6).
+// Satu pemindaian mengembalikan kecocokan + entry basi, supaya daftar
+// open dibaca SEKALI dan aturan pencocokan punya satu sumber kebenaran.
+export interface EntryScan {
+  matched: number | null;
+  stale: number[];
+}
+
+interface EntryCandidate {
+  id: number;
+  side: string;
+  price: number;
+  qty: number;
+  reduceOnly: boolean;
+}
+
+async function listCopyEntryCandidates(
+  client: BinanceClient,
+  symbol: string,
+  copyId: string,
+  entryType: "stop" | "limit",
+): Promise<EntryCandidate[]> {
+  const prefix = "ole" + copyId.replace(/-/g, "").slice(0, 20);
+  if (entryType === "stop") {
+    let open: OpenAlgoOrder[];
+    try {
+      open = await client.listOpenAlgoOrders(symbol);
+    } catch {
+      return [];
+    }
+    const out: EntryCandidate[] = [];
+    for (const o of open) {
+      if (!o.clientAlgoId.startsWith(prefix)) continue;
+      out.push({ id: o.algoId, side: o.side, price: o.triggerPrice, qty: o.quantity, reduceOnly: o.reduceOnly });
+    }
+    return out;
+  }
+  let open: ParsedOrder[];
+  try {
+    open = await client.listOpenOrders(symbol);
+  } catch {
+    return [];
+  }
+  const out: EntryCandidate[] = [];
+  for (const o of open) {
+    if (!o.clientOrderId.startsWith(prefix)) continue;
+    if (!Number.isFinite(o.orderId)) continue;
+    out.push({ id: o.orderId, side: o.side, price: o.price, qty: o.origQty, reduceOnly: o.reduceOnly });
+  }
+  return out;
+}
+
+// Aturan R2-entry (BARU, cermin R2 fix6): cocok bila DAN hanya bila
+// SEMUA benar: order ada di daftar open symbol itu; clientAlgoId /
+// clientOrderId diawali "ole" + 20 hex pertama copyId; side sama
+// dengan direction; harga (triggerPrice Stop, price Limit) sama
+// sesudah dibulatkan ke tick; qty (quantity Stop, origQty Limit) sama
+// sesudah dibulatkan ke step; reduceOnly false (ini yang membedakan
+// entry dari kaki: kaki reduceOnly true + side lawan + trigger SL/TP).
+// Duplikat yang cocok ikut masuk stale (hanya ID terkecil yang
+// diadopsi). Daftar gagal dibaca -> { matched: null, stale: [] }.
+export async function scanCopyEntries(
+  client: BinanceClient,
+  input: {
+    symbol: string;
+    copyId: string;
+    side: "BUY" | "SELL";
+    entry: number;
+    qty: number;
+    tickSize: number;
+    stepSize: number;
+    entryType: "stop" | "limit";
+  },
+): Promise<EntryScan> {
+  const cands = await listCopyEntryCandidates(client, input.symbol, input.copyId, input.entryType);
+  const wantPrice = roundToTick(input.entry, input.tickSize);
+  const wantQty = roundToStep(input.qty, input.stepSize);
+  const matching: number[] = [];
+  const stale: number[] = [];
+  for (const o of cands) {
+    if (o.side !== input.side || o.reduceOnly !== false) continue;
+    if (roundToTick(o.price, input.tickSize) !== wantPrice
+      || roundToStep(o.qty, input.stepSize) !== wantQty) {
+      stale.push(o.id);
+      continue;
+    }
+    matching.push(o.id);
+  }
+  matching.sort((a, b) => a - b);
+  for (let i = 1; i < matching.length; i++) stale.push(matching[i]);
+  return { matched: matching.length > 0 ? matching[0] : null, stale };
+}
+
+export async function findExistingEntry(
+  client: BinanceClient,
+  input: {
+    symbol: string;
+    copyId: string;
+    side: "BUY" | "SELL";
+    entry: number;
+    qty: number;
+    tickSize: number;
+    stepSize: number;
+    entryType: "stop" | "limit";
+  },
+): Promise<number | null> {
+  return (await scanCopyEntries(client, input)).matched;
 }
 
 // --- Penempatan kaki SL/TP (R103b-fix4, opsi B) ----------------------------
@@ -1316,6 +1445,11 @@ export interface ReplaceCopyInput {
   };
   registry: { tickSize: number; stepSize: number; minNotional: number; maxLeverage: number | null };
   idSuffix: string;
+  // R103b-fix34 (A1): dipanggil SEGERA sesudah entry ditempatkan
+  // (sebelum kaki) dengan ID entry baru, supaya pemanggil menulisnya
+  // ke DB sebelum pekerjaan lain. Opsional; helper best-effort
+  // (gagal tulis tidak menggagalkan helper, adopsi menutupnya).
+  onEntryPlaced?: (orderId: string) => Promise<void>;
 }
 
 export interface ReplaceCopyResult {
@@ -1478,18 +1612,52 @@ export async function performReplaceCopyOrders(
     entryType: s.entry_type,
     tickSize: reg.tickSize,
   }, ids.entry);
-  let entryOrderId: number;
-  try {
-    if (s.entry_type === "stop") {
-      const placed = await client.placeAlgoOrder(entryParams);
-      entryOrderId = Number(placed.algoId);
-    } else {
-      const placed = await client.placeOrder(entryParams);
-      entryOrderId = Number((placed as Record<string, unknown>).orderId);
+  // R103b-fix34 (A2): adopsi entry run sebelumnya sebelum menempatkan
+  // yang baru (D2-7 fix6: tulis (2b) gagal, upaya berikut menempatkan
+  // entry kedua). Pemindaian SEKALI: kecocokan dipakai, entry basi
+  // (parameter beda, atau duplikat cocok) dibatalkan TERVERIFIKASI
+  // dulu (D1/Q1). Bila batal basi tak terverifikasi hilang, upaya
+  // gagal post_cancel supaya pemulihan fix31 retry tick berikut,
+  // bukan diam-diam membiarkan entry basi live.
+  const entryScan = await scanCopyEntries(client, {
+    symbol: s.pair,
+    copyId: c.id,
+    side: s.direction,
+    entry: s.entry,
+    qty,
+    tickSize: reg.tickSize,
+    stepSize: reg.stepSize,
+    entryType: s.entry_type,
+  });
+  for (const staleId of entryScan.stale) {
+    const staleRes = await cancelEntryOrderVerified(client, s.pair, staleId, s.entry_type);
+    if (staleRes.outcome !== "gone") {
+      return { ok: false, code: "stale_entry", stage: "post_cancel" };
     }
-  } catch (e) {
-    const err = e as BinanceError;
-    return { ok: false, code: err.code !== undefined ? mapBinanceCode(err.code, err.message) : "network", stage: "post_cancel" };
+  }
+  let entryOrderId: number;
+  if (entryScan.matched != null) {
+    entryOrderId = entryScan.matched;
+  } else {
+    try {
+      if (s.entry_type === "stop") {
+        const placed = await client.placeAlgoOrder(entryParams);
+        entryOrderId = Number(placed.algoId);
+      } else {
+        const placed = await client.placeOrder(entryParams);
+        entryOrderId = Number((placed as Record<string, unknown>).orderId);
+      }
+    } catch (e) {
+      const err = e as BinanceError;
+      return { ok: false, code: err.code !== undefined ? mapBinanceCode(err.code, err.message) : "network", stage: "post_cancel" };
+    }
+  }
+  // R103b-fix34 (A1): tulis ID entry SEGERA sesudah place/adopsi,
+  // sebelum kaki. Best-effort: gagal tulis tidak menggagalkan helper.
+  if (input.onEntryPlaced) {
+    try {
+      await input.onEntryPlaced(String(entryOrderId));
+    } catch { /* abaikan: lapis A2 menutup pada upaya berikut */ }
   }
   const legs = await placeCloseLegsBestEffort(client, {
     symbol: s.pair,
