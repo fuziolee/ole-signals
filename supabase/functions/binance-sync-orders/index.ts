@@ -57,6 +57,7 @@ import {
   attemptReplaceRecovery,
   cancelCloseLeg,
   cancelEntryOrder,
+  cancelEntryOrderVerified,
   cancelOrdersForEndedSignals,
   DETERMINISTIC_REPLACE_CODES,
   fetchAlgoFill,
@@ -894,15 +895,40 @@ Deno.serve(async (req) => {
         // tertunda ikut ditempatkan). Bila helper menutup posisi di
         // market (kaki gagal -2021 lagi), batalkan juga sisa entry
         // supaya tidak terisi lagi tanpa perlindungan.
+        // R103b-fix32 (S3): batalkan kaki lama TERVERIFIKASI sebelum
+        // ganti dengan kaki qty baru. cancelAlgoOrder mentah + telan
+        // -2011 percaya DELETE begitu saja: DELETE berbohong (kaki
+        // masih hidup) lalu placeMissingCloseLegs menempatkan kaki
+        // baru -> kaki SL/TP ganda + ID kaki lama yatim. cancelCloseLeg
+        // memverifikasi lewat GET; "open"/"unknown" berarti JANGAN
+        // tempatkan kaki baru, pertahankan ID kaki lama + order_error,
+        // retry menit berikut. Kedua kaki tetap dicoba (kemajuan
+        // parsial); keputusan abort dari gabungan keduanya.
+        let legsGone = true;
         if (row.binance_sl_order_id) {
-          try { await client.cancelAlgoOrder(Number(row.binance_sl_order_id)); } catch (e) {
-            if ((e as BinanceError).code !== -2011) throw e;
-          }
+          const slCancel = await cancelCloseLeg(client, Number(row.binance_sl_order_id), sig.pair);
+          result.cancel_attempts.push({ copy: row.id, leg: "sl", algoId: Number(row.binance_sl_order_id), result: slCancel.outcome });
+          if (slCancel.outcome !== "gone") legsGone = false;
         }
         if (row.binance_tp_order_id) {
-          try { await client.cancelAlgoOrder(Number(row.binance_tp_order_id)); } catch (e) {
-            if ((e as BinanceError).code !== -2011) throw e;
+          const tpCancel = await cancelCloseLeg(client, Number(row.binance_tp_order_id), sig.pair);
+          result.cancel_attempts.push({ copy: row.id, leg: "tp", algoId: Number(row.binance_tp_order_id), result: tpCancel.outcome });
+          if (tpCancel.outcome !== "gone") legsGone = false;
+        }
+        if (!legsGone) {
+          await updateCopy(row.id, {
+            order_status: "partial",
+            binance_filled_qty: filled,
+            ...(!row.order_error || row.order_error === "cancel_unverified" ? { order_error: "cancel_unverified" } : {}),
+          });
+          result.errors.push(row.id + ": cancel_unverified (leg)");
+          // R103b-fix32: fill pertama tetap dinotifikasi meski kaki
+          // belum diganti; tanpa ini notifikasi hilang selamanya
+          // (tick berikut snapshot sudah 'partial').
+          if (row.order_status === "sent") {
+            if (await notifyOrderEvent(serviceClient, row.id, "filled")) result.notified++;
           }
+          continue;
         }
         const legs = await placeMissingCloseLegs(client, {
           symbol: sig.pair,
@@ -938,7 +964,27 @@ Deno.serve(async (req) => {
           ...(partialLegsOrderError !== undefined ? { order_error: partialLegsOrderError } : {}),
         });
         if (legs.closed) {
-          await cancelEntryOrder(client, sig.pair, Number(row.binance_order_id), sig.entry_type);
+          // R103b-fix32 (S4): batalkan sisa entry TERVERIFIKASI
+          // sebelum menandai sl_hit/tp_hit. cancelEntryOrder mentah
+          // percaya DELETE: entry masih hidup (atau terisi saat
+          // batal) -> baris ditandai tutup padahal posisi bisa
+          // terbuka lagi tanpa kaki. Bukan "gone" berarti JANGAN
+          // tandai tutup: baris tetap 'partial' + order_error,
+          // retry menit berikut (FILLED -> jalur filled; PARTIAL ->
+          // ganti kaki lagi; market close reduceOnly membuat
+          // penutupan ulang atas posisi 0 ditolak, bukan membuka
+          // posisi berlawanan).
+          const entryCancel = await cancelEntryOrderVerified(client, sig.pair, Number(row.binance_order_id), sig.entry_type);
+          if (entryCancel.outcome !== "gone") {
+            await updateCopy(row.id, {
+              order_status: "partial",
+              binance_filled_qty: filled,
+              filled_at: row.filled_at ?? new Date().toISOString(),
+              ...(!row.order_error || row.order_error === "cancel_unverified" ? { order_error: "cancel_unverified" } : {}),
+            });
+            result.errors.push(row.id + ": cancel_unverified (entry)");
+            continue;
+          }
           await updateCopy(row.id, {
             order_status: legs.closed === "sl" ? "sl_hit" : "tp_hit",
             binance_filled_qty: filled,
