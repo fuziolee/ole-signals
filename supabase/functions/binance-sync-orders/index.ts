@@ -31,9 +31,10 @@
 //      preflight gagal / sudah ada salinan hidup -> tetap 'failed'.
 //      'partial' + kuantitas terisi + SL/TP disesuaikan ke kuantitas
 //      terisi (Q7); FILLED -> 'filled' + filled_at + kuantitas terisi
-//      + harga likuidasi dari positionRisk; CANCELED/EXPIRED ->
-//      'cancelled'; REJECTED -> 'rejected'; SL terisi -> 'sl_hit';
-//      TP terisi -> 'tp_hit'.
+//      + harga likuidasi dari positionRisk; CANCELED/EXPIRED + terisi
+//      -> 'partial' (jalur PARTIALLY_FILLED, R103b-fix36);
+//      CANCELED/EXPIRED qty 0 -> 'cancelled'; REJECTED -> 'rejected';
+//      SL terisi -> 'sl_hit'; TP terisi -> 'tp_hit'.
 //      R103b-fix4 (opsi B): kaki SL/TP yang ID-nya NULL (tertunda
 //      karena -2021 saat kirim) DITEMPATKAN di sini saat entry
 //      terisi/terisi sebagian, dari executedQty. Bila penempatan
@@ -913,7 +914,14 @@ Deno.serve(async (req) => {
         }
         continue;
       }
-      if (entry.status === "PARTIALLY_FILLED") {
+      // R103b-fix36: CANCELED/EXPIRED + executedQty > 0 adalah posisi
+      // terisi sebagian yang entry-nya sudah tiada; perlakukan sama
+      // seperti PARTIALLY_FILLED (batal kaki lama terverifikasi +
+      // tempatkan kaki baru untuk kuantitas terisi), bukan 'cancelled'
+      // yang membiarkan kaki yatim hidup tak terlacak. Sinyal masih
+      // PENDING di sini (sinyal berakhir dicegat cabang (3)).
+      if (entry.status === "PARTIALLY_FILLED"
+        || ((entry.status === "CANCELED" || entry.status === "EXPIRED") && entry.executedQty > 0)) {
         const filled = entry.executedQty;
         // R103b-fix4: batalkan kaki lama (bila ada), lalu tempatkan
         // kaki untuk kuantitas terisi lewat helper (kaki yang
@@ -1228,6 +1236,9 @@ Deno.serve(async (req) => {
         }
         continue;
       }
+      // R103b-fix36: hanya sampai di sini bila executedQty 0 (tidak
+      // ada posisi); CANCELED/EXPIRED + terisi sebagian sudah
+      // dirutekan ke jalur PARTIALLY_FILLED di atas.
       if (entry.status === "CANCELED" || entry.status === "EXPIRED") {
         await updateCopy(row.id, { order_status: "cancelled" });
         continue;
