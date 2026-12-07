@@ -17,6 +17,18 @@
 //      live); gagal sesudah batal -> 'failed' (tidak ada yang
 //      live); blokir risiko ('risk') -> tetap 'replacing' dan
 //      dihitung replace_blocked.
+//      R103b-fix31 (varian A): gagal guard leverage dijepit otomatis
+//      ke maks yang lolos (diam bila berhasil, tanpa notifikasi);
+//      gagal deterministik lain -> fail-fast (paket lama dibatalkan
+//      terverifikasi, salinan 'failed', notifikasi replace_stuck
+//      kode final); transient tetap 'replacing'. Salinan gagal
+//      dipulihkan otomatis cabang (2d) bila blocker hilang dan
+//      sinyal masih PENDING.
+//   2d. Pemulihan salinan gagal (R103b-fix31): seleksi D ('failed' +
+//      kode deterministik + ID entry null) di-preflight ulang tiap
+//      tick dengan setelan follower terbaru; lolos + sinyal PENDING
+//      -> salin otomatis (jepit bila perlu). Bukan PENDING /
+//      preflight gagal / sudah ada salinan hidup -> tetap 'failed'.
 //      'partial' + kuantitas terisi + SL/TP disesuaikan ke kuantitas
 //      terisi (Q7); FILLED -> 'filled' + filled_at + kuantitas terisi
 //      + harga likuidasi dari positionRisk; CANCELED/EXPIRED ->
@@ -42,19 +54,24 @@
 import { createClient } from "jsr:@supabase/supabase-js@2";
 import {
   BinanceClient,
+  attemptReplaceRecovery,
   cancelCloseLeg,
   cancelEntryOrder,
   cancelOrdersForEndedSignals,
+  DETERMINISTIC_REPLACE_CODES,
   fetchAlgoFill,
   fetchEntryState,
   formatSyncSummary,
+  handleReplaceAttempt,
+  isDeterministicReplaceCode,
   mapBinanceCode,
   maybeGapClosePosition,
   notifyOrderEvent,
-  performReplaceCopyOrders,
   placeMissingCloseLegs,
   type BinanceError,
   type EndedCopyRow,
+  type ReplaceAttemptResult,
+  type ReplaceCopyInput,
 } from "../_shared/binance-orders.ts";
 
 const BATCH_LIMIT = 50;
@@ -177,10 +194,23 @@ Deno.serve(async (req) => {
     .not("binance_tp_order_id", "is", null)
     .order("synced_at", { ascending: true, nullsFirst: true })
     .limit(BATCH_LIMIT);
-  if (errA || errB1 || errB2 || !selA || !selB1 || !selB2) {
+  // R103b-fix31 (seleksi D): salinan gagal replace yang bisa
+  // dipulihkan (cabang (2d)). Filter ganda: kode deterministik +
+  // ID entry NULL. Salinan gagal-fix31 di-null-kan ID-nya saat
+  // ditandai gagal; salinan 'failed' DENGAN ID order tidak dipilih
+  // supaya paket yang mungkin masih hidup tidak disentuh.
+  const { data: selD, error: errD } = await serviceClient
+    .from("copies")
+    .select("*")
+    .eq("order_status", "failed")
+    .in("order_error", [...DETERMINISTIC_REPLACE_CODES])
+    .is("binance_order_id", null)
+    .order("synced_at", { ascending: true, nullsFirst: true })
+    .limit(BATCH_LIMIT);
+  if (errA || errB1 || errB2 || errD || !selA || !selB1 || !selB2 || !selD) {
     return json({ ok: false, code: "db", error: "Gagal membaca salinan." }, 500);
   }
-  const rows = [...(selA as unknown as CopyRow[]), ...(selB1 as unknown as CopyRow[]), ...(selB2 as unknown as CopyRow[])];
+  const rows = [...(selA as unknown as CopyRow[]), ...(selB1 as unknown as CopyRow[]), ...(selB2 as unknown as CopyRow[]), ...(selD as unknown as CopyRow[])];
   result.processed = rows.length;
 
   // Sinyal + registry untuk batch ini.
@@ -267,8 +297,76 @@ Deno.serve(async (req) => {
     return client;
   };
 
+  // R103b-fix31: saldo/kunci live per follower (cache per putaran).
+  // Hanya dipakai pemulihan (cabang (2d)), paling banyak 1 getAccount
+  // per follower per putaran, dan hanya bila ada kandidat pemulihan
+  // berkode saldo/kunci. null yang di-cache = tidak tersedia tick ini.
+  const balanceByFollower = new Map<string, { available: number; canTrade: boolean } | null>();
+  const getBalanceForRecovery = async (followerId: string): Promise<{ available: number; canTrade: boolean } | null> => {
+    if (balanceByFollower.has(followerId)) return balanceByFollower.get(followerId) ?? null;
+    const client = await getClient(followerId);
+    if (!client) {
+      balanceByFollower.set(followerId, null);
+      return null;
+    }
+    try {
+      const account = await client.getAccount() as { canTrade?: boolean; availableBalance?: number };
+      const v = { available: Number(account.availableBalance ?? 0), canTrade: account.canTrade === true };
+      balanceByFollower.set(followerId, v);
+      return v;
+    } catch {
+      balanceByFollower.set(followerId, null);
+      return null;
+    }
+  };
+
   const endedRows: EndedCopyRow[] = [];
   const revokedEndedRows: EndedCopyRow[] = [];
+
+  // R103b-fix31: bangun input helper replace dari baris + sinyal batch.
+  // Dipakai cabang (2b) dan pemulihan (2d); leverage bisa ditimpa
+  // (nilai jepit dari preflight pemulihan).
+  const buildReplaceInput = (row: CopyRow, sig: SignalRow, idSuffix: string, leverage?: number): ReplaceCopyInput => ({
+    copy: {
+      id: row.id,
+      notional_usdt: row.notional_usdt,
+      leverage: leverage ?? row.leverage,
+      ref_balance_usd: row.ref_balance_usd,
+      binance_order_id: row.binance_order_id,
+      binance_sl_order_id: row.binance_sl_order_id,
+      binance_tp_order_id: row.binance_tp_order_id,
+      binance_filled_qty: row.binance_filled_qty,
+      filled_at: row.filled_at,
+    },
+    signal: {
+      pair: sig.pair,
+      direction: sig.direction,
+      entry: sig.entry,
+      stop_loss: sig.stop_loss,
+      take_profit: sig.take_profit,
+      entry_type: sig.entry_type,
+    },
+    registry: {
+      tickSize: tickBySymbol.get(sig.pair) ?? 0.01,
+      stepSize: stepBySymbol.get(sig.pair) ?? 0.001,
+      minNotional: minNotionalBySymbol.get(sig.pair) ?? 5,
+      maxLeverage: maxLeverageBySymbol.get(sig.pair) ?? null,
+    },
+    idSuffix,
+  });
+
+  // R103b-fix31: hasil upaya replace -> counter ringkasan. Mempertahankan
+  // semantik lama cabang (2b): 'risk' yang terblokir dihitung terpisah;
+  // gagal pre_cancel non-'risk' yang masih 'replacing' masuk errors;
+  // gagal sesudah batal / fail-fast (outcome 'failed') TIDAK masuk
+  // errors (resolusi terminal, jejaknya di status baris + notifikasi).
+  const mapAttemptToCounters = (attempt: ReplaceAttemptResult, rowId: string) => {
+    if (attempt.outcome === "replaced") result.replaced++;
+    if (attempt.cancelledOld) result.cancelled++;
+    if (attempt.code === "risk" && attempt.outcome !== "replaced") result.replace_blocked++;
+    else if (attempt.outcome === "still_replacing") result.errors.push(rowId + ": replace " + (attempt.code ?? "unknown"));
+    if (attempt.notified) result.notified++;
+  };
 
   for (const row of rows) {
     const sig = signalById.get(row.signal_id);
@@ -617,90 +715,23 @@ Deno.serve(async (req) => {
       }
 
       try {
-        const res = await performReplaceCopyOrders(client, {
-          copy: {
-            id: row.id,
-            notional_usdt: row.notional_usdt,
-            leverage: row.leverage,
-            ref_balance_usd: row.ref_balance_usd,
-            binance_order_id: row.binance_order_id,
-            binance_sl_order_id: row.binance_sl_order_id,
-            binance_tp_order_id: row.binance_tp_order_id,
-            binance_filled_qty: row.binance_filled_qty,
-            filled_at: row.filled_at,
+        // R103b-fix31: satu upaya replace lewat handleReplaceAttempt
+        // (jepit leverage dulu, klasifikasi transient/deterministik,
+        // fail-fast untuk deterministik). Tulis + notifikasi di dalam
+        // helper lewat deps; counter dipetakan di bawah. Komentar lama
+        // tentang 'replacing' selamanya sudah tidak berlaku: gagal
+        // deterministik kini dibereskan (fail-fast), bukan di-retry
+        // selamanya.
+        const attempt = await handleReplaceAttempt(
+          client,
+          buildReplaceInput(row, sig, "rpl" + String(Date.now()).slice(-4)),
+          "replacing",
+          {
+            update: (patch) => updateCopy(row.id, patch),
+            notify: (event, code) => notifyOrderEvent(serviceClient, row.id, event, code),
           },
-          signal: {
-            pair: sig.pair,
-            direction: sig.direction,
-            entry: sig.entry,
-            stop_loss: sig.stop_loss,
-            take_profit: sig.take_profit,
-            entry_type: sig.entry_type,
-          },
-          registry: {
-            tickSize: tickBySymbol.get(sig.pair) ?? 0.01,
-            stepSize: stepBySymbol.get(sig.pair) ?? 0.001,
-            minNotional: minNotionalBySymbol.get(sig.pair) ?? 5,
-            maxLeverage: maxLeverageBySymbol.get(sig.pair) ?? null,
-          },
-          idSuffix: "rpl" + String(Date.now()).slice(-4),
-        });
-        if (!res.ok) {
-          if (res.stage === "pre_cancel") {
-            // Paket lama masih live: tetap 'replacing' + order_error
-            // (JANGAN 'failed': baris 'failed' keluar dari batch
-            // sync dan paket lama jadi orphan; retry-as-send tanpa
-            // replace akan double-place). Gagal di sini memulai
-            // back-off: synced_at = now() (retry setelah 90 detik).
-            // 'risk' yang terblokir dihitung terpisah supaya
-            // terlihat di ringkasan.
-            await serviceClient.from("copies").update({
-              order_status: "replacing",
-              order_error: res.code ?? "unknown",
-              synced_at: new Date().toISOString(),
-            }).eq("id", row.id);
-            if (res.code === "risk") result.replace_blocked++;
-            else result.errors.push(row.id + ": replace " + (res.code ?? "unknown"));
-            // R103b-fix29: replace gagal sebelum batal -> paket lama
-            // masih live dan salinan macet ('replacing'). Beri tahu
-            // penyalin SEKALI per episode (dedup di notify_order_event,
-            // sql/61): teks generik + kalimat tindakan per kode. Tanpa
-            // ini pengguna tidak tahu salinannya berbeda dari sinyal.
-            if (await notifyOrderEvent(serviceClient, row.id, "replace_stuck", res.code ?? "unknown")) result.notified++;
-          } else {
-            // post_cancel: paket lama sudah dibatalkan, boleh
-            // 'failed'; retry-as-send aman (tidak ada yang live).
-            await updateCopy(row.id, { order_status: "failed", order_error: res.code ?? "unknown" });
-            // R103c (Q17): replace gagal sesudah batal -> paket
-            // lama hilang dan paket baru tidak terpasang.
-            if (await notifyOrderEvent(serviceClient, row.id, "failed", res.code ?? "unknown")) result.notified++;
-          }
-          continue;
-        }
-        if (res.outcome === "sent") {
-          await updateCopy(row.id, {
-            binance_order_id: res.orderId,
-            binance_sl_order_id: res.slOrderId == null ? null : String(res.slOrderId),
-            binance_tp_order_id: res.tpOrderId == null ? null : String(res.tpOrderId),
-            order_status: "sent",
-            order_error: res.orderError ?? null,
-          });
-          // R103c (Q17): replace berhasil, paket baru terkirim.
-          // Idempotensi helper menekan 'sent' kedua.
-          if (await notifyOrderEvent(serviceClient, row.id, "sent")) result.notified++;
-        } else {
-          await updateCopy(row.id, {
-            binance_sl_order_id: res.slOrderId == null ? null : String(res.slOrderId),
-            binance_tp_order_id: res.tpOrderId == null ? null : String(res.tpOrderId),
-            order_status: res.outcome,
-            binance_filled_qty: res.filledQty,
-            filled_at: res.filledAt,
-            order_error: res.orderError ?? null,
-          });
-          // R103c (Q17): replace berhasil dan entry langsung terisi.
-          if (await notifyOrderEvent(serviceClient, row.id, "filled")) result.notified++;
-        }
-        result.replaced++;
+        );
+        mapAttemptToCounters(attempt, row.id);
       } catch (e) {
         // Galat tak terduga: kembalikan synced_at ke nilai SEBELUM
         // klaim (koreksi parent, lihat di atas) supaya gerbang umur
@@ -710,6 +741,119 @@ Deno.serve(async (req) => {
           synced_at: row.synced_at,
         }).eq("id", row.id);
         result.errors.push(row.id + ": " + (e as Error).message);
+      }
+      continue;
+    }
+
+    // (2d) Pemulihan salinan gagal (R103b-fix31): salinan 'failed'
+    // karena replace deterministik dicoba lagi tiap tick dengan
+    // setelan follower TERBARU (nilai Ubah risiko sudah tersimpan di
+    // baris). Sinyal harus PENDING; blocker harus lolos preflight
+    // lokal; dedup cegah salinan ganda; cek saldo/kunci live hanya
+    // bila kode tersimpan membutuhkannya (cache per follower per
+    // putaran). Gagal preflight/upaya -> tetap 'failed' (order_error
+    // diupdate bila kode deterministik berubah; kode transient tidak
+    // pernah menimpa). Sinyal berakhir -> tidak ada yang terjadi.
+    if (row.order_status === "failed") {
+      // Pertahanan: seleksi D sudah memfilter kode deterministik +
+      // ID entry null; baris 'failed' lain (gagal kirim dengan ID
+      // hidup, 'stale_sending', 'no_order') dilewati diam-diam.
+      if (!isDeterministicReplaceCode(row.order_error) || row.binance_order_id) continue;
+      if (sig.status !== "PENDING") continue;
+      const rec = await attemptReplaceRecovery({
+        row: {
+          id: row.id,
+          follower_id: row.follower_id,
+          signal_id: row.signal_id,
+          notional_usdt: row.notional_usdt,
+          leverage: row.leverage,
+          ref_balance_usd: row.ref_balance_usd,
+          order_error: row.order_error,
+        },
+        signal: {
+          pair: sig.pair,
+          direction: sig.direction,
+          entry: sig.entry,
+          stop_loss: sig.stop_loss,
+          take_profit: sig.take_profit,
+          entry_type: sig.entry_type,
+          status: sig.status,
+        },
+        registry: {
+          tickSize,
+          stepSize: stepBySymbol.get(sig.pair) ?? 0.001,
+          minNotional: minNotionalBySymbol.get(sig.pair) ?? 5,
+          maxLeverage: maxLeverageBySymbol.get(sig.pair) ?? null,
+        },
+        mark: freshMark(sig.pair),
+        getBalance: () => getBalanceForRecovery(row.follower_id),
+        hasLiveCopy: async () => {
+          const { data: live } = await serviceClient.from("copies").select("id")
+            .eq("follower_id", row.follower_id).eq("signal_id", row.signal_id)
+            .eq("status", "copied")
+            .in("order_status", ["sending", "sent", "partial", "filled", "replacing"])
+            .limit(1);
+          return ((live as unknown[] | null) ?? []).length > 0;
+        },
+        attempt: async (leverage) => {
+          const { data: claimedRows, error: claimError } = await serviceClient
+            .from("copies").update({
+              order_status: "sending",
+              synced_at: new Date().toISOString(),
+            })
+            .eq("id", row.id)
+            .eq("order_status", "failed")
+            .select("id");
+          if (claimError || !claimedRows || (claimedRows as unknown[]).length === 0) return null;
+          const client = await getClient(row.follower_id);
+          if (!client) {
+            await serviceClient.from("copies").update({
+              order_status: "failed",
+              synced_at: row.synced_at,
+            }).eq("id", row.id);
+            result.skipped_disconnected++;
+            return null;
+          }
+          try {
+            return await handleReplaceAttempt(
+              client,
+              buildReplaceInput(row, sig, "rcv" + String(Date.now()).slice(-4), leverage),
+              "failed",
+              {
+                update: (patch) => updateCopy(row.id, patch),
+                notify: (event, code) => notifyOrderEvent(serviceClient, row.id, event, code),
+              },
+            );
+          } catch (e) {
+            await serviceClient.from("copies").update({
+              order_status: "failed",
+              synced_at: row.synced_at,
+            }).eq("id", row.id);
+            result.errors.push(row.id + ": " + (e as Error).message);
+            return null;
+          }
+        },
+      });
+      if (rec.outcome === "attempted") {
+        const attempt = rec.result;
+        if (attempt.outcome === "failed") {
+          // Upaya gagal tanpa tulis (pre_cancel): sentuh synced_at
+          // supaya antrean seleksi D berputar; order_error diupdate
+          // bila kode deterministik berubah (transient tidak pernah
+          // menimpa). Upaya sukses / post_cancel sudah menulis
+          // lewat deps.update (sentuh di sini redundan tapi aman).
+          await updateCopy(row.id, {
+            ...(attempt.code != null && attempt.code !== row.order_error && isDeterministicReplaceCode(attempt.code)
+              ? { order_error: attempt.code } : {}),
+          });
+        }
+        mapAttemptToCounters(attempt, row.id);
+      } else if (rec.outcome === "skipped" && rec.reason === "preflight" && rec.code != null
+        && rec.code !== row.order_error && isDeterministicReplaceCode(rec.code)) {
+        // Preflight gagal berkode: update order_error bila berubah.
+        // Tanpa tulis bila sama; mark basi / dedup / bukan PENDING
+        // tidak menulis apa pun.
+        await updateCopy(row.id, { order_error: rec.code });
       }
       continue;
     }
