@@ -353,6 +353,11 @@ Deno.serve(async (req) => {
       maxLeverage: maxLeverageBySymbol.get(sig.pair) ?? null,
     },
     idSuffix,
+    // R103b-fix34 (A1): tulis ID entry baru SEGERA sesudah place di
+    // helper, sebelum kaki; best-effort di dalam helper.
+    onEntryPlaced: async (orderId: string) => {
+      await updateCopy(row.id, { binance_order_id: orderId });
+    },
   });
 
   // R103b-fix31: hasil upaya replace -> counter ringkasan. Mempertahankan
