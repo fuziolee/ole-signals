@@ -923,6 +923,76 @@ Deno.serve(async (req) => {
       if (entry.status === "PARTIALLY_FILLED"
         || ((entry.status === "CANCELED" || entry.status === "EXPIRED") && entry.executedQty > 0)) {
         const filled = entry.executedQty;
+        // R103b-fix38 (N3): deteksi kaki lama yang sudah terisi
+        // SEBELUM membatalkan + menempatkan kaki baru. Kaki SL/TP
+        // lama yang terpicu menutup posisi sementara entry masih
+        // sebagian; cancelCloseLeg memetakan FINISHED ke "gone",
+        // jadi tanpa cek ini cabang menempatkan kaki baru untuk
+        // posisi yang sudah tertutup dan menandai 'partial' +
+        // notifikasi 'filled' yang salah. fetchAlgoFill adalah
+        // sumber kebenaran yang sama dengan cabang FILLED (fix3):
+        // order biasa hasil picuan FILLED berarti kaki itu yang
+        // menutup posisi. FINISHED saja bukan bukti.
+        let legClosed: "sl" | "tp" | null = null;
+        if (row.binance_sl_order_id) {
+          if (await fetchAlgoFill(client, sig.pair, Number(row.binance_sl_order_id))) legClosed = "sl";
+        }
+        if (!legClosed && row.binance_tp_order_id) {
+          if (await fetchAlgoFill(client, sig.pair, Number(row.binance_tp_order_id))) legClosed = "tp";
+        }
+        if (legClosed) {
+          // R103b-fix38 (N3): posisi sudah tertutup lewat kaki.
+          // Batalkan kaki lawan + sisa entry TERVERIFIKASI sebelum
+          // menandai tutup (pola S3/S4 fix32): sisa entry yang masih
+          // hidup bisa terisi belakangan dan membuka posisi tanpa
+          // perlindungan di bawah baris terminal. Satu batal tak
+          // terverifikasi berarti abort + retry tick berikut.
+          const oppositeId = legClosed === "sl" ? row.binance_tp_order_id : row.binance_sl_order_id;
+          const oppositeLeg = legClosed === "sl" ? "tp" : "sl";
+          let oppositeGone = true;
+          if (oppositeId) {
+            const oppCancel = await cancelCloseLeg(client, Number(oppositeId), sig.pair);
+            result.cancel_attempts.push({ copy: row.id, leg: oppositeLeg, algoId: Number(oppositeId), result: oppCancel.outcome });
+            if (oppCancel.outcome === "gone") {
+              result.legs_cleaned++;
+            } else {
+              oppositeGone = false;
+            }
+          }
+          if (!oppositeGone) {
+            await updateCopy(row.id, {
+              order_status: "partial",
+              binance_filled_qty: filled,
+              ...(!row.order_error || row.order_error === "cancel_unverified" ? { order_error: "cancel_unverified" } : {}),
+            });
+            result.errors.push(row.id + ": cancel_unverified (" + oppositeLeg + ")");
+            continue;
+          }
+          const entryCancel = await cancelEntryOrderVerified(client, sig.pair, Number(row.binance_order_id), sig.entry_type);
+          if (entryCancel.outcome !== "gone") {
+            await updateCopy(row.id, {
+              order_status: "partial",
+              binance_filled_qty: filled,
+              filled_at: row.filled_at ?? new Date().toISOString(),
+              ...(!row.order_error || row.order_error === "cancel_unverified" ? { order_error: "cancel_unverified" } : {}),
+            });
+            result.errors.push(row.id + ": cancel_unverified (entry)");
+            continue;
+          }
+          await updateCopy(row.id, {
+            order_status: legClosed === "sl" ? "sl_hit" : "tp_hit",
+            binance_filled_qty: filled,
+            filled_at: row.filled_at ?? new Date().toISOString(),
+            binance_sl_order_id: null,
+            binance_tp_order_id: null,
+            ...(row.order_error === "cancel_unverified" ? { order_error: null } : {}),
+          });
+          result.closed++;
+          // R103c (Q17): tick yang sama terisi + tutup -> HANYA
+          // notifikasi penutup (bukan order_filled).
+          if (await notifyOrderEvent(serviceClient, row.id, legClosed === "sl" ? "sl" : "tp")) result.notified++;
+          continue;
+        }
         // R103b-fix4: batalkan kaki lama (bila ada), lalu tempatkan
         // kaki untuk kuantitas terisi lewat helper (kaki yang
         // tertunda ikut ditempatkan). Bila helper menutup posisi di
