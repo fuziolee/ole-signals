@@ -56,7 +56,6 @@ import {
   BinanceClient,
   attemptReplaceRecovery,
   cancelCloseLeg,
-  cancelEntryOrder,
   cancelEntryOrderVerified,
   cancelOrdersForEndedSignals,
   DETERMINISTIC_REPLACE_CODES,
@@ -516,17 +515,38 @@ Deno.serve(async (req) => {
           });
           continue;
         }
-        const cancelOne = async (orderId: string | null) => {
-          if (!orderId) return;
-          try {
-            await client.cancelAlgoOrder(Number(orderId));
-          } catch (e) {
-            if ((e as BinanceError).code !== -2011) throw e;
-          }
-        };
-        await cancelOne(row.binance_sl_order_id);
-        await cancelOne(row.binance_tp_order_id);
-        await cancelEntryOrder(client, sig.pair, Number(row.binance_order_id), sig.entry_type);
+        // R103b-fix33 (N1): batalkan paket TERVERIFIKASI sebelum
+        // menandai 'cancelled'. cancelOne mentah + cancelEntryOrder
+        // mentah percaya DELETE begitu saja: DELETE berbohong lalu
+        // baris ditandai batal padahal order masih hidup di Binance
+        // (kelas D2, sama dengan S3/S4 fix32). cancelCloseLeg /
+        // cancelEntryOrderVerified memverifikasi lewat GET; "open" /
+        // "unknown" berarti JANGAN tandai batal: baris tetap
+        // 'revoked' + order_error, retry menit berikut. Ketiga batal
+        // tetap dicoba (kemajuan parsial); keputusan abort dari
+        // gabungan ketiganya. ID dipertahankan (patch abort tidak
+        // menyentuhnya). Throw non--2011 dari cancelCloseLeg tetap
+        // diteruskan ke catch luar.
+        const failedParts: string[] = [];
+        if (row.binance_sl_order_id) {
+          const slCancel = await cancelCloseLeg(client, Number(row.binance_sl_order_id), sig.pair);
+          result.cancel_attempts.push({ copy: row.id, leg: "sl", algoId: Number(row.binance_sl_order_id), result: slCancel.outcome });
+          if (slCancel.outcome !== "gone") failedParts.push("sl");
+        }
+        if (row.binance_tp_order_id) {
+          const tpCancel = await cancelCloseLeg(client, Number(row.binance_tp_order_id), sig.pair);
+          result.cancel_attempts.push({ copy: row.id, leg: "tp", algoId: Number(row.binance_tp_order_id), result: tpCancel.outcome });
+          if (tpCancel.outcome !== "gone") failedParts.push("tp");
+        }
+        const entryCancel = await cancelEntryOrderVerified(client, sig.pair, Number(row.binance_order_id), sig.entry_type);
+        if (entryCancel.outcome !== "gone") failedParts.push("entry");
+        if (failedParts.length > 0) {
+          await updateCopy(row.id, {
+            ...(!row.order_error || row.order_error === "cancel_unverified" ? { order_error: "cancel_unverified" } : {}),
+          });
+          result.errors.push(row.id + ": cancel_unverified (" + failedParts.join(",") + ")");
+          continue;
+        }
         await updateCopy(row.id, { order_status: "cancelled" });
         result.revoked_cancelled++;
       } catch (e) {
