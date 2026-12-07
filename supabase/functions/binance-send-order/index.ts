@@ -53,6 +53,7 @@ import {
   ensureCrossedMargin,
   ensureLeverage,
   fetchEntryState,
+  findExistingEntry,
   mapBinanceCode,
   notifyOrderEvent,
   performReplaceCopyOrders,
@@ -371,6 +372,11 @@ Deno.serve(async (req) => {
         maxLeverage: reg?.max_leverage ?? null,
       },
       idSuffix: randomSuffix(),
+      // R103b-fix34 (A1): tulis ID entry baru SEGERA sesudah place di
+      // helper, sebelum kaki; best-effort di dalam helper.
+      onEntryPlaced: async (orderId: string) => {
+        await serviceClient.from("copies").update({ binance_order_id: orderId }).eq("id", copyId);
+      },
     });
     if (!res.ok) {
       if (res.stage === "pre_cancel") {
@@ -508,20 +514,46 @@ Deno.serve(async (req) => {
     tickSize,
   }, ids.entry);
 
+  // R103b-fix34 (A2): adopsi entry run sebelumnya yang ID-nya tidak
+  // sempat tercatat (crash antara place dan tulis (13)) sebelum
+  // menempatkan yang baru; tanpa ini kirim ulang menempatkan entry
+  // kedua. Daftar gagal dibaca -> null -> tempatkan baru.
   let entryOrderId: number;
-  try {
-    if (s.entry_type === "stop") {
-      const placed = await bclient.placeAlgoOrder(entryParams);
-      entryOrderId = Number(placed.algoId);
-    } else {
-      const placed = await bclient.placeOrder(entryParams);
-      entryOrderId = Number((placed as Record<string, unknown>).orderId);
+  const adoptedEntry = await findExistingEntry(bclient, {
+    symbol: s.pair,
+    copyId,
+    side: s.direction,
+    entry: s.entry,
+    qty,
+    tickSize,
+    stepSize,
+    entryType: s.entry_type,
+  });
+  if (adoptedEntry != null) {
+    entryOrderId = adoptedEntry;
+  } else {
+    try {
+      if (s.entry_type === "stop") {
+        const placed = await bclient.placeAlgoOrder(entryParams);
+        entryOrderId = Number(placed.algoId);
+      } else {
+        const placed = await bclient.placeOrder(entryParams);
+        entryOrderId = Number((placed as Record<string, unknown>).orderId);
+      }
+    } catch (e) {
+      const err = e as BinanceError;
+      const code = err.code !== undefined ? mapBinanceCode(err.code) : "network";
+      return await markFailed(code, code === "network" ? 502 : 400);
     }
-  } catch (e) {
-    const err = e as BinanceError;
-    const code = err.code !== undefined ? mapBinanceCode(err.code) : "network";
-    return await markFailed(code, code === "network" ? 502 : 400);
   }
+
+  // R103b-fix34 (A1): tulis ID entry SEGERA sesudah place/adopsi,
+  // sebelum kaki. Best-effort: gagal tulis tidak menghentikan kirim
+  // (tulis (13) di bawah tetap mencoba; sync cabang (2) mempromosikan
+  // 'sending' + id menjadi 'sent').
+  try {
+    await serviceClient.from("copies").update({ binance_order_id: String(entryOrderId) }).eq("id", copyId);
+  } catch { /* abaikan */ }
 
   const legs = await placeCloseLegsBestEffort(bclient, {
     symbol: s.pair,
