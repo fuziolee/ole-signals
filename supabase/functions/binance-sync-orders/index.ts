@@ -661,6 +661,12 @@ Deno.serve(async (req) => {
             }).eq("id", row.id);
             if (res.code === "risk") result.replace_blocked++;
             else result.errors.push(row.id + ": replace " + (res.code ?? "unknown"));
+            // R103b-fix29: replace gagal sebelum batal -> paket lama
+            // masih live dan salinan macet ('replacing'). Beri tahu
+            // penyalin SEKALI per episode (dedup di notify_order_event,
+            // sql/61): teks generik + kalimat tindakan per kode. Tanpa
+            // ini pengguna tidak tahu salinannya berbeda dari sinyal.
+            if (await notifyOrderEvent(serviceClient, row.id, "replace_stuck", res.code ?? "unknown")) result.notified++;
           } else {
             // post_cancel: paket lama sudah dibatalkan, boleh
             // 'failed'; retry-as-send aman (tidak ada yang live).
