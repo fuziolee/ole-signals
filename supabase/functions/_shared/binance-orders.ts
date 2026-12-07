@@ -1676,23 +1676,88 @@ export async function cancelOrdersForEndedSignals(
         continue;
       }
       if (row.orderStatus === "partial") {
-        const entry = await fetchEntryState(client, row.symbol, row.entryOrderId, row.entryType);
-        const filled = entry.executedQty;
-        await cancelEntryOrder(client, row.symbol, row.entryOrderId, row.entryType);
+        // R103b-fix30: batal TERVERIFIKASI (pola fix14 untuk cabang
+        // 'sent'). Cabang lama membatalkan sisa entry + kaki lama
+        // mentah lalu menandai 'cancelled_signal': DELETE yang
+        // berbohong (sukses padahal order masih hidup, V8) dan -2011
+        // dari fetchEntryState yang lolos ke catch luar sama-sama
+        // menandai paket selesai selagi order masih hidup (kelas D2).
+        // Kini entry lewat cancelEntryOrderVerified, kaki lama lewat
+        // cancelCloseLeg; kaki baru hanya ditempatkan bila entry +
+        // kaki lama terverifikasi hilang; bila ada yang terbuka atau
+        // tak diketahui, aksi "failed", ID dipertahankan, retry tick
+        // berikut. Posisi terisi TIDAK ditutup (Q9.2): kaki baru
+        // disesuaikan ke kuantitas terisi.
+        let filled: number;
+        let closeSide: "BUY" | "SELL";
+        let entryLive = false;
+        try {
+          const entry = await fetchEntryState(client, row.symbol, row.entryOrderId, row.entryType);
+          filled = entry.executedQty;
+          closeSide = entry.side === "BUY" ? "SELL" : "BUY";
+          entryLive = entry.status === "NEW" || entry.status === "PARTIALLY_FILLED";
+        } catch (e) {
+          if ((e as BinanceError).code !== -2011) throw e;
+          // -2011: entry sudah tiada di Binance, sisa entry tidak
+          // bisa terisi lagi. Kuantitas terisi diambil dari baris DB
+          // (terakhir disinkronkan). Bila kuantitas tidak diketahui,
+          // gagal tertutup saja: kaki lama JANGAN dibatalkan (posisi
+          // mungkin masih butuh pelindung), retry tick berikut.
+          if (row.filledQty == null) {
+            out.push({ copyId: row.copyId, action: "failed", detail: "entry unknown (-2011), filledQty unknown" });
+            continue;
+          }
+          filled = row.filledQty;
+          closeSide = row.closeSide;
+          entryLive = false;
+        }
+        const outcomes: string[] = [];
+        if (entryLive) {
+          const entryRes = await cancelEntryOrderVerified(client, row.symbol, row.entryOrderId, row.entryType);
+          outcomes.push("entry:" + entryRes.outcome + (entryRes.detail ? "(" + entryRes.detail + ")" : ""));
+          if (entryRes.outcome !== "gone") {
+            out.push({ copyId: row.copyId, action: "failed", detail: outcomes.join(", ") });
+            continue;
+          }
+        }
+        let allGone = true;
+        let firstOpenLeg: { leg: "sl" | "tp"; algoId: number; verified: "open" | "unknown" } | null = null;
+        const gonePatch: { slOrderId?: number | null; tpOrderId?: number | null } = {};
         if (row.slOrderId) {
-          try { await client.cancelAlgoOrder(row.slOrderId); } catch (e) {
-            if ((e as BinanceError).code !== -2011) throw e;
+          const res = await cancelCloseLeg(client, row.slOrderId, row.symbol);
+          outcomes.push("sl:" + res.outcome);
+          if (res.outcome === "gone") gonePatch.slOrderId = null;
+          else {
+            allGone = false;
+            if (!firstOpenLeg) firstOpenLeg = { leg: "sl", algoId: row.slOrderId, verified: res.outcome };
           }
         }
         if (row.tpOrderId) {
-          try { await client.cancelAlgoOrder(row.tpOrderId); } catch (e) {
-            if ((e as BinanceError).code !== -2011) throw e;
+          const res = await cancelCloseLeg(client, row.tpOrderId, row.symbol);
+          outcomes.push("tp:" + res.outcome);
+          if (res.outcome === "gone") gonePatch.tpOrderId = null;
+          else {
+            allGone = false;
+            if (!firstOpenLeg) firstOpenLeg = { leg: "tp", algoId: row.tpOrderId, verified: res.outcome };
           }
+        }
+        if (!allGone) {
+          // Progres parsial: null-kan hanya kaki yang terverifikasi
+          // gone; status dipertahankan supaya baris tetap masuk
+          // seleksi dan retry tick berikut. Kaki baru TIDAK
+          // ditempatkan (akan duplikat dengan kaki lama yang masih
+          // hidup).
+          await onUpdate(row.copyId, { orderStatus: "partial", ...gonePatch });
+          out.push({
+            copyId: row.copyId, action: "failed", detail: outcomes.join(", "),
+            ...(firstOpenLeg ? { leg: firstOpenLeg.leg, algoId: firstOpenLeg.algoId, verified: firstOpenLeg.verified } : {}),
+          });
+          continue;
         }
         if (filled > 0) {
           const legs = await placeMissingCloseLegs(client, {
             symbol: row.symbol,
-            closeSide: entry.side === "BUY" ? "SELL" : "BUY",
+            closeSide,
             filledQty: filled,
             stopLoss: row.stopLoss,
             takeProfit: row.takeProfit,
@@ -1793,13 +1858,18 @@ export async function cancelOrdersForEndedSignals(
         });
       }
     } catch (e) {
+      // R103b-fix30: lengan -2011 DIHAPUS. Dulu satu -2011 dari mana
+      // pun di fungsi ini menandai SELURUH paket 'cancelled_signal'
+      // ("already gone"), tanpa memeriksa order lain masih hidup
+      // atau tidak (kelas D2, sama dengan yang fix14 hapus dari
+      // cabang 'sent'). -2011 kini ditangani per order DI DALAM
+      // helper (cancelCloseLeg / cancelEntryOrderVerified) atau
+      // secara lokal di cabang 'partial' (langkah 1); -2011 yang
+      // lolos sampai ke sini berarti jalur tak terduga, jadi gagal
+      // tertutup saja: tanpa onUpdate, ID dipertahankan, retry tick
+      // berikut.
       const err = e as BinanceError;
-      if (err.code === -2011) {
-        await onUpdate(row.copyId, { orderStatus: "cancelled_signal" });
-        out.push({ copyId: row.copyId, action: "cancelled", detail: "already gone (-2011)" });
-      } else {
-        out.push({ copyId: row.copyId, action: "failed", detail: err.message });
-      }
+      out.push({ copyId: row.copyId, action: "failed", detail: err.message });
     }
   }
   return out;
