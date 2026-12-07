@@ -551,6 +551,8 @@ const STR = {
     notifTypeOrderFilled: 'Order terisi',
     notifTypeOrderTp: 'TP kena',
     notifTypeOrderSl: 'SL kena',
+    // R103b-fix29: label tag notifikasi salinan macet.
+    notifTypeOrderReplaceStuck: 'Salinan macet',
     notifGeneric: 'Info',
     formPairLbl: 'Pair',
     // R9-6: jujur — harga live BELUM ada (Fase 3 belum jalan), entry tidak
@@ -1461,6 +1463,8 @@ const STR = {
     notifTypeOrderFilled: 'Order filled',
     notifTypeOrderTp: 'TP hit',
     notifTypeOrderSl: 'SL hit',
+    // R103b-fix29: label tag notifikasi salinan macet.
+    notifTypeOrderReplaceStuck: 'Copy stuck',
     notifGeneric: 'Info',
     formPairLbl: 'Pair',
     // R9-6: honest — no live price yet (Phase 3 not running), entry is never

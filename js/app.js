@@ -796,6 +796,8 @@ function notifTypeLabel(type) {
     order_filled: 'notifTypeOrderFilled',
     order_tp: 'notifTypeOrderTp',
     order_sl: 'notifTypeOrderSl',
+    // R103b-fix29: label tag notifikasi salinan macet.
+    order_replace_stuck: 'notifTypeOrderReplaceStuck',
   };
   return t(map[type] || 'notifGeneric');
 }
@@ -2931,12 +2933,18 @@ function verifyCode(sig) {
 function shareVerifyUrl(sig) {
   return `https://olesignals.onrender.com/v/${shareCardId(sig)}?code=${verifyCode(sig)}`;
 }
+// R103b-fix26/fix28: satu sumber kebenaran untuk tampilan leverage
+// (kartu PNG + teks salin): angka valid >= 1 tampil "Nx", selebihnya "-".
+function leverageText(v) {
+  const n = Number(v);
+  return (Number.isFinite(n) && n >= 1) ? `${n}x` : '-';
+}
 function shareCardText(sig) {
   const tr = traderOf(sig);
   const name = traderHandle(tr); // publik: hanya @username (ronde 5)
   return `OLE Signals — ${sig.pair} ${sig.direction}\n`
     + `Trader: ${name} (Level ${levelOfSignal(sig)} · ${levelName(levelOfSignal(sig), getLang())})\n`
-    + `Entry ${sig.entry} | SL ${sig.stop_loss} | TP ${sig.take_profit} | ${ds(Number(sig.notional_usdt).toFixed(2))} USDT · ${sig.leverage}x\n`
+    + `Entry ${sig.entry} | SL ${sig.stop_loss} | TP ${sig.take_profit} | ${ds(Number(sig.notional_usdt).toFixed(2))} USDT · ${leverageText(sig.leverage)}\n`
     + `${t('sigShareId')}: ${shareCardId(sig)} | ${t('sigShareCode')}: ${verifyCode(sig)}\n`
     + `${shareVerifyUrl(sig)}`;
 }
@@ -3369,8 +3377,7 @@ async function drawShareCard(sig) {
   cardSpark(ctx, sig, 72, 632, 540, 138, open);
   ctx.fillStyle = 'rgba(148,163,184,0.25)';
   ctx.fillRect(72, 800, 1080 - 144, 2);
-  const levN = Number(sig.leverage);
-  const levText = (Number.isFinite(levN) && levN >= 1) ? `${levN}x` : '-';
+  const levText = leverageText(sig.leverage);
   const cols = [
     ['ENTRY', fmtNum(sig.entry, d)],
     ['STOP LOSS', fmtNum(sig.stop_loss, d)],
