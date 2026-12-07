@@ -378,6 +378,14 @@ Deno.serve(async (req) => {
             // ditempatkan (market close).
             if (await notifyOrderEvent(serviceClient, row.id, legs.closed === "sl" ? "sl" : "tp")) result.notified++;
           } else {
+            // R103b-fix23 (F7, sisa fix16/fix21/fix22): updateCopy
+            // revoked-FILLED tidak boleh menghapus jejak failure lama
+            // dengan null. legs.error tetap ditulis segera; bila legs
+            // bersih, null hanya membersihkan 'cancel_unverified'
+            // sementara (R103c), nilai lama lain dipertahankan.
+            // legs?.error karena legs bisa null (kedua kaki sudah ada).
+            const revokedLegsOrderError: string | null | undefined = legs?.error
+              ?? (row.order_error === "cancel_unverified" ? null : undefined);
             await updateCopy(row.id, {
               order_status: "filled",
               binance_filled_qty: entry.executedQty,
@@ -385,7 +393,7 @@ Deno.serve(async (req) => {
               ...(legs ? {
                 binance_sl_order_id: legs.slOrderId == null ? null : String(legs.slOrderId),
                 binance_tp_order_id: legs.tpOrderId == null ? null : String(legs.tpOrderId),
-                ...(legs.error ? { order_error: legs.error } : { order_error: null }),
+                ...(revokedLegsOrderError !== undefined ? { order_error: revokedLegsOrderError } : {}),
               } : {}),
             });
           }
@@ -765,12 +773,19 @@ Deno.serve(async (req) => {
         // menghilangkan ID kaki yang sudah terpasang. Patch akhir di
         // bawah menulis nilai yang sama (idempotent), kecuali jalur
         // legs.closed yang mengubah status + mengosongkan ID kaki.
+        // R103b-fix23 (F7, sisa fix16/fix21/fix22): write-first dan
+        // patch akhir PARTIAL berbagi SATU keputusan order_error.
+        // legs.error tetap ditulis segera; bila legs bersih, null
+        // hanya membersihkan 'cancel_unverified' sementara (R103c),
+        // nilai lama lain dipertahankan.
+        const partialLegsOrderError: string | null | undefined = legs?.error
+          ?? (row.order_error === "cancel_unverified" ? null : undefined);
         await updateCopy(row.id, {
           order_status: "partial",
           binance_filled_qty: filled,
           binance_sl_order_id: legs.slOrderId == null ? null : String(legs.slOrderId),
           binance_tp_order_id: legs.tpOrderId == null ? null : String(legs.tpOrderId),
-          ...(legs.error ? { order_error: legs.error } : { order_error: null }),
+          ...(partialLegsOrderError !== undefined ? { order_error: partialLegsOrderError } : {}),
         });
         if (legs.closed) {
           await cancelEntryOrder(client, sig.pair, Number(row.binance_order_id), sig.entry_type);
@@ -792,7 +807,7 @@ Deno.serve(async (req) => {
           binance_filled_qty: filled,
           binance_sl_order_id: legs.slOrderId == null ? null : String(legs.slOrderId),
           binance_tp_order_id: legs.tpOrderId == null ? null : String(legs.tpOrderId),
-          ...(legs.error ? { order_error: legs.error } : { order_error: null }),
+          ...(partialLegsOrderError !== undefined ? { order_error: partialLegsOrderError } : {}),
         });
         // R103c (Q17): fill pertama (dari 'sent') -> 'filled'.
         // Bila baris sudah 'partial', fill sudah dinotifikasi di
