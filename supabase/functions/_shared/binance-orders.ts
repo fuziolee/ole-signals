@@ -2416,8 +2416,33 @@ export async function cancelOrdersForEndedSignals(
           out.push({ copyId: row.copyId, action: "left_running", detail: "entry partially filled, routed to partial" });
           continue;
         }
+        // R103b-fix35 (N4): entry CANCELED/EXPIRED dengan executedQty
+        // > 0 berarti posisi terisi sebagian (sisa entry batal sesudah
+        // terisi sebagian: market-order terisi sebagian lalu sisanya
+        // batal otomatis, atau limit dibatalkan sesudah terisi
+        // sebagian). Kaki JANGAN dicopot: rute ke 'partial' seperti
+        // PARTIALLY_FILLED di atas; tick berikut cabang 'partial'
+        // (fix30) membatalkan kaki lama terverifikasi + menempatkan
+        // kaki baru untuk kuantitas terisi. Tanpa ini, posisi jalan
+        // tanpa pelindung dan baris terminal 'cancelled_signal'.
+        if ((pre.status === "CANCELED" || pre.status === "EXPIRED") && pre.executedQty > 0) {
+          await onUpdate(row.copyId, { orderStatus: "partial" });
+          out.push({ copyId: row.copyId, action: "left_running", detail: "entry cancelled with fill " + pre.executedQty + ", routed to partial" });
+          continue;
+        }
       } catch (e) {
         if ((e as BinanceError).code !== -2011) throw e;
+        // R103b-fix35 (N4): -2011 berarti entry sudah tiada, tapi
+        // bila baris DB mencatat kuantitas terisi, posisi mungkin
+        // masih hidup (cermin fallback cabang 'partial' fix30).
+        // Rute ke 'partial'; tick berikut cabang itu memakai
+        // row.filledQty. Bila kuantitas tidak diketahui, lanjut
+        // batal kaki di bawah seperti sebelumnya.
+        if (row.filledQty != null && row.filledQty > 0) {
+          await onUpdate(row.copyId, { orderStatus: "partial" });
+          out.push({ copyId: row.copyId, action: "left_running", detail: "entry unknown (-2011), filledQty " + row.filledQty + ", routed to partial" });
+          continue;
+        }
         // -2011: entry sudah tiada, lanjut batal kaki di bawah.
       }
       const outcomes: string[] = [];
