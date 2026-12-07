@@ -1461,7 +1461,7 @@ export interface NotifyOrderClient {
 export async function notifyOrderEvent(
   client: NotifyOrderClient,
   copyId: string,
-  event: "sent" | "failed" | "filled" | "tp" | "sl",
+  event: "sent" | "failed" | "filled" | "tp" | "sl" | "replace_stuck",
   reasonCode?: string,
 ): Promise<boolean> {
   try {
