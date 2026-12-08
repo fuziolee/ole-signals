@@ -2477,9 +2477,33 @@ function sendErrorMessage(res) {
     leverage_rejected: 'cpErrSendLeverageRejected',
     margin_type_blocked: 'cpErrSendMarginTypeBlocked',
     margin_type_rejected: 'cpErrSendMarginTypeRejected',
+    // Ronde 103b-fix50 (audit item 10): kode yang sebelumnya jatuh ke
+    // binErrUnknown di jurnal. Teksnya netral (tanpa awalan "Gagal:")
+    // supaya kode informatif (gap_close_*, cancel_unverified) tetap
+    // benar dibaca pada baris yang bukan gagal.
+    position_side_mismatch: 'cpErrPositionSide',
+    reduce_only_not_allowed: 'cpErrReduceOnlyHedge',
+    cancel_unverified: 'cpErrCancelUnverified',
+    leg_rejected: 'cpErrLegRejected',
+    position_gone: 'cpErrPositionGone',
+    gap_close_sl: 'cpErrGapCloseSl', gap_close_tp: 'cpErrGapCloseTp',
+    close_failed: 'cpErrCloseFailed', gap_close_failed: 'cpErrGapCloseFailed',
+    stale_sending: 'cpErrStaleSending', no_order: 'cpErrNoOrder',
+    timestamp: 'cpErrTimestamp', order_not_found: 'cpErrOrderNotFound',
+    invalid: 'cpErrInvalidValue', stale_entry: 'cpErrStaleEntry',
   };
   if (res.code && map[res.code]) return t(map[res.code]);
   return t('binErrUnknown');
+}
+
+// Ronde 103b-fix50: alasan gagal salinan dari kolom
+// copies.order_error (sudah dibaca listMyCopies, belum pernah
+// dirender). Pakai peta sendErrorMessage yang sama supaya satu
+// sumber kebenaran kode-ke-teks; kode tak dikenal tetap
+// binErrUnknown (generik, tidak berbohong).
+function orderErrorMessage(code) {
+  if (!code) return '';
+  return sendErrorMessage({ ok: false, code: String(code) });
 }
 
 // Ronde 103b-fix6 (D3): SATU jalur hapus salinan, selalu dari data DB
@@ -4351,6 +4375,13 @@ function journalRowHtml(sig, opts = {}) {
       const signed = sig.direction === 'SELL' ? -diff : diff;
       cpStatusHtml += `<div class="cp-status">${esc(t('cpEstimate', { amt: fmtUsd0(signed * qty) }))}</div>`;
     }
+  }
+  // Ronde 103b-fix50 (audit item 10): alasan gagal dari
+  // copies.order_error. Tampil bila dan hanya bila kode ada
+  // (non-null); gagal tanpa kode tetap generik (jangan ditebak).
+  // Gaya .cp-status yang sama seperti baris status lain.
+  if (opts.isCopy && cp && cp.order_error) {
+    cpStatusHtml += `<div class="cp-status">${esc(orderErrorMessage(cp.order_error))}</div>`;
   }
   return `<div class="hist-row"><span class="p mono">${esc(sig.pair)}</span>`
     + `<span class="dir ${dirCls}" style="font-size:11px;padding:3px 9px">${esc(sig.direction)}</span>`
