@@ -526,6 +526,11 @@ Deno.serve(async (req) => {
   const ids = clientOrderIds(copyId);
   const closeSide = s.direction === "BUY" ? "SELL" : "BUY";
 
+  // R103b-fix45: entry Hedge membawa positionSide arah posisi
+  // (BUY -> LONG, SELL -> SHORT); One-way / baca gagal -> dihilangkan.
+  // Kaki di bawah resolve sendiri lewat placeCloseLegsBestEffort
+  // (client yang sama, mode ter-memoize).
+  const entryPositionSide = await bclient.positionSideFor(s.direction);
   const entryParams = buildEntryParams({
     symbol: s.pair,
     side: s.direction,
@@ -535,7 +540,7 @@ Deno.serve(async (req) => {
     qty,
     entryType: s.entry_type,
     tickSize,
-  }, ids.entry);
+  }, ids.entry, entryPositionSide);
 
   // R103b-fix34 (A2): adopsi entry run sebelumnya yang ID-nya tidak
   // sempat tercatat (crash antara place dan tulis (13)) sebelum
