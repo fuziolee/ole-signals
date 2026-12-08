@@ -764,6 +764,39 @@ export async function findExistingEntry(
   return (await scanCopyEntries(client, input)).matched;
 }
 
+// --- Pindai kaki penutup salinan ini (R103b-fix43, cermin scanCopyEntries)
+// Dipakai langkah 4 replace: kaki dari upaya replace sebelumnya yang
+// tulis (2b)-nya gagal tidak tersimpan di DB, jadi langkah 4 tidak bisa
+// membatalkannya lewat ID tersimpan; dan upaya berikut tidak
+// mengadopsinya bila qty berubah (findExistingLeg menuntut qty cocok).
+// Kembalikan ID kaki live salinan ini: clientAlgoId berawalan "ole" +
+// 20 hex pertama copyId, side sama dengan closeSide, reduceOnly true
+// (ini yang membedakan kaki dari entry: entry reduceOnly false + side
+// arah). Salinan lain ditolak awalan. Daftar gagal dibaca menjadi []
+// (langkah 4 lanjut dengan ID tersimpan saja; sapuan dicoba lagi upaya
+// berikut).
+export async function scanCopyLegs(
+  client: BinanceClient,
+  input: { symbol: string; copyId: string; closeSide: "BUY" | "SELL" },
+): Promise<number[]> {
+  let open: OpenAlgoOrder[];
+  try {
+    open = await client.listOpenAlgoOrders(input.symbol);
+  } catch {
+    return [];
+  }
+  const prefix = "ole" + input.copyId.replace(/-/g, "").slice(0, 20);
+  const out: number[] = [];
+  for (const o of open) {
+    if (!o.clientAlgoId.startsWith(prefix)) continue;
+    if (o.side !== input.closeSide) continue;
+    if (o.reduceOnly !== true) continue;
+    out.push(o.algoId);
+  }
+  out.sort((a, b) => a - b);
+  return out;
+}
+
 // --- Penempatan kaki SL/TP (R103b-fix4, opsi B) ----------------------------
 // Best effort untuk send-order: coba SL lalu TP. Kaki yang ditolak
 // -2021 (trigger sudah terlewat pasar) DITUNDA (null; sync
@@ -1630,6 +1663,24 @@ export async function performReplaceCopyOrders(
     for (const legId of [c.binance_sl_order_id, c.binance_tp_order_id]) {
       if (!legId) continue;
       const leg = await cancelCloseLeg(client, Number(legId), s.pair);
+      if (leg.outcome !== "gone") return preFail("cancel_unverified");
+    }
+    // R103b-fix43: kaki yatim replace edit-qty (temuan fix34 §7).
+    // Loop di atas hanya membatalkan ID kaki TERSIMPAN; kaki dari
+    // upaya replace sebelumnya yang tulis (2b)-nya gagal tidak
+    // tersimpan, dan upaya berikut tidak mengadopsinya bila qty
+    // berubah (findExistingLeg menuntut qty cocok), jadi ia tetap
+    // hidup tanpa baris yang melacaknya. Pindai kaki live salinan
+    // ini lalu batalkan sisanya TERVERIFIKASI; satu batal tak
+    // terverifikasi berarti pre_cancel + retry tick berikut, cermin
+    // loop ID tersimpan di atas.
+    const scannedLegs = await scanCopyLegs(client, { symbol: s.pair, copyId: c.id, closeSide });
+    const storedLegIds = new Set(
+      [c.binance_sl_order_id, c.binance_tp_order_id].filter((x): x is string => x != null).map(Number),
+    );
+    for (const legId of scannedLegs) {
+      if (storedLegIds.has(legId)) continue;
+      const leg = await cancelCloseLeg(client, legId, s.pair);
       if (leg.outcome !== "gone") return preFail("cancel_unverified");
     }
     if (!entryFilled && c.binance_order_id) {
