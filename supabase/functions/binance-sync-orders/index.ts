@@ -69,6 +69,7 @@ import {
   maybeGapClosePosition,
   notifyOrderEvent,
   placeMissingCloseLegs,
+  verifyAlgoOrderStatus,
   type BinanceError,
   type EndedCopyRow,
   type EntryState,
@@ -268,7 +269,25 @@ Deno.serve(async (req) => {
     sig: SignalRow,
     entry: { executedQty: number },
   ) => {
-    if (row.binance_sl_order_id && row.binance_tp_order_id) return null;
+    // R103b-fix47: kaki yang tercatat bisa mati sesudah dipasang
+    // (mis. SL ditolak Binance saat trigger tersentuh sebelum
+    // entry terisi) dan gerbang di bawah tidak pernah memeriksanya.
+    // Verifikasi tiap ID tercatat lewat verifyAlgoOrderStatus
+    // (satu sumber kebenaran "masih ada di Binance"); yang "gone"
+    // dianggap null supaya placeMissingCloseLegs menggantinya;
+    // yang live/finished/unknown dipertahankan (unknown = fail-safe,
+    // jangan duplikasi kaki yang mungkin masih hidup).
+    let slId = row.binance_sl_order_id ? Number(row.binance_sl_order_id) : null;
+    let tpId = row.binance_tp_order_id ? Number(row.binance_tp_order_id) : null;
+    if (slId != null) {
+      const v = await verifyAlgoOrderStatus(client, slId, sig.pair);
+      if (v.outcome === "gone") slId = null;
+    }
+    if (tpId != null) {
+      const v = await verifyAlgoOrderStatus(client, tpId, sig.pair);
+      if (v.outcome === "gone") tpId = null;
+    }
+    if (slId != null && tpId != null) return null;
     return await placeMissingCloseLegs(client, {
       symbol: sig.pair,
       closeSide: sig.direction === "BUY" ? "SELL" : "BUY",
@@ -277,8 +296,8 @@ Deno.serve(async (req) => {
       takeProfit: sig.take_profit,
       tickSize: tickBySymbol.get(sig.pair) ?? 0.01,
       stepSize: stepBySymbol.get(sig.pair) ?? 0.001,
-      slOrderId: row.binance_sl_order_id ? Number(row.binance_sl_order_id) : null,
-      tpOrderId: row.binance_tp_order_id ? Number(row.binance_tp_order_id) : null,
+      slOrderId: slId,
+      tpOrderId: tpId,
       copyId: row.id,
       idSuffix: "fil" + String(Date.now()).slice(-4),
     });
