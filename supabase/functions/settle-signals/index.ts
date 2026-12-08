@@ -64,7 +64,7 @@ Deno.serve(async (req) => {
   const settleError = error ? `settle_signals gagal: ${error.message}` : null;
 
   // --- R103b Q6: cancel pass langsung (bukan pg_net, bukan sync loop) ---
-  const cancelSummary = { checked: 0, cancelled: 0, closed: 0, cleaned: 0, left_running: 0, errors: [] as string[] };
+  const cancelSummary = { checked: 0, cancelled: 0, closed: 0, cleaned: 0, left_running: 0, rotated: 0, errors: [] as string[] };
   if (settleError) cancelSummary.errors.push(settleError);
   // R103b-fix14 (D1): seleksi DUA FASE. Dulu satu query limit 50 tanpa
   // order: baris tp_hit/sl_hit yang sudah bersih TIDAK PERNAH keluar
@@ -74,7 +74,15 @@ Deno.serve(async (req) => {
   // mengambil baris tertutup (fix7 D6: supaya kaki lawannya dibatalkan,
   // bukan dibiarkan yatim). Order synced_at ASC + onUpdate yang
   // menyentuh synced_at membuat baris berotasi.
-  const ENDED_SELECT = "id,signal_id,follower_id,order_status,binance_filled_qty,binance_order_id,binance_sl_order_id,binance_tp_order_id,signals!inner(pair,direction,stop_loss,take_profit,status,entry_type)";
+  // R103b-fix54: klaim rotasi di atas SALAH untuk baris bersih fase 2.
+  // onUpdate hanya dipanggil bila ada yang berubah, jadi baris tp_hit/
+  // sl_hit yang sudah bersih (kaki lawan null, qty 0 atau null) dan
+  // baris filled yang kedua kakinya tercatat TIDAK PERNAH memanggil
+  // onUpdate, synced_at-nya beku, dan mereka menduduki 50 slot depan
+  // fase 2 selamanya sehingga baris kotor segar tidak pernah masuk
+  // batch. Maka fase 2 dipecah: 2A hanya baris kerja, 2B jalur yatim
+  // dengan kuota sendiri, baris bersih tidak masuk seleksi mana pun.
+  const ENDED_SELECT = "id,signal_id,follower_id,order_status,binance_filled_qty,binance_order_id,binance_sl_order_id,binance_tp_order_id,synced_at,signals!inner(pair,direction,stop_loss,take_profit,status,entry_type)";
   const fetchEndedPhase = async (statuses: string[]) => {
     const { data: phase, error: phaseError } = await supabase
       .from("copies")
@@ -87,13 +95,69 @@ Deno.serve(async (req) => {
     if (phaseError) throw new Error("baca salinan berakhir: " + phaseError.message);
     return (phase ?? []) as unknown[];
   };
+  // R103b-fix54: fase 2 dipecah 2A/2B. 2A: empat seleksi sederhana
+  // (tanpa or() bersarang) yang hanya mengambil baris dengan kerja
+  // nyata; digabung di JS lalu diambil 50 tertua (synced_at ikut
+  // di-select supaya gabungan bisa diurutkan). 2B: kandidat sapu
+  // yatim (kaki lawan null + qty terisi) dengan kuota 10 per status
+  // supaya tidak mendesak 2A. Kelas bersih (a) kaki lawan null + qty
+  // null/0 dan kelas (c) filled kedua kaki tercatat tidak masuk
+  // seleksi mana pun.
+  const fetchEndedRows = async () => {
+    const endedStatuses = ["WIN", "LOSS", "CANCELLED", "EXPIRED"];
+    const run = async (q: ReturnType<typeof supabase.from>) => {
+      const { data, error } = await q;
+      if (error) throw new Error("baca salinan berakhir: " + error.message);
+      return (data ?? []) as unknown[];
+    };
+    const base2A = () => supabase.from("copies").select(ENDED_SELECT)
+      .not("binance_order_id", "is", null)
+      .in("signals.status", endedStatuses);
+    const laneByCopy = new Map<string, "2A" | "2B">();
+    const [aTp, aSl, aFilA, aFilB] = await Promise.all([
+      run(base2A().eq("order_status", "tp_hit").not("binance_sl_order_id", "is", null).order("synced_at", { ascending: true, nullsFirst: true }).limit(50)),
+      run(base2A().eq("order_status", "sl_hit").not("binance_tp_order_id", "is", null).order("synced_at", { ascending: true, nullsFirst: true }).limit(50)),
+      run(base2A().eq("order_status", "filled").is("binance_sl_order_id", null).order("synced_at", { ascending: true, nullsFirst: true }).limit(50)),
+      run(base2A().eq("order_status", "filled").is("binance_tp_order_id", null).not("binance_sl_order_id", "is", null).order("synced_at", { ascending: true, nullsFirst: true }).limit(50)),
+    ]);
+    const merged2A = [...aTp, ...aSl, ...aFilA, ...aFilB]
+      .sort((x, y) => {
+        const sx = (x as { synced_at?: string | null }).synced_at;
+        const sy = (y as { synced_at?: string | null }).synced_at;
+        if (!sx && !sy) return 0;
+        if (!sx) return -1;
+        if (!sy) return 1;
+        return sx < sy ? -1 : sx > sy ? 1 : 0;
+      })
+      .slice(0, 50);
+    for (const c of merged2A) laneByCopy.set((c as { id: string }).id, "2A");
+    const base2B = () => supabase.from("copies").select(ENDED_SELECT)
+      .not("binance_order_id", "is", null)
+      .not("binance_filled_qty", "is", null)
+      .in("signals.status", endedStatuses);
+    const [bTp, bSl] = await Promise.all([
+      run(base2B().eq("order_status", "tp_hit").is("binance_sl_order_id", null).order("synced_at", { ascending: true, nullsFirst: true }).limit(10)),
+      run(base2B().eq("order_status", "sl_hit").is("binance_tp_order_id", null).order("synced_at", { ascending: true, nullsFirst: true }).limit(10)),
+    ]);
+    // .gt() belum pernah dipakai di repo ini, jadi filter qty > 0
+    // dilakukan di JS (baris qty 0 persis tetap bisa menghabiskan
+    // slot 2B bila ada; tepi kecil yang didokumentasikan di plan).
+    const rows2B = [...bTp, ...bSl].filter((c) => {
+      const q = (c as { binance_filled_qty?: number | null }).binance_filled_qty;
+      return q != null && q > 0;
+    });
+    for (const c of rows2B) laneByCopy.set((c as { id: string }).id, "2B");
+    return { rows: [...merged2A, ...rows2B], laneByCopy };
+  };
   try {
     let ended: unknown[] = [];
+    let laneByCopy = new Map<string, "2A" | "2B">();
     let endedError: { message: string } | null = null;
     try {
       const phase1 = await fetchEndedPhase(["sent", "partial", "replacing"]);
-      const phase2 = await fetchEndedPhase(["filled", "tp_hit", "sl_hit"]);
-      ended = [...phase1, ...phase2];
+      const phase2 = await fetchEndedRows();
+      ended = [...phase1, ...phase2.rows];
+      laneByCopy = phase2.laneByCopy;
     } catch (e) {
       endedError = { message: (e as Error).message };
     }
@@ -101,6 +165,7 @@ Deno.serve(async (req) => {
       cancelSummary.errors.push("baca salinan berakhir: " + endedError.message);
     } else if (ended && ended.length > 0) {
       cancelSummary.checked = ended.length;
+      const touchedIds: string[] = [];
       const { data: pairs } = await supabase
         .from("crypto_pairs").select("symbol,tick_size,step_size");
       const tickBySymbol = new Map<string, number>(
@@ -166,6 +231,22 @@ Deno.serve(async (req) => {
           else if (o.action === "cleaned") cancelSummary.cleaned++;
           else if (o.action === "left_running") cancelSummary.left_running++;
           else cancelSummary.errors.push(o.copyId + ": " + (o.detail ?? "cancel gagal"));
+          // R103b-fix54: kandidat 2B yang selesai bersih disentuh supaya
+          // berotasi; failed TIDAK disentuh (tetap di depan, dicoba
+          // lagi tick berikut).
+          if (laneByCopy.get(o.copyId) === "2B" && (o.action === "cleaned" || o.action === "left_running")) touchedIds.push(o.copyId);
+        }
+      }
+      // R103b-fix54: satu update massal, hanya synced_at. Bila gagal,
+      // baris tetap di depan antrean dan dicoba lagi tick berikut.
+      if (touchedIds.length > 0) {
+        const { error: touchError } = await supabase.from("copies")
+          .update({ synced_at: new Date().toISOString() })
+          .in("id", touchedIds);
+        if (touchError) {
+          cancelSummary.errors.push("sentuh 2B gagal: " + touchError.message);
+        } else {
+          cancelSummary.rotated += touchedIds.length;
         }
       }
     }
