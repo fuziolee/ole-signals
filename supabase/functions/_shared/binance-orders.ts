@@ -896,10 +896,14 @@ export interface MissingLegsResult {
 // --- Tutup market posisi (R103b-fix13) ------------------------------------
 // SATU sumber kebenaran tutup-market posisi. Dipakai placeMissingCloseLegs
 // (kaki gagal -2021 lagi) dan gap-close (maybeGapClosePosition).
-// Membatalkan dulu kaki yang diketahui (best effort, -2011 ditelan
-// sebagai sudah tiada; gagal kode lain -> tutup gagal), lalu POST
-// MARKET reduceOnly. Gagal -> ok:false; pemanggil membiarkan kaki
-// tetap NULL supaya dicoba lagi menit berikut.
+// Membatalkan dulu kaki yang diketahui TERVERIFIKASI (R103b-fix40, N2:
+// cancelCloseLeg, hanya outcome "gone" yang membuktikan kaki hilang;
+// DELETE yang berbohong dan -2011 tanpa verifikasi tidak lagi dipercaya),
+// lalu POST MARKET reduceOnly HANYA bila semua kaki non-null gone.
+// Satu kaki tak terverifikasi -> ok:false + flag per kaki; pemanggil
+// men-null-kan hanya yang gone supaya dicoba lagi menit berikut.
+// Gagal -> ok:false; pemanggil membiarkan kaki tetap NULL supaya dicoba
+// lagi menit berikut.
 export interface MarketCloseResult {
   ok: boolean;
   closeOrderId?: number;
@@ -922,22 +926,23 @@ export async function marketClosePosition(
   let tpCancelled = false;
   try {
     if (input.slOrderId != null) {
-      try {
-        await client.cancelAlgoOrder(input.slOrderId);
-        slCancelled = true;
-      } catch (e) {
-        if ((e as BinanceError).code === -2011) slCancelled = true;
-        else throw e;
-      }
+      // R103b-fix40 (N2): batal TERVERIFIKASI, cermin fix32/38/39.
+      // DELETE yang berbohong (sukses padahal kaki masih hidup,
+      // terbukti V8) dan -2011 tanpa verifikasi tidak lagi dipercaya:
+      // hanya outcome "gone" yang membuktikan kaki hilang.
+      const slCancel = await cancelCloseLeg(client, input.slOrderId, input.symbol);
+      slCancelled = slCancel.outcome === "gone";
     }
     if (input.tpOrderId != null) {
-      try {
-        await client.cancelAlgoOrder(input.tpOrderId);
-        tpCancelled = true;
-      } catch (e) {
-        if ((e as BinanceError).code === -2011) tpCancelled = true;
-        else throw e;
-      }
+      const tpCancel = await cancelCloseLeg(client, input.tpOrderId, input.symbol);
+      tpCancelled = tpCancel.outcome === "gone";
+    }
+    // R103b-fix40 (N2): market close HANYA bila kedua kaki
+    // terverifikasi hilang (D2). Satu kaki tak terverifikasi berarti
+    // ok:false + flag per kaki; pemanggil men-null-kan hanya yang
+    // gone + retry tick berikut.
+    if ((input.slOrderId != null && !slCancelled) || (input.tpOrderId != null && !tpCancelled)) {
+      return { ok: false, slCancelled, tpCancelled };
     }
     const placed = await client.placeOrder({
       symbol: input.symbol,
