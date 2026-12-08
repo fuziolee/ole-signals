@@ -2420,9 +2420,9 @@ function copyOrderStatusText(copy) {
 // juga tidak punya hasil (entry tidak pernah terisi, order dibatalkan
 // sebelum terisi). Ronde 103b-fix19: hal yang sama berlaku untuk
 // sinyal AKTIF. Ronde 103b-fix20: salinan TERISI pada sinyal AKTIF
-// tampil tanda pisah di pemanggil (floating dihilangkan atas
-// perintah user); gerbang AKTIF di sini tetap berlaku untuk salinan
-// tanpa posisi. Mengembalikan override {res, resCls, closedLbl}
+// tampil kosong di pemanggil (fix53; dulu tanda pisah);
+// floating dihilangkan atas perintah user. Gerbang AKTIF di sini
+// tetap berlaku untuk salinan tanpa posisi. Mengembalikan override {res, resCls, closedLbl}
 // atau null bila salinan punya posisi / sinyal belum selesai
 // (pemanggil memakai hasil sinyal biasa).
 function copyJournalOutcome(copy, sig) {
@@ -4277,15 +4277,20 @@ function journalRowHtml(sig, opts = {}) {
   // Ronde 84: hanya WIN berhak kelas positif, LOSS kelas negatif; baris
   // tanpa hasil (PENDING/AKTIF/CANCELLED/EXPIRED) netral.
   const resCls = copyOutcome ? copyOutcome.resCls : (sig.status === 'WIN' ? 'pips-pos' : sig.status === 'LOSS' ? 'pips-neg' : '');
-  // D14 (r30b): salinan follower, PENDING dan AKTIF tampil tanda pisah
-  // (belum ada hasil, pola Ronde 26); hasil tertutup bertanda (D13).
+  // D14 (r30b): salinan follower, PENDING dan AKTIF tanpa hasil
+  // tampil kosong (fix53; dulu tanda pisah, pola Ronde 26);
+  // hasil tertutup bertanda (D13).
   // Ronde 103b-fix20 (perintah user 2026-12-06): floating salinan
   // dihilangkan, status AKTIF sudah cukup (pill + baris status).
+  // Ronde 103b-fix53 (perintah user 2026-12-08): sel hasil salinan
+  // PENDING/AKTIF tanpa hasil tampil kosong, bukan strip. Span
+  // .res tetap dirender (kosong) karena membawa margin-left auto
+  // yang mendorong tombol Detail ke kanan.
   let res;
   if (copyOutcome) {
     res = esc(copyOutcome.res);
   } else if (opts.isCopy && (sig.status === 'PENDING' || sig.status === 'AKTIF')) {
-    res = '—';
+    res = '';
   } else {
     res = `${sig.profit_usd !== null && sig.profit_usd !== undefined ? fmtUsd0(sig.profit_usd) : '—'}`
       + `${sig.profit_pips !== null && sig.profit_pips !== undefined ? ` · ${fmtPointsSigned(sig.profit_pips)}` : ''}`
