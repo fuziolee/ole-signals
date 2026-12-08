@@ -119,6 +119,8 @@ const BINANCE_CODE_MAP: Record<number, string> = {
   [-2021]: "trigger_passed",
   [-2011]: "order_not_found",
   [-4120]: "algo_order_required",
+  // R103b-fix45: akun Hedge menolak order tanpa positionSide.
+  [-4061]: "position_side_mismatch",
 };
 
 export function mapBinanceCode(code: number, msg?: string): string {
@@ -146,6 +148,7 @@ export const DETERMINISTIC_REPLACE_CODES = new Set([
   "invalid_key", "invalid_permissions", "invalid_order", "params_not_read",
   "precision", "order_rejected", "insufficient_balance", "margin_insufficient",
   "reduce_only_rejected", "trigger_passed", "order_not_found", "algo_order_required",
+  "position_side_mismatch",
   "invalid", "risk", "leverage", "maxleverage", "minnotional", "no_trade",
   "unknown", "leverage_rejected", "margin_type_blocked", "margin_type_rejected",
 ]);
@@ -283,6 +286,9 @@ export class BinanceClient {
   private baseUrl: string;
   private creds: BinanceCredentials;
   private fetchFn: typeof fetch;
+  // R103b-fix45: mode posisi akun, memoize per instance (undefined =
+  // belum dibaca, null = baca gagal). Lihat getHedgeMode.
+  private hedgeMode: boolean | null | undefined;
 
   constructor(creds: BinanceCredentials, fetchFn: typeof fetch = fetch, baseUrl = "https://testnet.binancefuture.com") {
     this.creds = creds;
@@ -396,6 +402,32 @@ export class BinanceClient {
     return this.signed<Record<string, unknown>[]>("GET", "/fapi/v2/positionRisk", { symbol });
   }
 
+  // R103b-fix45: mode posisi akun (Hedge vs One-way).
+  // GET /fapi/v1/positionSide/dual (signed, bobot 30) ->
+  // { dualSidePosition: true/false }. Memoize per instance:
+  // send-order 1 client per invokasi, sync 1 client per follower
+  // per tick (clientByFollower), settle 1 client per grup. Baca
+  // gagal -> null (fail-safe: kirim seperti perilaku lama; akun
+  // Hedge lalu gagal deterministik -4061 dengan kode jelas).
+  async getHedgeMode(): Promise<boolean | null> {
+    if (this.hedgeMode !== undefined) return this.hedgeMode;
+    try {
+      const res = await this.signed<Record<string, unknown>>("GET", "/fapi/v1/positionSide/dual", {});
+      this.hedgeMode = res.dualSidePosition === true;
+    } catch {
+      this.hedgeMode = null;
+    }
+    return this.hedgeMode;
+  }
+
+  // positionSide untuk SATU arah posisi. Hedge -> LONG/SHORT;
+  // One-way atau baca gagal -> undefined (dihilangkan, perilaku lama).
+  async positionSideFor(direction: "BUY" | "SELL"): Promise<"LONG" | "SHORT" | undefined> {
+    const hedge = await this.getHedgeMode();
+    if (hedge !== true) return undefined;
+    return positionSideForDirection(direction, true);
+  }
+
   // R103b-fix9: atur leverage + margin type per symbol SEBELUM entry.
   // Keduanya endpoint signed, bobot 1. Respons leverage mengembalikan
   // leverage yang diterapkan (echo); respons marginType {code:200,
@@ -506,6 +538,14 @@ export interface CopyOrderSpec {
 // clientAlgoId (bukan newClientOrderId), workingType MARK_PRICE
 // wajib eksplisit (default algo = CONTRACT_PRICE). reduceOnly hanya
 // untuk SL/TP (order penutup); entry buka posisi tidak reduceOnly.
+// R103b-fix45: SATU sumber kebenaran arah posisi -> positionSide.
+// Hedge: BUY -> LONG, SELL -> SHORT. One-way (hedge false): undefined
+// (dihilangkan, perilaku lama). Dipakai positionSideFor + tes.
+export function positionSideForDirection(direction: "BUY" | "SELL", hedge: boolean): "LONG" | "SHORT" | undefined {
+  if (!hedge) return undefined;
+  return direction === "BUY" ? "LONG" : "SHORT";
+}
+
 export function algoParams(base: {
   symbol: string;
   side: "BUY" | "SELL";
@@ -514,6 +554,7 @@ export function algoParams(base: {
   triggerPrice: number;
   clientAlgoId: string;
   reduceOnly: boolean;
+  positionSide?: "LONG" | "SHORT";
 }): Record<string, string | number | boolean> {
   return {
     algoType: "CONDITIONAL",
@@ -525,6 +566,7 @@ export function algoParams(base: {
     clientAlgoId: base.clientAlgoId,
     timeInForce: "GTC",
     ...(base.reduceOnly ? { reduceOnly: true } : {}),
+    ...(base.positionSide ? { positionSide: base.positionSide } : {}),
     workingType: "MARK_PRICE",
   };
 }
@@ -537,6 +579,7 @@ export function buildCloseParams(
   takeProfit: number,
   tickSize: number,
   ids: { sl: string; tp: string },
+  positionSide?: "LONG" | "SHORT",
 ): {
   sl: Record<string, string | number | boolean>;
   tp: Record<string, string | number | boolean>;
@@ -553,6 +596,7 @@ export function buildCloseParams(
       triggerPrice: roundToTick(stopLoss, tickSize),
       clientAlgoId: ids.sl,
       reduceOnly: true,
+      positionSide,
     }),
     tp: algoParams({
       symbol,
@@ -562,13 +606,14 @@ export function buildCloseParams(
       triggerPrice: roundToTick(takeProfit, tickSize),
       clientAlgoId: ids.tp,
       reduceOnly: true,
+      positionSide,
     }),
   };
 }
 
 // R103b-fix4: bentuk param entry saja (dipakai send-order opsi B;
 // kaki dibangun terpisah oleh placeCloseLegsBestEffort).
-export function buildEntryParams(spec: CopyOrderSpec, entryId: string): Record<string, string | number | boolean> {
+export function buildEntryParams(spec: CopyOrderSpec, entryId: string, positionSide?: "LONG" | "SHORT"): Record<string, string | number | boolean> {
   const entryPrice = roundToTick(spec.entry, spec.tickSize);
   // R103b-fix3: entry Stop -> bentuk algo (placeAlgoOrder, baca
   // algoId); entry Limit -> bentuk reguler (placeOrder, baca
@@ -582,6 +627,7 @@ export function buildEntryParams(spec: CopyOrderSpec, entryId: string): Record<s
       triggerPrice: entryPrice,
       clientAlgoId: entryId,
       reduceOnly: false,
+      positionSide,
     })
     : {
       symbol: spec.symbol,
@@ -591,18 +637,19 @@ export function buildEntryParams(spec: CopyOrderSpec, entryId: string): Record<s
       price: entryPrice,
       newClientOrderId: entryId,
       timeInForce: "GTC",
+      ...(positionSide ? { positionSide } : {}),
     };
 }
 
-export function buildOrderParams(spec: CopyOrderSpec, ids: { entry: string; sl: string; tp: string }): {
+export function buildOrderParams(spec: CopyOrderSpec, ids: { entry: string; sl: string; tp: string }, positionSide?: "LONG" | "SHORT"): {
   entry: Record<string, string | number | boolean>;
   sl: Record<string, string | number | boolean>;
   tp: Record<string, string | number | boolean>;
 } {
-  const entry = buildEntryParams(spec, ids.entry);
+  const entry = buildEntryParams(spec, ids.entry, positionSide);
   const closeSide = spec.side === "BUY" ? "SELL" : "BUY";
   const { sl, tp } = buildCloseParams(
-    spec.symbol, closeSide, spec.qty, spec.stopLoss, spec.takeProfit, spec.tickSize, ids,
+    spec.symbol, closeSide, spec.qty, spec.stopLoss, spec.takeProfit, spec.tickSize, ids, positionSide,
   );
   return { entry, sl, tp };
 }
@@ -828,7 +875,11 @@ export async function placeCloseLegsBestEffort(
     ids: { sl: string; tp: string };
   },
 ): Promise<BestEffortLegs> {
-  const close = buildCloseParams(input.symbol, input.closeSide, input.qty, input.stopLoss, input.takeProfit, input.tickSize, input.ids);
+  // R103b-fix45: kaki reduceOnly menutup posisi lawan closeSide
+  // (closeSide SELL menutup LONG, closeSide BUY menutup SHORT).
+  // One-way / baca gagal -> undefined (dihilangkan, perilaku lama).
+  const positionSide = await client.positionSideFor(input.closeSide === "BUY" ? "SELL" : "BUY");
+  const close = buildCloseParams(input.symbol, input.closeSide, input.qty, input.stopLoss, input.takeProfit, input.tickSize, input.ids, positionSide);
   const verifiedRejected: Array<"sl" | "tp"> = [];
   // R103b-fix13 (F-06): kaki yang BARU dipasang diverifikasi ulang.
   // POST algoOrder bisa mengembalikan ID lalu mesin menolaknya
@@ -977,12 +1028,15 @@ export async function marketClosePosition(
     if ((input.slOrderId != null && !slCancelled) || (input.tpOrderId != null && !tpCancelled)) {
       return { ok: false, slCancelled, tpCancelled };
     }
+    // R103b-fix45: market close menutup posisi lawan closeSide.
+    const positionSide = await client.positionSideFor(input.closeSide === "BUY" ? "SELL" : "BUY");
     const placed = await client.placeOrder({
       symbol: input.symbol,
       side: input.closeSide,
       type: "MARKET",
       quantity: input.qty,
       reduceOnly: true,
+      ...(positionSide ? { positionSide } : {}),
       newClientOrderId: input.closeClientOrderId,
     });
     return { ok: true, closeOrderId: Number((placed as Record<string, unknown>).orderId), slCancelled, tpCancelled };
@@ -997,7 +1051,9 @@ export async function placeMissingCloseLegs(
 ): Promise<MissingLegsResult> {
   const qty = roundToStep(input.filledQty, input.stepSize);
   const ids = clientOrderIds(input.copyId, input.idSuffix);
-  const close = buildCloseParams(input.symbol, input.closeSide, qty, input.stopLoss, input.takeProfit, input.tickSize, ids);
+  // R103b-fix45: kaki reduceOnly menutup posisi lawan closeSide.
+  const positionSide = await client.positionSideFor(input.closeSide === "BUY" ? "SELL" : "BUY");
+  const close = buildCloseParams(input.symbol, input.closeSide, qty, input.stopLoss, input.takeProfit, input.tickSize, ids, positionSide);
   const verifiedRejected: Array<"sl" | "tp"> = [];
   let sl = input.slOrderId;
   let tp = input.tpOrderId;
@@ -1735,6 +1791,9 @@ export async function performReplaceCopyOrders(
   if (!mt.ok) {
     return { ok: false, code: mt.code, stage: "post_cancel" };
   }
+  // R103b-fix45: entry + kaki memakai mode yang sama (memoize per
+  // client); arah posisi entry = sisi order sinyal.
+  const positionSide = await client.positionSideFor(s.direction);
   const entryParams = buildEntryParams({
     symbol: s.pair,
     side: s.direction,
@@ -1744,7 +1803,7 @@ export async function performReplaceCopyOrders(
     qty,
     entryType: s.entry_type,
     tickSize: reg.tickSize,
-  }, ids.entry);
+  }, ids.entry, positionSide);
   // R103b-fix34 (A2): adopsi entry run sebelumnya sebelum menempatkan
   // yang baru (D2-7 fix6: tulis (2b) gagal, upaya berikut menempatkan
   // entry kedua). Pemindaian SEKALI: kecocokan dipakai, entry basi
