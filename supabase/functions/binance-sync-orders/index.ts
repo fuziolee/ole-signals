@@ -146,6 +146,7 @@ Deno.serve(async (req) => {
     closed: 0,
     legs_cleaned: 0,
     gap_closed: 0,
+    phantom_closed: 0,
     notified: 0,
     cancel_attempts: [] as Array<{ copy: string; leg: "sl" | "tp"; algoId: number; result: string }>,
     revoked_cancelled: 0,
@@ -1262,14 +1263,34 @@ Deno.serve(async (req) => {
           // sudah ditulis dari patchOrderError di atas).
           ...(oppositeCancelled && !legs && row.order_error === "cancel_unverified" ? { order_error: null } : {}),
         };
+        // R103b-fix44 (gerbang posisi hantu): tangkap dari panggilan
+        // getPositionRisk yang SUDAH ADA (tidak ada panggilan Binance
+        // baru) apakah masih ada posisi di arah salinan ini. One-way:
+        // satu baris positionSide "BOTH", amt bertanda. Hedge: baris
+        // LONG/SHORT, amt magnitudo. Tanpa positionSide, pakai tanda
+        // amt (semantik BOTH). Gagal baca berarti positionKnown false
+        // dan gerbang di bawah dilewati (fail-safe).
+        let positionKnown = false;
+        let hasPositionInDirection = false;
         try {
           const risks = await client.getPositionRisk(sig.pair);
+          if (Array.isArray(risks)) {
+            positionKnown = true;
+            hasPositionInDirection = risks.some((r) => {
+              const amt = Number(r.positionAmt ?? 0);
+              if (!Number.isFinite(amt) || amt === 0) return false;
+              const side = String(r.positionSide ?? "");
+              if (side === "LONG") return sig.direction === "BUY";
+              if (side === "SHORT") return sig.direction === "SELL";
+              return sig.direction === "BUY" ? amt > 0 : amt < 0;
+            });
+          }
           const pos = risks.find((p) => Number(p.positionAmt ?? 0) !== 0);
           if (pos && pos.liquidationPrice) {
             patch.binance_liquidation_price = Number(pos.liquidationPrice);
           }
         } catch {
-          // harga likuidasi opsional; jangan gagalkan sinkronisasi
+          // harga likuidasi + gerbang posisi opsional; jangan gagalkan sinkronisasi
         }
         // R103b-fix13 (gap-close): posisi masih jalan, kaki hilang/mati,
         // mark sudah menyentuh SL/TP -> tutup market. Dipanggil
@@ -1277,6 +1298,62 @@ Deno.serve(async (req) => {
         // balapan dengan penempatan kaki. Mark dari binance_prices
         // (segar <= 120 detik, sumber yang sama dengan settle).
         if (!slHit && !tpHit) {
+          // R103b-fix44 (salinan hantu): sinyal SUDAH berakhir
+          // (WIN/LOSS/CANCELLED/EXPIRED) tapi baris masih 'filled'
+          // dan TIDAK ADA posisi di arah salinan -> posisi sudah
+          // tiada (ditutup market/manual, atau kaki terisi tapi
+          // fetchAlgoFill luput). Baris hantu ini JANGAN di-gap-close
+          // (tutup market atas posisi yang tidak ada bisa memakan
+          // posisi salinan lain di mode One-way, kasus H3 2026-12-08
+          // 12:02). Batalkan dulu kaki yang masih tercatat
+          // TERVERIFIKASI (cermin fix41); satu kaki tak terverifikasi
+          // berarti abort + retry tick berikut, TANPA gap-close tick
+          // ini. Bila kedua kaki gone, tandai terminal ikut hasil
+          // sinyal (WIN -> tp_hit, LOSS -> sl_hit, CANCELLED/EXPIRED
+          // -> cancelled_signal) + order_error 'position_gone'.
+          // Notifikasi penutup hanya sl/tp (inline di bawah, cermin
+          // jalur legs.closed); cancelled_signal tidak memicu
+          // notifikasi sl/tp.
+          if (["WIN", "LOSS", "CANCELLED", "EXPIRED"].includes(sig.status) && positionKnown && !hasPositionInDirection) {
+            let unverified = false;
+            for (const [leg, legId] of [["sl", slId], ["tp", tpId]] as const) {
+              if (legId == null) continue;
+              try {
+                const res = await cancelCloseLeg(client, legId, sig.pair);
+                result.cancel_attempts.push({ copy: row.id, leg, algoId: legId, result: res.outcome });
+                if (res.outcome === "gone") result.legs_cleaned++;
+                else unverified = true;
+              } catch (e) {
+                const err = e as BinanceError;
+                result.errors.push(row.id + ": " + (err.code !== undefined ? mapBinanceCode(err.code, err.message) : "network") + " (" + leg + ")");
+                unverified = true;
+              }
+            }
+            if (unverified) {
+              await updateCopy(row.id, {
+                ...(!row.order_error || row.order_error === "cancel_unverified" ? { order_error: "cancel_unverified" } : {}),
+              });
+              result.errors.push(row.id + ": cancel_unverified (phantom)");
+              continue;
+            }
+            const terminalStatus = sig.status === "WIN" ? "tp_hit" : sig.status === "LOSS" ? "sl_hit" : "cancelled_signal";
+            await updateCopy(row.id, {
+              order_status: terminalStatus,
+              binance_filled_qty: entry.executedQty,
+              filled_at: row.filled_at ?? new Date().toISOString(),
+              binance_sl_order_id: null,
+              binance_tp_order_id: null,
+              order_error: "position_gone",
+            });
+            result.closed++;
+            result.phantom_closed++;
+            if (terminalStatus === "sl_hit") {
+              if (await notifyOrderEvent(serviceClient, row.id, "sl")) result.notified++;
+            } else if (terminalStatus === "tp_hit") {
+              if (await notifyOrderEvent(serviceClient, row.id, "tp")) result.notified++;
+            }
+            continue;
+          }
           const mark = freshMark(sig.pair);
           if (mark != null) {
             const gap = await maybeGapClosePosition(client, {
