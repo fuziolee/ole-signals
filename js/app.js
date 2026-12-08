@@ -2870,11 +2870,13 @@ async function openCopySummary(signalId) {
     + (copy.binance_liquidation_price != null ? row(t('cpLiqPrice'), fmtNum(Number(copy.binance_liquidation_price), d)) : '')
     + row('Status', copyOrderStatusText(copy))
     + `</dl>`
-    + (revoked ? `<div class="cp-note">${esc(t('cpRevokedNote'))}</div>` : `<div class="cp-note">${esc(t('cpEditHint'))}</div>`)
+    + (revoked ? `<div class="cp-note">${esc(t('cpRevokedNote'))}</div>` : (copyIsFilled(copy) ? '' : `<div class="cp-note">${esc(t('cpEditHint'))}</div>`))
     + (copyHasPendingLegs(copy) ? `<div class="cp-note">${esc(t('cpOrderAutoLegs'))}</div>` : '')
-    + `<div class="detail-actions">${sig.status === 'PENDING' && copy.status === 'copied' ? `<button class="btn" id="cp-edit" type="button">${esc(t('cpEditBtn'))}</button>` : ''}${canRetry ? `<button class="btn primary" id="cp-retry" type="button">${esc(t('cpRetrySend'))}</button>` : ''}<button class="btn ${canRetry ? '' : 'primary'}" id="cp-view" type="button">${esc(t('cpViewCopies'))}</button>${revoked || copyIsFilled(copy) ? '' : `<button class="btn" id="cp-uncopy" type="button">${esc(t('uncopyBtn'))}</button>`}</div>`);
+    + `<div class="detail-actions">${sig.status === 'PENDING' && copy.status === 'copied' && !copyIsFilled(copy) ? `<button class="btn" id="cp-edit" type="button">${esc(t('cpEditBtn'))}</button>` : ''}${canRetry ? `<button class="btn primary" id="cp-retry" type="button">${esc(t('cpRetrySend'))}</button>` : ''}<button class="btn ${canRetry ? '' : 'primary'}" id="cp-view" type="button">${esc(t('cpViewCopies'))}</button>${revoked || copyIsFilled(copy) ? '' : `<button class="btn" id="cp-uncopy" type="button">${esc(t('uncopyBtn'))}</button>`}</div>`);
   $('#ov-close2').onclick = closeOverlay;
   // Ronde 103a-fix1: tombol Ubah risiko di ringkasan salinan PENDING.
+  // Ronde 103b-fix52: salinan terisi tidak punya tombol Ubah dan
+  // tidak punya hint edit (server tolak order_filled).
   const editBtn = $('#cp-edit');
   if (editBtn) editBtn.onclick = () => openCopyEdit(copy.id);
   // Ronde 103b: kirim ulang order yang gagal / penggantian yang belum
@@ -4328,7 +4330,9 @@ function journalRowHtml(sig, opts = {}) {
       // copyStatus 'copied'); AKTIF terkunci.
       // Ronde 103b (Q3): salinan 'revoked' TIDAK punya tombol
       // Ubah/batalkan (riwayat saja).
-      if (opts.copyStatus === 'copied') {
+      // Ronde 103b-fix52: salinan terisi tidak punya tombol Ubah
+      // (server tolak order_filled); cermin penjaga tombol Batal.
+      if (opts.copyStatus === 'copied' && !copyIsFilled(opts.copy)) {
         extraBtns += `<button class="btn" type="button" data-cpedit="${esc(opts.copyId)}" style="min-height:34px;padding:6px 12px;font-size:12.5px;">${esc(t('cpEditBtn'))}</button>`;
       }
       if (opts.copyStatus !== 'revoked' && !copyIsFilled(opts.copy)) {
