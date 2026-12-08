@@ -410,6 +410,29 @@ Deno.serve(async (req) => {
         availableBalance: res.availableBalance,
       });
     }
+    if (res.outcome === "sl_hit" || res.outcome === "tp_hit") {
+      // R103b-fix39 (N3, 5a): replace mendapati posisi sudah tertutup
+      // lewat kaki lama. Hanya notifikasi penutup (R103c Q17), tanpa
+      // 'filled'. Klien pada jalur retry hanya membaca r2.ok lalu
+      // memuat ulang salinan, jadi nilai status ini tidak dikonsumsi.
+      await serviceClient.from("copies").update({
+        binance_sl_order_id: null,
+        binance_tp_order_id: null,
+        order_status: res.outcome,
+        binance_filled_qty: res.filledQty,
+        filled_at: res.filledAt,
+        synced_at: new Date().toISOString(),
+        order_error: null,
+      }).eq("id", copyId);
+      await notifyOrderEvent(serviceClient, copyId, res.outcome === "sl_hit" ? "sl" : "tp");
+      return json({
+        ok: true,
+        order_id: res.orderId,
+        status: res.outcome === "sl_hit" ? "SL_HIT" : "TP_HIT",
+        refExceedsBalance: res.refExceedsBalance,
+        availableBalance: res.availableBalance,
+      });
+    }
     await serviceClient.from("copies").update({
       binance_sl_order_id: res.slOrderId == null ? null : String(res.slOrderId),
       binance_tp_order_id: res.tpOrderId == null ? null : String(res.tpOrderId),
