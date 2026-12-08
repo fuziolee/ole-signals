@@ -69,6 +69,7 @@ import {
   maybeGapClosePosition,
   notifyOrderEvent,
   placeMissingCloseLegs,
+  scanCopyLegs,
   verifyAlgoOrderStatus,
   type BinanceError,
   type EndedCopyRow,
@@ -260,6 +261,43 @@ Deno.serve(async (req) => {
     return m.mark;
   };
 
+  // R103b-fix48: sapu kaki yatim tak tercatat di jalur sync
+  // (cermin sapu langkah 4 fix43). Kaki dari tick sync sebelumnya
+  // yang tulisnya gagal tidak tersimpan di DB; tick berikut tidak
+  // mengadopsinya bila qty berubah (findExistingLeg menuntut
+  // trigger DAN qty cocok). Pindai kaki live salinan ini,
+  // batalkan TERVERIFIKASI semua yang bukan ID yang
+  // dipertahankan; satu hasil bukan "gone" berarti gagal
+  // (pemanggil abort + retry tick berikut, cermin fix32).
+  // Daftar gagal dibaca menjadi [] (fail-safe, cermin fix43 P5).
+  // Tidak menulis cancel_attempts per kaki (scan hanya
+  // mengembalikan ID; label sl/tp butuh trigger) - legs_cleaned
+  // yang menghitung sapuan.
+  const sweepUnrecordedLegs = async (
+    client: BinanceClient,
+    row: CopyRow,
+    sig: SignalRow,
+    keepIds: Array<number | null>,
+  ): Promise<boolean> => {
+    const keep = new Set(keepIds.filter((x): x is number => x != null));
+    const scanned = await scanCopyLegs(client, {
+      symbol: sig.pair,
+      copyId: row.id,
+      closeSide: sig.direction === "BUY" ? "SELL" : "BUY",
+    });
+    let ok = true;
+    for (const legId of scanned) {
+      if (keep.has(legId)) continue;
+      const res = await cancelCloseLeg(client, legId, sig.pair);
+      if (res.outcome === "gone") {
+        result.legs_cleaned++;
+      } else {
+        ok = false;
+      }
+    }
+    return ok;
+  };
+
   // R103b-fix4 (opsi B): tempatkan kaki SL/TP yang masih hilang untuk
   // posisi yang sudah terisi. Mengembalikan null bila tidak ada kaki
   // yang hilang. Dipakai cabang FILLED (utama + revoked).
@@ -286,6 +324,16 @@ Deno.serve(async (req) => {
     if (tpId != null) {
       const v = await verifyAlgoOrderStatus(client, tpId, sig.pair);
       if (v.outcome === "gone") tpId = null;
+    }
+    // R103b-fix48: sapu kaki yatim tak tercatat SEBELUM gerbang
+    // di bawah. Gerbang (kedua ID hidup -> null) tidak pernah
+    // menyapu: yatim dari tick partial yang tulisnya gagal +
+    // fill melompat ke penuh akan lolos gerbang selamanya
+    // sesudah kaki baru tercatat. Gagal sapu berarti tidak ada
+    // penempatan tick ini (error cancel_unverified ditulis
+    // pemanggil, retry tick berikut).
+    if (!(await sweepUnrecordedLegs(client, row, sig, [slId, tpId]))) {
+      return { slOrderId: slId, tpOrderId: tpId, closed: null, error: "cancel_unverified" };
     }
     if (slId != null && tpId != null) return null;
     return await placeMissingCloseLegs(client, {
@@ -1065,6 +1113,23 @@ Deno.serve(async (req) => {
           // R103b-fix32: fill pertama tetap dinotifikasi meski kaki
           // belum diganti; tanpa ini notifikasi hilang selamanya
           // (tick berikut snapshot sudah 'partial').
+          if (row.order_status === "sent") {
+            if (await notifyOrderEvent(serviceClient, row.id, "filled")) result.notified++;
+          }
+          continue;
+        }
+        // R103b-fix48: sapu kaki yatim tak tercatat sesudah kaki
+        // tercatat dibatalkan (kaki tercatat sudah "gone", jadi
+        // yang terpindai hidup pasti yatim). Gagal sapu berarti
+        // abort seperti !legsGone di atas: JANGAN tempatkan kaki
+        // baru tick ini (cermin fix32), retry menit berikut.
+        if (!(await sweepUnrecordedLegs(client, row, sig, []))) {
+          await updateCopy(row.id, {
+            order_status: "partial",
+            binance_filled_qty: filled,
+            ...(!row.order_error || row.order_error === "cancel_unverified" ? { order_error: "cancel_unverified" } : {}),
+          });
+          result.errors.push(row.id + ": cancel_unverified (sweep)");
           if (row.order_status === "sent") {
             if (await notifyOrderEvent(serviceClient, row.id, "filled")) result.notified++;
           }
