@@ -2611,6 +2611,12 @@ async function openCopyForm(sig, o) {
   // likuidasi CROSS (null = belum/tak diketahui -> liq "\u2014" + hint).
   // Diambil sekali saat dialog dibuka; paint() ulang saat resolve.
   let dialogWalletBalance = null;
+  // R103b-fix55: galat submit terakhir. paint() merender ulang
+  // nilai ini bersama galat validasi, supaya paint() asinkron
+  // (janji saldo wallet di atas) tidak menghapus pesan galat
+  // submit yang baru ditulis handler. Dikosongkan saat pengguna
+  // mengubah input (percobaan baru) atau saat validasi gagal.
+  let submitErr = '';
   api.getBinanceAccountBalance().then((b) => {
     dialogWalletBalance = b ? b.totalWalletBalance : null;
     if (document.getElementById('cp-liq')) paint(); // dialog mungkin sudah ditutup
@@ -2679,6 +2685,9 @@ async function openCopyForm(sig, o) {
       else if (code === 'brackets') msgs.push(t('cpErrBrackets'));
       else if (code === 'maxleverage') msgs.push(t('cpErrMaxLeverage') + (capEff !== null ? ` (${capEff}x)` : (maxLev ? ` (${maxLev}x)` : '')));
     }
+    // R103b-fix55: galat submit ikut dirender ulang di sini,
+    // supaya paint() asinkron tidak menghapusnya.
+    if (submitErr) msgs.push(submitErr);
     $('#cp-errors').innerHTML = msgs.map((m) => `<li>${esc(m)}</li>`).join('');
     const warnEl = $('#cp-warn');
     if (v.ok && v.riskCapRatio !== null && v.riskCapRatio >= 0.8) {
@@ -2691,14 +2700,15 @@ async function openCopyForm(sig, o) {
     return v;
   };
   ['cp-notional', 'cp-leverage', 'cp-ref'].forEach((id) => {
-    $('#' + id).addEventListener('input', paint);
+    // R103b-fix55: input baru = percobaan baru, galat submit lama dibuang.
+    $('#' + id).addEventListener('input', () => { submitErr = ''; paint(); });
   });
   paint();
   $('#cp-confirm').addEventListener('click', async () => {
     const btn = $('#cp-confirm');
     const inp = readInputs();
     const v = validateCopySignal({ entry, stopLoss: sl, notional: inp.notional, leverage: inp.leverage, refBalanceUsd: inp.ref, stepSize, minNotional, maxLeverage: maxLev, leverageBrackets: brackets, bracketsUpdatedAt });
-    if (!v.ok) { paint(); return; }
+    if (!v.ok) { submitErr = ''; paint(); return; }
     btn.disabled = true;
     try {
       // Ronde 103a-fix1: mode edit memanggil update_copy (sql/51),
@@ -2709,7 +2719,10 @@ async function openCopyForm(sig, o) {
       if (!res.ok) {
         // Pesan server diutamakan (ramah + memuat angka $); fallback
         // ke pesan generik per kode.
-        $('#cp-errors').innerHTML = `<li>${esc(res.message || rpcErrorMessage(res) || t('errInvalid'))}</li>`;
+        // R103b-fix55: lewat submitErr + paint(), bukan tulis
+        // langsung ke #cp-errors (paint() asinkron menimpanya).
+        submitErr = res.message || rpcErrorMessage(res) || t('errInvalid');
+        paint();
         btn.disabled = false;
         return;
       }
@@ -2735,7 +2748,9 @@ async function openCopyForm(sig, o) {
           let sendRes = null;
           try { sendRes = await api.sendCopyOrder(o.copy.id, { replace: true }); } catch (e) { sendRes = { ok: false, code: 'network' }; }
           if (!sendRes || !sendRes.ok) {
-            $('#cp-errors').innerHTML = `<li>${esc(sendErrorMessage(sendRes))}</li>`;
+            // R103b-fix55: lewat submitErr + paint() (lihat di atas).
+            submitErr = sendErrorMessage(sendRes);
+            paint();
             btn.disabled = false;
             return;
           }
@@ -2774,7 +2789,9 @@ async function openCopyForm(sig, o) {
       } catch (e) { /* clipboard tidak tersedia */ }
       openCopySuccess(sig, res, connected, copiedText, sendRes);
     } catch (e) {
-      $('#cp-errors').innerHTML = `<li>${esc(t('errNetwork'))}</li>`;
+      // R103b-fix55: lewat submitErr + paint() (lihat di atas).
+      submitErr = t('errNetwork');
+      paint();
       btn.disabled = false;
     }
   });
