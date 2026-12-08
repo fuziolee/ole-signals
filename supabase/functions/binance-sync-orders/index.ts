@@ -69,6 +69,7 @@ import {
   maybeGapClosePosition,
   notifyOrderEvent,
   placeMissingCloseLegs,
+  roundToStep,
   scanCopyLegs,
   verifyAlgoOrderStatus,
   type BinanceError,
@@ -334,6 +335,47 @@ Deno.serve(async (req) => {
     // pemanggil, retry tick berikut).
     if (!(await sweepUnrecordedLegs(client, row, sig, [slId, tpId]))) {
       return { slOrderId: slId, tpOrderId: tpId, closed: null, error: "cancel_unverified" };
+    }
+    // R103b-fix49: resize kaki yang kekecilan saat fill penuh.
+    // Gerbang di bawah hanya memeriksa ID tercatat, bukan qty:
+    // kaki 0,08 yang dipasang saat partial tetap 0,08 sesudah
+    // posisi penuh 0,25 bila tidak di-resize di sini. Baca qty
+    // kaki tercatat dari satu daftar open algo; yang qty-nya
+    // (dibulatkan ke step) lebih kecil dari qty terisi dibatalkan
+    // TERVERIFIKASI lalu dianggap null supaya
+    // placeMissingCloseLegs memasang kaki baru untuk qty penuh.
+    // Qty tak dikenal (daftar gagal dibaca, atau kaki tidak ada
+    // di daftar) berarti pertahankan (fail-safe, perilaku lama).
+    // Qty sama atau lebih besar tidak pernah di-resize turun.
+    // Hanya kaki kekecilan yang dibatalkan; kaki yang qty-nya
+    // sudah cukup dipertahankan ID-nya.
+    if (slId != null || tpId != null) {
+      const step = stepBySymbol.get(sig.pair) ?? 0.001;
+      const wantQty = roundToStep(entry.executedQty, step);
+      let qtyById = new Map<number, number>();
+      try {
+        const open = await client.listOpenAlgoOrders(sig.pair);
+        for (const o of open) qtyById.set(o.algoId, o.quantity);
+      } catch {
+        qtyById = new Map();
+      }
+      let resizeOk = true;
+      for (const [which, id] of [["sl", slId], ["tp", tpId]] as const) {
+        if (id == null) continue;
+        const legQty = qtyById.get(id);
+        if (legQty == null) continue;
+        if (roundToStep(legQty, step) >= wantQty) continue;
+        const res = await cancelCloseLeg(client, id, sig.pair);
+        result.cancel_attempts.push({ copy: row.id, leg: which, algoId: id, result: res.outcome });
+        if (res.outcome === "gone") {
+          if (which === "sl") slId = null; else tpId = null;
+        } else {
+          resizeOk = false;
+        }
+      }
+      if (!resizeOk) {
+        return { slOrderId: slId, tpOrderId: tpId, closed: null, error: "cancel_unverified" };
+      }
     }
     if (slId != null && tpId != null) return null;
     return await placeMissingCloseLegs(client, {
