@@ -2358,7 +2358,10 @@ function bindSignalCards(root) {
 async function copySignalText(id) {
   const sig = findSignal(id);
   if (!sig) return false;
-  if (sig.status !== 'PENDING') return false;
+  // R103b-fix56 (tetangga H-E fix55): sinyal bukan PENDING
+  // memberi umpan balik toast, bukan diam (seperti cabang
+  // terkunci/duplikat di bawah).
+  if (sig.status !== 'PENDING') { toast(t('errNotpending'), true); return false; }
   // Paywall tetap berlaku (prototipe): sinyal terkunci tidak bisa disalin.
   if (isLockedOrHidden(sig)) { toast(lockedDescFor(sig.trader_id), true); return false; }
   // Ronde 96: sinyal yang ditandai duplikat tidak bisa disalin.
