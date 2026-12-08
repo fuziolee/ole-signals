@@ -1309,11 +1309,52 @@ Deno.serve(async (req) => {
       // R103b-fix36: hanya sampai di sini bila executedQty 0 (tidak
       // ada posisi); CANCELED/EXPIRED + terisi sebagian sudah
       // dirutekan ke jalur PARTIALLY_FILLED di atas.
+      // R103b-fix41 (qty-0): batalkan kaki lama TERVERIFIKASI
+      // SEBELUM menandai 'cancelled' / 'rejected'. Kontrol langsung
+      // menandai batal tanpa satu pun DELETE: kaki reduce-only
+      // tetap hidup di Binance dan bisa menutup posisi manual
+      // yang sama pair dan sisi nantinya, dan tidak ada pass yang
+      // menyentuh baris 'cancelled' lagi (cabang (2) melewatinya,
+      // Q6 settle tidak mengambilnya). Cermin fix33 jalur revoked
+      // + fix32 S3: kedua kaki tetap dicoba, keputusan abort dari
+      // gabungan keduanya; ID dipertahankan saat abort + retry
+      // menit berikut. Lemparan non-2011 dari cancelCloseLeg
+      // diteruskan ke catch luar cabang (2), cermin fix33.
+      const cancelLegsQty0 = async (): Promise<string[]> => {
+        const failedParts: string[] = [];
+        if (row.binance_sl_order_id) {
+          const slCancel = await cancelCloseLeg(client, Number(row.binance_sl_order_id), sig.pair);
+          result.cancel_attempts.push({ copy: row.id, leg: "sl", algoId: Number(row.binance_sl_order_id), result: slCancel.outcome });
+          if (slCancel.outcome !== "gone") failedParts.push("sl");
+        }
+        if (row.binance_tp_order_id) {
+          const tpCancel = await cancelCloseLeg(client, Number(row.binance_tp_order_id), sig.pair);
+          result.cancel_attempts.push({ copy: row.id, leg: "tp", algoId: Number(row.binance_tp_order_id), result: tpCancel.outcome });
+          if (tpCancel.outcome !== "gone") failedParts.push("tp");
+        }
+        return failedParts;
+      };
       if (entry.status === "CANCELED" || entry.status === "EXPIRED") {
+        const failedParts = await cancelLegsQty0();
+        if (failedParts.length > 0) {
+          await updateCopy(row.id, {
+            ...(!row.order_error || row.order_error === "cancel_unverified" ? { order_error: "cancel_unverified" } : {}),
+          });
+          result.errors.push(row.id + ": cancel_unverified (" + failedParts.join(",") + ")");
+          continue;
+        }
         await updateCopy(row.id, { order_status: "cancelled" });
         continue;
       }
       if (entry.status === "REJECTED") {
+        const failedParts = await cancelLegsQty0();
+        if (failedParts.length > 0) {
+          await updateCopy(row.id, {
+            ...(!row.order_error || row.order_error === "cancel_unverified" ? { order_error: "cancel_unverified" } : {}),
+          });
+          result.errors.push(row.id + ": cancel_unverified (" + failedParts.join(",") + ")");
+          continue;
+        }
         await updateCopy(row.id, { order_status: "rejected" });
         continue;
       }
