@@ -71,6 +71,7 @@ import {
   placeMissingCloseLegs,
   type BinanceError,
   type EndedCopyRow,
+  type EntryState,
   type ReplaceAttemptResult,
   type ReplaceCopyInput,
 } from "../_shared/binance-orders.ts";
@@ -897,7 +898,23 @@ Deno.serve(async (req) => {
       // R103b-fix3: status entry ternormalisasi (entry Stop lewat
       // algo, entry Limit lewat order biasa); cabang di bawah
       // tidak berubah.
-      const entry = await fetchEntryState(client, sig.pair, Number(row.binance_order_id), sig.entry_type);
+      // R103b-fix42 (-2011 cabang (2)): entry yang sudah tiada
+      // di Binance melempar -2011 dari fetchEntryState; tanpa
+      // tangkap di sini lemparan lolos ke catch luar (1 error
+      // per tick, baris macet selamanya). Petakan ke CANCELED
+      // dengan kuantitas terisi dari DB (cermin fix37 langkah 3
+      // + fix35): > 0 rute PARTIALLY_FILLED, 0 rute blok qty-0
+      // fix41. Pemetaan di call site, bukan di dalam
+      // fetchEntryState: helper itu tidak punya akses ke qty DB,
+      // dan qty 0 di dalam akan merusak replace langkah 3 +
+      // helper 2396/2506. Kode lain dilempar ulang.
+      let entry: EntryState;
+      try {
+        entry = await fetchEntryState(client, sig.pair, Number(row.binance_order_id), sig.entry_type);
+      } catch (e) {
+        if ((e as BinanceError).code !== -2011) throw e;
+        entry = { status: "CANCELED", executedQty: row.binance_filled_qty ?? 0, side: sig.direction, origQty: 0 };
+      }
       if (entry.status === "NEW") {
         // Pertahanan (parent review fix5): baris 'replacing'
         // seharusnya tidak sampai ke sini (ditangani cabang (2b)
