@@ -6,7 +6,10 @@
 // Aturan:
 // - TIDAK ADA secret di sini: key/secret dibaca server lewat RPC
 //   read_binance_key (service_role saja), tidak pernah lewat klien.
-// - SL/TP selalu reduceOnly, workingType MARK_PRICE (keputusan Q7).
+// - SL/TP reduceOnly, workingType MARK_PRICE (keputusan Q7);
+//   KECUALI di Hedge mode (R103b-fix46): Binance menolak
+//   reduceOnly di kedua endpoint (-1106); positionSide saja
+//   yang menentukan penutupan.
 // - Entry: LIMIT (GTC) untuk sinyal Limit, STOP_MARKET untuk sinyal Stop
 //   (keputusan Q5 R103).
 // - R103b-fix3: order kondisional (entry Stop, SL, TP) TIDAK LAGI lewat
@@ -121,6 +124,8 @@ const BINANCE_CODE_MAP: Record<number, string> = {
   [-4120]: "algo_order_required",
   // R103b-fix45: akun Hedge menolak order tanpa positionSide.
   [-4061]: "position_side_mismatch",
+  // R103b-fix46: akun Hedge menolak reduceOnly di kedua endpoint.
+  [-1106]: "reduce_only_not_allowed",
 };
 
 export function mapBinanceCode(code: number, msg?: string): string {
@@ -148,7 +153,7 @@ export const DETERMINISTIC_REPLACE_CODES = new Set([
   "invalid_key", "invalid_permissions", "invalid_order", "params_not_read",
   "precision", "order_rejected", "insufficient_balance", "margin_insufficient",
   "reduce_only_rejected", "trigger_passed", "order_not_found", "algo_order_required",
-  "position_side_mismatch",
+  "position_side_mismatch", "reduce_only_not_allowed",
   "invalid", "risk", "leverage", "maxleverage", "minnotional", "no_trade",
   "unknown", "leverage_rejected", "margin_type_blocked", "margin_type_rejected",
 ]);
@@ -538,6 +543,9 @@ export interface CopyOrderSpec {
 // clientAlgoId (bukan newClientOrderId), workingType MARK_PRICE
 // wajib eksplisit (default algo = CONTRACT_PRICE). reduceOnly hanya
 // untuk SL/TP (order penutup); entry buka posisi tidak reduceOnly.
+// R103b-fix46: di Hedge reduceOnly DILARANG di kedua endpoint
+// (-1106, dokumen Binance); positionSide yang ada berarti Hedge,
+// jadi reduceOnly dihilangkan bila positionSide terisi.
 // R103b-fix45: SATU sumber kebenaran arah posisi -> positionSide.
 // Hedge: BUY -> LONG, SELL -> SHORT. One-way (hedge false): undefined
 // (dihilangkan, perilaku lama). Dipakai positionSideFor + tes.
@@ -565,7 +573,11 @@ export function algoParams(base: {
     triggerPrice: base.triggerPrice,
     clientAlgoId: base.clientAlgoId,
     timeInForce: "GTC",
-    ...(base.reduceOnly ? { reduceOnly: true } : {}),
+    // R103b-fix46: reduceOnly dan positionSide saling meniadakan;
+    // positionSide yang terisi berarti Hedge -> reduceOnly
+    // dihilangkan (dokumen Binance: "Cannot be sent in Hedge
+    // Mode"). One-way (positionSide undefined) -> tetap dikirim.
+    ...(base.reduceOnly && !base.positionSide ? { reduceOnly: true } : {}),
     ...(base.positionSide ? { positionSide: base.positionSide } : {}),
     workingType: "MARK_PRICE",
   };
@@ -661,11 +673,16 @@ export function buildOrderParams(spec: CopyOrderSpec, ids: { entry: string; sl: 
 // copyId (prefix yang sama dipakai clientOrderIds untuk SEMUA peran
 // kaki/entry salinan ini); side sama dengan closeSide; triggerPrice
 // sama sesudah dibulatkan ke tick; quantity sama sesudah dibulatkan
-// ke step; reduceOnly true. Peran kaki dibedakan oleh trigger (SL vs
-// TP punya trigger berbeda) + pencocokan per kaki. Bila dua order
-// cocok (tidak boleh terjadi), ambil algoId terkecil. Bila daftar
-// gagal dibaca, kembalikan null (tempatkan baru, JANGAN lempar),
-// supaya kegagalan baca tidak memblokir penempatan kaki.
+// ke step. Peran kaki dibedakan oleh trigger (SL vs TP punya trigger
+// berbeda) + pencocokan per kaki. Bila dua order cocok (tidak boleh
+// terjadi), ambil algoId terkecil. Bila daftar gagal dibaca,
+// kembalikan null (tempatkan baru, JANGAN lempar), supaya kegagalan
+// baca tidak memblokir penempatan kaki.
+// R103b-fix46: TIDAK lagi menuntut reduceOnly true. Di Hedge kaki
+// tidak membawa reduceOnly (dilarang -1106), jadi filter itu
+// membutakan adopsi terhadap kaki Hedge yang hidup. Side +
+// prefix + trigger + qty sudah cukup: entry punya side==direction
+// (lawan closeSide) sehingga tidak pernah cocok.
 export async function findExistingLeg(
   client: BinanceClient,
   input: {
@@ -693,7 +710,6 @@ export async function findExistingLeg(
     if (o.side !== input.closeSide) continue;
     if (roundToTick(o.triggerPrice, input.tickSize) !== wantTrigger) continue;
     if (roundToStep(o.quantity, input.stepSize) !== wantQty) continue;
-    if (o.reduceOnly !== true) continue;
     if (best === null || o.algoId < best) best = o.algoId;
   }
   return best;
@@ -817,11 +833,12 @@ export async function findExistingEntry(
 // membatalkannya lewat ID tersimpan; dan upaya berikut tidak
 // mengadopsinya bila qty berubah (findExistingLeg menuntut qty cocok).
 // Kembalikan ID kaki live salinan ini: clientAlgoId berawalan "ole" +
-// 20 hex pertama copyId, side sama dengan closeSide, reduceOnly true
-// (ini yang membedakan kaki dari entry: entry reduceOnly false + side
-// arah). Salinan lain ditolak awalan. Daftar gagal dibaca menjadi []
-// (langkah 4 lanjut dengan ID tersimpan saja; sapuan dicoba lagi upaya
-// berikut).
+// 20 hex pertama copyId, side sama dengan closeSide. Salinan lain
+// ditolak awalan. Daftar gagal dibaca menjadi [] (langkah 4 lanjut
+// dengan ID tersimpan saja; sapuan dicoba lagi upaya berikut).
+// R103b-fix46: TIDAK lagi menuntut reduceOnly true (alasan sama
+// seperti findExistingLeg: kaki Hedge tidak membawa reduceOnly;
+// side sudah memisahkan kaki dari entry yang side-nya arah).
 export async function scanCopyLegs(
   client: BinanceClient,
   input: { symbol: string; copyId: string; closeSide: "BUY" | "SELL" },
@@ -837,7 +854,6 @@ export async function scanCopyLegs(
   for (const o of open) {
     if (!o.clientAlgoId.startsWith(prefix)) continue;
     if (o.side !== input.closeSide) continue;
-    if (o.reduceOnly !== true) continue;
     out.push(o.algoId);
   }
   out.sort((a, b) => a - b);
@@ -1035,7 +1051,10 @@ export async function marketClosePosition(
       side: input.closeSide,
       type: "MARKET",
       quantity: input.qty,
-      reduceOnly: true,
+      // R103b-fix46: di Hedge reduceOnly dilarang (-1106, dokumen
+      // Binance); positionSide saja yang menentukan penutupan.
+      // One-way (positionSide undefined) -> tetap dikirim.
+      ...(positionSide ? {} : { reduceOnly: true }),
       ...(positionSide ? { positionSide } : {}),
       newClientOrderId: input.closeClientOrderId,
     });
