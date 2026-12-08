@@ -1459,7 +1459,7 @@ export interface ReplaceCopyResult {
   ok: boolean;
   code?: string;
   stage?: "pre_cancel" | "post_cancel";
-  outcome?: "sent" | "filled" | "partial";
+  outcome?: "sent" | "filled" | "partial" | "sl_hit" | "tp_hit";
   orderId?: string;
   slOrderId?: number | null;
   tpOrderId?: number | null;
@@ -1553,6 +1553,65 @@ export async function performReplaceCopyOrders(
   if (!entryFilled) {
     const lv = await ensureLeverage(client, s.pair, c.leverage);
     if (!lv.ok) return preFail(lv.code);
+  }
+
+  // R103b-fix39 (N3, 5a): deteksi kaki lama yang sudah terisi SEBELUM
+  // langkah 4 membatalkannya. cancelCloseLeg memetakan FINISHED ke
+  // "gone", jadi tanpa cek ini 5a menempatkan kaki baru untuk posisi
+  // yang sudah tertutup. Pola fix38 (sync PARTIALLY_FILLED): SL dulu,
+  // lalu TP; hanya order biasa hasil picuan yang FILLED yang membuktikan
+  // tutup. -2011 pada getAlgoOrder berarti kaki tidak dikenal Binance
+  // (tidak pernah terpicu): bukan terisi.
+  let legClosed: "sl" | "tp" | null = null;
+  if (entryFilled) {
+    if (c.binance_sl_order_id) {
+      try {
+        if (await fetchAlgoFill(client, s.pair, Number(c.binance_sl_order_id))) legClosed = "sl";
+      } catch (e) {
+        if ((e as BinanceError).code !== -2011) return preFail((e as BinanceError).code !== undefined ? mapBinanceCode((e as BinanceError).code) : "network");
+      }
+    }
+    if (!legClosed && c.binance_tp_order_id) {
+      try {
+        if (await fetchAlgoFill(client, s.pair, Number(c.binance_tp_order_id))) legClosed = "tp";
+      } catch (e) {
+        if ((e as BinanceError).code !== -2011) return preFail((e as BinanceError).code !== undefined ? mapBinanceCode((e as BinanceError).code) : "network");
+      }
+    }
+  }
+  if (legClosed) {
+    // R103b-fix39 (N3, 5a): posisi sudah tertutup lewat kaki. Batalkan
+    // kaki lawan + sisa entry TERVERIFIKASI sebelum menandai tutup
+    // (pola fix38): sisa entry yang masih hidup bisa terisi belakangan
+    // dan membuka posisi tanpa perlindungan di bawah baris terminal.
+    // Satu batal tak terverifikasi berarti pre_cancel + retry tick
+    // berikut (cancel_unverified transient, D3 fix37).
+    try {
+      const oppositeId = legClosed === "sl" ? c.binance_tp_order_id : c.binance_sl_order_id;
+      if (oppositeId) {
+        const oppCancel = await cancelCloseLeg(client, Number(oppositeId), s.pair);
+        if (oppCancel.outcome !== "gone") return preFail("cancel_unverified");
+      }
+      if (entryFilledStatus === "PARTIALLY_FILLED" && c.binance_order_id) {
+        const entryCancel = await cancelEntryOrderVerified(client, s.pair, Number(c.binance_order_id), s.entry_type);
+        if (entryCancel.outcome !== "gone") return preFail("cancel_unverified");
+      }
+    } catch (e) {
+      const err = e as BinanceError;
+      return preFail(err.code !== undefined ? mapBinanceCode(err.code) : "network");
+    }
+    return {
+      ok: true,
+      outcome: legClosed === "sl" ? "sl_hit" : "tp_hit",
+      orderId: c.binance_order_id ?? undefined,
+      slOrderId: null,
+      tpOrderId: null,
+      filledQty: entryExecutedQty,
+      filledAt: c.filled_at ?? new Date().toISOString(),
+      refExceedsBalance,
+      availableBalance,
+      orderError: null,
+    };
   }
 
   // 4. Batalkan paket lama (SL/TP dulu, lalu entry bila belum terisi).
@@ -1790,7 +1849,7 @@ export type ReplaceAttemptMode = "replacing" | "failed";
 export type ReplaceAttemptOutcome = "replaced" | "failed" | "still_replacing";
 export interface ReplaceAttemptResult {
   outcome: ReplaceAttemptOutcome;
-  status: "sent" | "partial" | "filled" | "failed" | "replacing";
+  status: "sent" | "partial" | "filled" | "sl_hit" | "tp_hit" | "failed" | "replacing";
   code: string | null;
   // True bila paket lama dibatalkan terverifikasi di fail-fast.
   cancelledOld: boolean;
@@ -1802,7 +1861,7 @@ export interface ReplaceAttemptResult {
 }
 export interface ReplaceAttemptDeps {
   update: (patch: Record<string, unknown>) => Promise<void> | void;
-  notify: (event: "sent" | "failed" | "filled" | "replace_stuck", code?: string) => Promise<boolean> | boolean;
+  notify: (event: "sent" | "failed" | "filled" | "sl" | "tp" | "replace_stuck", code?: string) => Promise<boolean> | boolean;
 }
 
 // Satu upaya replace (dipakai cabang (2b) sync + pemulihan).
@@ -1866,6 +1925,22 @@ export async function handleReplaceAttempt(
       });
       const notified = await deps.notify("sent");
       return { outcome: "replaced", status: "sent", code: res.orderError ?? null, cancelledOld: false, appliedLeverage, notified };
+    }
+    if (res.outcome === "sl_hit" || res.outcome === "tp_hit") {
+      // R103b-fix39 (N3, 5a): posisi sudah tertutup lewat kaki lama.
+      // Hanya notifikasi penutup (R103c Q17), tanpa 'filled'. Leverage
+      // baris TIDAK diupdate (posisi tertutup; cermin cabang
+      // filled/partial fix31 Q-C).
+      await deps.update({
+        binance_sl_order_id: null,
+        binance_tp_order_id: null,
+        order_status: res.outcome,
+        binance_filled_qty: res.filledQty,
+        filled_at: res.filledAt,
+        order_error: null,
+      });
+      const notified = await deps.notify(res.outcome === "sl_hit" ? "sl" : "tp");
+      return { outcome: "replaced", status: res.outcome, code: null, cancelledOld: false, appliedLeverage: null, notified };
     }
     // 'filled'/'partial': entry sudah terisi, leverage Binance TIDAK
     // berubah (langkah 3b helper dilewati); baris TIDAK diupdate.
