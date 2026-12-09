@@ -380,6 +380,60 @@ export async function listMySubscriptions(userId) {
   return data || [];
 }
 
+// Ronde R104c (auto salin): baca pengaturan auto salin milik sendiri
+// (satu baris per trader). Tanpa argumen trader: seluruh baris dipakai
+// daftar + editor.
+export async function listAutoCopySettings(userId) {
+  const { data, error } = await supabase
+    .from('auto_copy_settings')
+    .select('follower_id, trader_id, enabled, ref_balance_usd, risk_pct, ended_notified_at')
+    .eq('follower_id', userId);
+  if (error) throw error;
+  return data || [];
+}
+
+// Ronde R104c: log sinyal dilewati auto salin (30 terbaru). Hanya pair +
+// arah yang dibaca (pola R103c): TANPA entry/SL/TP/notional/leverage,
+// supaya detail sinyal berbayar tidak bocor lewat log.
+export async function listAutoCopySkips(userId, limit = 30) {
+  const { data, error } = await supabase
+    .from('auto_copy_skips')
+    .select('id, follower_id, trader_id, signal_id, reason_code, created_at')
+    .eq('follower_id', userId)
+    .order('created_at', { ascending: false })
+    .limit(limit);
+  if (error) throw error;
+  const rows = data || [];
+  const ids = [...new Set(rows.map((r) => r.signal_id).filter(Boolean))];
+  let byId = {};
+  if (ids.length) {
+    const { data: sigs, error: sigErr } = await supabase
+      .from('signals_public')
+      .select('id, pair, direction')
+      .in('id', ids);
+    if (sigErr) throw sigErr;
+    byId = Object.fromEntries((sigs || []).map((s) => [s.id, s]));
+  }
+  return rows.map((r) => ({ ...r, signal: byId[r.signal_id] || null }));
+}
+
+// Ronde R104c: toggle auto salin per trader. Jawaban RPC
+// {ok, code, settings, message}; ok=false dikembalikan apa adanya
+// supaya UI menampilkan pesan server (bukan menebak).
+export async function setAutoCopyEnabled(traderId, enabled) {
+  const { data, error } = await supabase.rpc('set_auto_copy_enabled', { p_trader_id: traderId, p_enabled: enabled });
+  if (error) throw error;
+  return data || {};
+}
+
+// Ronde R104c: atur saldo acuan + risiko per trader. riskPct dalam
+// PERSEN (0,01 sampai 1,00); server menyimpan fraksi (sql/62).
+export async function setAutoCopyRisk(traderId, refBalanceUsd, riskPct) {
+  const { data, error } = await supabase.rpc('set_auto_copy_risk', { p_trader_id: traderId, p_ref_balance_usd: refBalanceUsd, p_risk_pct: riskPct });
+  if (error) throw error;
+  return data || {};
+}
+
 // ---------------------------------------------------------- notifikasi ---
 // R81: lonceng hanya menampilkan notifikasi 30 hari terakhir (TAMPILAN saja;
 // baris lama tetap tersimpan di database, tidak dihapus). Badge dihitung dari

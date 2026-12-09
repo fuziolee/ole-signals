@@ -7,7 +7,7 @@ import { supabase } from './supabase.js';
 import { SUPABASE_URL } from './config.js';
 import { t, setLang, getLang } from './i18n.js';
 import { levelName, levelRef, nextLevelRef, downLevelRef, PAY_GATE_LEVEL, START_BALANCE_USD } from './levels.js';
-import { CRYPTO_PAIRS, calcRr, calcCryptoRisk, calcCryptoMargin, calcRoundTripFee, calcNetOutcome, calcCrossLiquidationEstimate, calcCryptoLeverageGuard, cryptoPendingDistancePoints, validateCryptoSignal, validateCopySignal, COPY_REF_MIN, COPY_REF_MAX, COPY_REF_DEFAULT, decimalsForPair, decimalsOf, CRYPTO_MIN_NOTIONAL, MIN_PENDING_POINTS, isBracketsFresh, maxLeverageForNotional } from './risk.js';
+import { CRYPTO_PAIRS, calcRr, calcCryptoRisk, calcCryptoMargin, calcRoundTripFee, calcNetOutcome, calcCrossLiquidationEstimate, calcCryptoLeverageGuard, cryptoPendingDistancePoints, validateCryptoSignal, validateCopySignal, COPY_REF_MIN, COPY_REF_MAX, COPY_REF_DEFAULT, validateAutoCopyRisk, decimalsForPair, decimalsOf, CRYPTO_MIN_NOTIONAL, MIN_PENDING_POINTS, isBracketsFresh, maxLeverageForNotional } from './risk.js';
 import { computeStats, rankedTraders, pointSize, pointsPnl } from './stats.js';
 import * as api from './api.js';
 
@@ -102,7 +102,7 @@ const S = {
   profileSub: null, // R25: sub-halaman Profil: null | 'kyc' | 'detail'
   wdAdd: false, // form tambah Akun Penarikan sedang dibuka
   followFilter: 'ALL',
-  followerTab: 'signals', // R39: sub-menu Follower - 'signals' | 'binance'; R102-fix2: copies pindah ke tab Sinyal
+  followerTab: 'signals', // R39: sub-menu Follower - 'signals' | 'auto' (R104c) | 'binance'; R102-fix2: copies pindah ke tab Sinyal
   followerRange: 'ALL', // filter tanggal Riwayat follower (Sinyal)
   followerCustom: { from: '', to: '' },
   dateFilterOpen: '',
@@ -6497,6 +6497,7 @@ async function renderOfficeFollower(box) {
   // pindah ke dalam tab Sinyal sebagai seksi; tinggal 2 sub-menu.
   const html = `<div class="subtabs" role="tablist">
     <button class="subtab" role="tab" data-ftab="signals" aria-selected="${S.followerTab === 'signals'}">${esc(t('profTabSignals'))}</button>
+    <button class="subtab" role="tab" data-ftab="auto" aria-selected="${S.followerTab === 'auto'}">${esc(t('acTab'))}</button>
     <button class="subtab" role="tab" data-ftab="binance" aria-selected="${S.followerTab === 'binance'}">${esc(t('officeBinanceTab'))}</button>
   </div><div id="office-follower-body"></div>`;
   box.innerHTML = html;
@@ -6522,6 +6523,12 @@ function renderOfficeFollowerTab() {
     // (Vault, testnet-only). Dialog Salin R103a: salinan tercatat;
     // order ke Binance dikirim otomatis sejak R103b.
     renderBinanceTab(box);
+    return;
+  }
+  if (S.followerTab === 'auto') {
+    // R104c: sub-tab Auto Salin - daftar "Langganan kamu" + log
+    // sinyal dilewati. Data dimuat segar tiap buka tab.
+    renderAutoCopyTab(box);
     return;
   }
   // R102-fix2: branch 'copies' DIHAPUS - daftar salinan aktif pindah
@@ -6609,6 +6616,188 @@ function renderOfficeFollowerTab() {
   bindDateFilter(box, 'follower', () => renderOfficeFollowerTab());
   bindSignalCards(box);
   bindJournalRows(box);
+}
+
+// R104c: label alasan sinyal dilewati (auto_copy_skips). Kode yang
+// sudah ada di peta sendErrorMessage dipakai ulang lewat
+// orderErrorMessage (satu sumber kebenaran fix50); 7 kode sisanya
+// punya kunci i18n acSkip* sendiri; kode tak dikenal -> generik.
+function acSkipReasonLabel(code) {
+  switch (code) {
+    case 'risk': case 'minnotional': case 'leverage': case 'maxleverage':
+    case 'invalid': case 'not_connected':
+      return orderErrorMessage(code);
+    case 'not_pending': return t('acSkipNotPending');
+    case 'duplicate': return t('acSkipDuplicate');
+    case 'auto_off': return t('acSkipAutoOff');
+    case 'no_subscription': return t('acSkipNoSub');
+    case 'pair_quota': return t('acSkipPairQuota');
+    case 'brackets': return t('acSkipBrackets');
+    case 'send_failed': return t('acSkipSendFailed');
+    default: return t('binErrUnknown');
+  }
+}
+
+// R104c: teks persen risiko ("0,5%" ID / "0.5%" EN), maks 2 desimal.
+function acPctText(pct) {
+  const v = Math.round(Number(pct) * 100) / 100;
+  const s = String(Number.isFinite(v) ? v : 0);
+  return (getLang() === 'en' ? s : s.replace('.', ',')) + '%';
+}
+
+// R104c: sub-tab Auto Salin - daftar "Langganan kamu" (langganan aktif
+// berbayar + gratis + akun sendiri) + log sinyal dilewati.
+// Sumber daftar adalah tabel subscriptions (bukan follows): trader yang
+// hanya diikuti tidak pernah masuk. Sinyal sendiri selalu bisa auto
+// salin tanpa paywall (keputusan 5).
+async function renderAutoCopyTab(box) {
+  box.innerHTML = `<div class="empty">${esc(t('loading'))}</div>`;
+  let subs = [];
+  let ownTrader = null;
+  let settings = [];
+  let skips = [];
+  try {
+    [subs, ownTrader, settings, skips] = await Promise.all([
+      api.listMySubscriptions(S.user.id),
+      api.getMyTrader(S.user.id).catch(() => null),
+      api.listAutoCopySettings(S.user.id),
+      api.listAutoCopySkips(S.user.id, 30),
+    ]);
+  } catch (e) {
+    box.innerHTML = `<div class="empty"><strong>${esc(t('errNetwork'))}</strong></div>`;
+    return;
+  }
+  const now = Date.now();
+  const activeSubs = (subs || []).filter((s) => s.status === 'active' && s.ends_at && Date.parse(s.ends_at) > now);
+  const settingsByTrader = new Map((settings || []).map((s) => [s.trader_id, s]));
+  const riskOf = (traderId) => {
+    const st = settingsByTrader.get(traderId);
+    const ref = Number(st?.ref_balance_usd) || Number(S.profile?.follower_ref_balance_usd) || COPY_REF_DEFAULT;
+    const frac = Number(st?.risk_pct);
+    const pct = Number.isFinite(frac) && frac > 0 ? frac * 100 : 1;
+    return { ref, pct, usd: ref * (pct / 100) };
+  };
+  const rowHtml = (traderId, username, isSelf, priceUsd) => {
+    const st = settingsByTrader.get(traderId);
+    const r = riskOf(traderId);
+    const badge = isSelf ? t('acSelf') : (Number(priceUsd) > 0 ? t('acPaid') : t('acFree'));
+    return `<div class="bin-perm-row" data-ac-row="${esc(traderId)}">
+      <div><b>@${esc(username)}</b><span>${esc(badge)} · ${esc(acPctText(r.pct))} · ${esc(fmtUsd(r.usd))}</span></div>
+      <div style="display:flex;align-items:center;gap:10px;">
+        <button class="btn" type="button" data-ac-edit="${esc(traderId)}" data-ac-name="${esc(username)}" style="min-height:34px;padding:6px 12px;font-size:12.5px;">${esc(t('acEditRisk'))}</button>
+        <label class="switch"><input type="checkbox" data-ac-toggle="${esc(traderId)}"${st?.enabled ? ' checked' : ''} aria-label="${esc(t('acTab'))} @${esc(username)}"><span class="track"></span></label>
+      </div>
+    </div>`;
+  };
+  let listHtml = '';
+  if (ownTrader) {
+    listHtml += rowHtml(ownTrader.profile_id, ownTrader.username || ownTrader.trader_display_name || 'kamu', true, 0);
+  }
+  listHtml += activeSubs.map((s) => {
+    const tr = s.traders || {};
+    return rowHtml(s.trader_id, tr.username || tr.trader_display_name || '', false, s.price_usd);
+  }).join('');
+  const logHtml = (skips || []).length
+    ? (skips || []).map((s) => {
+      const sig = s.signal;
+      const pairTxt = sig ? `${esc(sig.pair)} <span class="dir ${sig.direction === 'BUY' ? 'buy' : 'sell'}" style="font-size:11px;padding:3px 9px">${esc(sig.direction)}</span>` : '';
+      return `<div class="bin-perm-row" data-ac-skip="${esc(s.id)}">
+        <div><b>${pairTxt}</b><span>${esc(acSkipReasonLabel(s.reason_code))} · ${esc(fmtDate(s.created_at))}</span></div>
+        <button class="btn" type="button" data-ac-copy="${esc(s.signal_id)}" style="min-height:34px;padding:6px 12px;font-size:12.5px;">${esc(t('acManualCopy'))}</button>
+      </div>`;
+    }).join('')
+    : `<div class="empty"><strong>${esc(t('acLogEmpty'))}</strong></div>`;
+  box.innerHTML = `<div class="subcard"><h3>${esc(t('acTitle'))}</h3>`
+    + (listHtml || `<div class="empty"><strong>${esc(t('acEmpty'))}</strong></div>`)
+    + `</div><div class="subcard"><h3>${esc(t('acLogTitle'))}</h3>${logHtml}</div>`;
+  $$('[data-ac-toggle]', box).forEach((el) => {
+    el.addEventListener('change', async () => {
+      const traderId = el.dataset.acToggle;
+      const want = el.checked;
+      el.disabled = true;
+      let res = null;
+      try { res = await api.setAutoCopyEnabled(traderId, want); } catch (e) { res = null; }
+      if (!res || res.ok !== true) {
+        el.checked = !want;
+        toast((res && res.message) || t('errNetwork'), true);
+      }
+      el.disabled = false;
+    });
+  });
+  $$('[data-ac-edit]', box).forEach((b) => {
+    b.addEventListener('click', () => {
+      const r = riskOf(b.dataset.acEdit);
+      openAutoCopyRiskEditor(b.dataset.acEdit, b.dataset.acName || '', r.ref, r.pct);
+    });
+  });
+  $$('[data-ac-copy]', box).forEach((b) => {
+    b.addEventListener('click', () => {
+      const sig = findSignal(b.dataset.acCopy);
+      if (!sig) { toast(t('acSigGone'), true); return; }
+      openCopyDialog(b.dataset.acCopy);
+    });
+  });
+}
+
+// R104c: editor "Ubah risiko" auto salin per trader. Overlay kecil
+// dengan 2 field saja (bukan openCopyForm: dialog itu untuk
+// notional/leverage). Pratinjau live USD, validasi maks 1%, Simpan
+// nonaktif saat tidak valid, galat submit bertahan ala fix55.
+function openAutoCopyRiskEditor(traderId, username, refDefault, pctDefault) {
+  if (!S.user) { showAuth(); return; }
+  openOverlay(`<div class="overlay-head"><h2>${esc(t('acEditorTitle'))} @${esc(username)}</h2><span class="spacer"></span><button class="btn" id="ac-close" type="button">${esc(t('close'))}</button></div>`
+    + `<div class="field"><label for="ac-ref">${esc(t('acRefLbl'))}</label><input id="ac-ref" type="number" min="${COPY_REF_MIN}" max="${COPY_REF_MAX}" step="any" inputmode="decimal" value="${esc(String(refDefault))}"><div class="cp-hint">${esc(t('cpRefHint'))}</div></div>`
+    + `<div class="field"><label for="ac-risk">${esc(t('acRiskPctLbl'))}</label><input id="ac-risk" type="number" min="0.01" max="1" step="any" inputmode="decimal" value="${esc(String(pctDefault))}"></div>`
+    + `<div class="cp-hint" id="ac-preview"></div>`
+    + `<div class="cp-hint">${esc(t('acNextOnly'))}</div>`
+    + `<ul class="sf-errors" id="ac-errors"></ul>`
+    + `<div class="detail-actions"><button class="btn" id="ac-cancel" type="button">${esc(t('close'))}</button><button class="btn primary" id="ac-save" type="button">${esc(t('acSave'))}</button></div>`);
+  const refInput = $('#ac-ref');
+  const pctInput = $('#ac-risk');
+  const saveBtn = $('#ac-save');
+  const errList = $('#ac-errors');
+  const previewEl = $('#ac-preview');
+  let submitErr = '';
+  const paint = () => {
+    const v = validateAutoCopyRisk({ refBalanceUsd: refInput.value, riskPct: pctInput.value });
+    const msgs = [];
+    if (v.errors.includes('empty')) msgs.push(t('acErrEmpty'));
+    if (v.errors.includes('ref')) msgs.push(t('acErrRefRange'));
+    if (v.errors.includes('risk')) msgs.push(t('acErrRiskRange'));
+    if (submitErr) msgs.push(submitErr);
+    errList.innerHTML = msgs.map((m) => `<li>${esc(m)}</li>`).join('');
+    const ref = Number(refInput.value);
+    const pct = Number(pctInput.value);
+    previewEl.textContent = (Number.isFinite(ref) && Number.isFinite(pct))
+      ? t('acRiskPreview', { usd: fmtUsd(ref * (pct / 100)) })
+      : '';
+    saveBtn.disabled = !v.ok;
+    return v;
+  };
+  $('#ac-close').onclick = closeOverlay;
+  $('#ac-cancel').onclick = closeOverlay;
+  [refInput, pctInput].forEach((el) => {
+    el.addEventListener('input', () => { submitErr = ''; paint(); });
+  });
+  saveBtn.addEventListener('click', async () => {
+    const v = paint();
+    if (!v.ok) return;
+    saveBtn.disabled = true;
+    let res = null;
+    try {
+      res = await api.setAutoCopyRisk(traderId, Number(refInput.value), Number(pctInput.value));
+    } catch (e) { res = null; }
+    if (!res || res.ok !== true) {
+      submitErr = (res && res.message) || t('errNetwork');
+      saveBtn.disabled = false;
+      paint();
+      return;
+    }
+    toast(t('acSaved'));
+    closeOverlay();
+    renderAutoCopyTab($('#office-follower-body'));
+  });
+  paint();
 }
 
 // R102: sub-tab Binance - kartu referral + Hubungkan Binance

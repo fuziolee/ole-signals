@@ -258,6 +258,25 @@ export const COPY_REF_MIN = 100;
 export const COPY_REF_MAX = 1000000;
 export const COPY_REF_DEFAULT = 10000;
 
+// Ronde R104c: validasi editor "Ubah risiko" auto salin. Satu sumber
+// kebenaran dengan editor di js/app.js; server (sql/62) tetap yang
+// memutuskan. Kembalikan { ok, errors } dengan errors berisi kode
+// ('empty' | 'ref' | 'risk'). Risiko tepat 1,00% diizinkan (maksimum,
+// bukan nilai wajib); saldo acuan tepat 100 / 1.000.000 diizinkan.
+export function validateAutoCopyRisk({ refBalanceUsd, riskPct }) {
+  const errors = [];
+  const blank = (v) => v === '' || v === null || v === undefined;
+  if (blank(refBalanceUsd) || blank(riskPct)) {
+    errors.push('empty');
+    return { ok: false, errors };
+  }
+  const ref = Number(refBalanceUsd);
+  const pct = Number(riskPct);
+  if (!Number.isFinite(ref) || ref < COPY_REF_MIN || ref > COPY_REF_MAX) errors.push('ref');
+  if (!Number.isFinite(pct) || pct < 0.01 || pct > 1.00) errors.push('risk');
+  return { ok: errors.length === 0, errors };
+}
+
 // Notional efektif Q10: kuantitas dibulatkan ke BAWAH ke step_size, lalu
 // notional efektif = qty x entry, dibulatkan ke sen (cermin server
 // sql/50 langkah 10). stepSize null/<=0 (registry belum ada baris pair)
