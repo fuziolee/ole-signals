@@ -948,6 +948,11 @@ function authErrorMessage(err) {
 }
 
 // -------------------------------------------------------------- overlay ---
+// R104f (H2b): resolver dialog konfirmasi yang sedang menunggu.
+// Bila overlay ditutup tanpa Ya/Tidak (Escape/backdrop), closeOverlay
+// memanggilnya dengan false supaya promise tidak gantung selamanya.
+let pendingConfirmResolve = null;
+
 function openOverlay(html) {
   const sheet = $('#overlay-sheet');
   // B4-09: simpan fokus pemicu agar bisa dikembalikan saat overlay ditutup.
@@ -963,6 +968,13 @@ function openOverlay(html) {
 function closeOverlay() {
   const ov = $('#overlay');
   if (!ov.classList.contains('open')) return;
+  // R104f (H2b): dialog konfirmasi yang ditutup tanpa Ya/Tidak
+  // (Escape/backdrop) harus resolve(false), bukan gantung.
+  if (pendingConfirmResolve) {
+    const resolvePending = pendingConfirmResolve;
+    pendingConfirmResolve = null;
+    resolvePending(false);
+  }
   // R21: animasi tutup (kebalikan animasi buka) — backdrop + kartu memudar
   // dan mengecil 180ms, baru overlay disembunyikan dan isinya dibersihkan.
   ov.classList.add('closing');
@@ -987,8 +999,11 @@ document.addEventListener('keydown', (e) => {
 });
 
 // Dialog konfirmasi kecil. Mengembalikan Promise<boolean>.
+// R104f (H2b): tutup tanpa Ya/Tidak (Escape/backdrop) resolve(false)
+// lewat pendingConfirmResolve di closeOverlay, jangan gantung.
 export function confirmDialog(title, body, yesLabel) {
   return new Promise((resolve) => {
+    pendingConfirmResolve = resolve;
     openOverlay(`
       <h2>${esc(title)}</h2>
       <p style="color:var(--muted); font-size:14px;">${esc(body)}</p>
@@ -996,8 +1011,8 @@ export function confirmDialog(title, body, yesLabel) {
         <button class="btn danger" id="cf-yes" type="button">${esc(yesLabel)}</button>
         <button class="btn" id="cf-no" type="button">${esc(t('cancel'))}</button>
       </div>`);
-    $('#cf-yes').onclick = () => { closeOverlay(); resolve(true); };
-    $('#cf-no').onclick = () => { closeOverlay(); resolve(false); };
+    $('#cf-yes').onclick = () => { pendingConfirmResolve = null; closeOverlay(); resolve(true); };
+    $('#cf-no').onclick = () => { pendingConfirmResolve = null; closeOverlay(); resolve(false); };
   });
 }
 
@@ -2530,7 +2545,18 @@ async function uncopyCopy(copyId) {
   }
   if (!fresh) return { ok: true, alreadyGone: true };
   if (fresh.binance_order_id) {
-    const res = await api.cancelCopyOrder(fresh.id);
+    // R104f (H8): batasi tunggu cancel 30 dtk. Tanpa timeout,
+    // panggilan Edge/network yang gantung membuat Hapus diam
+    // selamanya. withTimeout menolak 'session-timeout'; ubah jadi
+    // 'network' supaya pemanggil ber-toast binErrNetwork. Galat
+    // lain dari cancelCopyOrder diteruskan apa adanya (perilaku lama).
+    let res;
+    try {
+      res = await withTimeout(api.cancelCopyOrder(fresh.id), 30000);
+    } catch (e) {
+      if (e && e.message === 'session-timeout') throw new Error('network');
+      throw e;
+    }
     if (!res || !res.ok) throw new Error(res && res.code ? res.code : 'cancel_failed');
     return res;
   }
@@ -3733,9 +3759,16 @@ function fmtHoldMin(mins) {
   return `${(h / 24).toLocaleString('id-ID', { maximumFractionDigits: 1 })} hari`;
 }
 
-function openSignalDetail(id) {
-  const sig = findSignal(id);
+async function openSignalDetail(id) {
+  let sig = findSignal(id);
   if (!sig) return;
+  // R104f (F-02): baca ulang sinyal segar, cache lokal tidak tahu
+  // aktivasi server-side sampai daftar dimuat ulang. Gagal baca ->
+  // pakai cache (dialog tetap terbuka, fail-safe).
+  try {
+    const fresh = await api.getSignalById(id);
+    if (fresh) sig = fresh;
+  } catch (e) { /* abaikan, pakai cache */ }
   // B4-11: panel notifikasi ditutup saat membuka detail sinyal (prototipe).
   setNotifPanel(false);
   const tr = traderOf(sig);

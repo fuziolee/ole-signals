@@ -145,6 +145,20 @@ export async function listMySignals(userId) {
   return data || [];
 }
 
+// R104f (F-02): baca satu sinyal segar dari signals_public untuk
+// dialog detail, cache lokal bisa basi 2-4 menit sesudah aktivasi
+// server-side. Tanpa filter CANCELLED/EXPIRED supaya dialog riwayat
+// tetap bisa dibuka; pemanggil fallback ke cache bila baca gagal.
+export async function getSignalById(signalId) {
+  const { data, error } = await supabase
+    .from('signals_public')
+    .select(signalSelect())
+    .eq('id', signalId)
+    .maybeSingle();
+  if (error) throw error;
+  return data || null;
+}
+
 // Ronde 95: ambil SEMUA baris tanpa batas. PostgREST membatasi tiap respons
 // ke max 1000 baris, jadi satu permintaan tidak pernah cukup untuk grafik
 // profil. Ambil halaman demi halaman dengan .range() sampai satu halaman
