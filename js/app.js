@@ -2196,7 +2196,11 @@ async function refreshVisibleSignalLists() {
       S.homeSignals = await api.listPublicSignals();
     } else if (S.view === 'trader' && S.traderProfileId) {
       S.traderSignals = await api.listTraderSignals(S.traderProfileId);
-    } else if (S.view === 'office-trader') {
+    } else if (S.view === 'office-trader' && S.officeTraderTab === 'sinyal') {
+      // R105: hanya tab Sinyal. Tab Profil / Statistik dilewati
+      // sepenuhnya supaya fetch tiap menit tidak sia-sia (tidak ada
+      // #office-list di tab itu); pola guard yang sama dengan tab
+      // Auto Salin / Binance di follower (R104g).
       S.mySignals = await api.listMySignals(S.user.id);
     } else if (S.view === 'office-follower' && S.followerTab === 'signals') {
       // R104g: hanya tab Sinyal. Tab Auto Salin / Binance dilewati
@@ -4291,9 +4295,9 @@ function pairTableHtml(s, subKey = 'stPairSub') {
 // 'jurnal' — permukaan itu dihapus bersama tab Jurnal follower).
 // R101-fix3: seksi statistik hanya judul + tabel "Statistik Saya"
 // (11 baris label kiri / nilai kanan, seperti screenshot user).
-// R101-fix4: grafik + per bulan di kolom kiri .cols, per pair di
-// bawah .cols; helper ini dipakai di rail kanan. Hanya dipanggil
-// cabang Profil Trader, jadi tidak ada view lain yang berubah.
+// R105: helper ini dipakai di subtab Statistik satu kolom (urutan
+// ke-2, sesudah grafik). Hanya dipanggil cabang Statistik Trader,
+// jadi tidak ada view lain yang berubah.
 function statsTableHtml(s) {
   // R102-fix12: angka untung hijau, angka rugi merah, nol netral.
   // Max drawdown usd selalu >= 0 (besaran kerugian): merah bila > 0.
@@ -5237,8 +5241,9 @@ async function renderTraderProfile() {
     <div class="subtabs" role="tablist" style="margin-top:14px;">
       <button class="subtab" role="tab" data-ptab="sinyal" aria-selected="${S.traderProfileTab === 'sinyal'}">${esc(t('profTabSignals'))}</button>
       <button class="subtab" role="tab" data-ptab="profil" aria-selected="${S.traderProfileTab === 'profil'}">${esc(t('profTabProfile'))}</button>
+      <button class="subtab" role="tab" data-ptab="statistik" aria-selected="${S.traderProfileTab === 'statistik'}">${esc(t('profTabStats'))}</button>
     </div>
-    <div id="trader-profile-body">${S.traderProfileTab === 'profil' ? skelProfileTabHtml() : skelSignalCardsHtml(2)}</div>`;
+    <div id="trader-profile-body">${S.traderProfileTab === 'sinyal' ? skelSignalCardsHtml(2) : skelProfileTabHtml()}</div>`;
   $('#tp-back').addEventListener('click', () => {
     showView(['home', 'office-trader', 'office-follower', 'search'].includes(S.traderProfileFrom) ? S.traderProfileFrom : 'search');
   });
@@ -5282,22 +5287,27 @@ function renderTraderProfileBody(traderId) {
   const box = $('#trader-profile-body');
   if (!box) return;
   const sigs = S.traderSignals.filter((s) => s.trader_id === traderId);
-  if (S.traderProfileTab === 'profil') {
+  if (S.traderProfileTab === 'statistik') {
     const st = statsForTrader(traderId);
-    // R101-fix7: susun seperti Profil Ruang Kerja - .cols: kiri grafik +
-    // per bulan + per pair, kanan tabel "Statistik Saya" 12 baris.
+    // R105: Statistik satu kolom, urutan: grafik, Statistik Saya,
+    // per bulan, per pair (pindah dari subtab Profil).
     // Cek empty ganda dihapus: statsSectionHtml sudah menampilkan empty
     // state sendiri di dalam kartu saat closed === 0.
-    box.innerHTML = `<div class="cols"><div>`
+    box.innerHTML = `<div>`
       + chartCardHtml(st, 'profile')
+      + statsSectionHtml(st, 'officeStatsTitle', null)
       + monthTableHtml(st.months, 'profile')
       + pairTableHtml(st, 'stPairSubAbove')
-      + `</div><div>`
-      + publicBalanceCardHtml(traderId)
-      + statsSectionHtml(st, 'officeStatsTitle', null)
-      + `</div></div>`;
+      + `</div>`;
     bindMonthYear('profile', () => renderTraderProfileBody(traderId));
     bindChartYear('profile', () => renderTraderProfileBody(traderId), chartYearPoints(st));
+    updateBoardScrollHints(box);
+    return;
+  }
+  if (S.traderProfileTab === 'profil') {
+    // R105: Profil kunjungan hanya kartu Saldo publik; statistik
+    // pindah ke subtab Statistik.
+    box.innerHTML = publicBalanceCardHtml(traderId);
     // R102-fix13: tombol panduan di kartu Saldo publik (sama seperti workspace).
     const balGuide = $('#bal-guide-link');
     if (balGuide) balGuide.addEventListener('click', () => openGuideSection('level'));
@@ -6331,6 +6341,7 @@ async function renderOfficeTrader(box) {
   let html = `<div class="subtabs" role="tablist">
     <button class="subtab" role="tab" data-otab="sinyal" aria-selected="${S.officeTraderTab === 'sinyal'}">${esc(t('profTabSignals'))}</button>
     <button class="subtab" role="tab" data-otab="profil" aria-selected="${S.officeTraderTab === 'profil'}">${esc(t('profTabProfile'))}</button>
+    <button class="subtab" role="tab" data-otab="statistik" aria-selected="${S.officeTraderTab === 'statistik'}">${esc(t('profTabStats'))}</button>
   </div><div id="office-trader-body"></div>`;
   box.innerHTML = html;
   $$('[data-otab]', box).forEach((b) => {
@@ -6346,9 +6357,8 @@ function renderOfficeTraderTab(editing = null) {
   if (!box) return;
   // Perbarui aria-selected subtab.
   $$('[data-otab]').forEach((x) => x.setAttribute('aria-selected', String(x.dataset.otab === S.officeTraderTab)));
-  if (S.officeTraderTab === 'profil') {
+  if (S.officeTraderTab === 'statistik') {
     const st = statsForTrader(S.user.id);
-    const tr = S.trader;
     const resetRow = (k, v) => `<div style="display:flex;justify-content:space-between;gap:8px;padding:8px 0;border-bottom:1px solid var(--line);"><span style="color:var(--muted);">${esc(k)}</span><b>${esc(v)}</b></div>`;
     // Ronde 35: kartu Reset statistik — data live dari trader_progress.
     // _addMonth mengikuti prototipe (jepit ke hari terakhir bulan).
@@ -6361,21 +6371,13 @@ function renderOfficeTraderTab(editing = null) {
     const rIsDemo = !!S.trader?.is_demo;
     const rCanReset = !rInCd && (rIsDemo || !rLast || (rNext && Date.now() >= rNext.getTime()));
     const rNextTxt = rCanReset ? t('resetNow') : (rNext ? fmtDate(rNext.toISOString()) : t('resetNow'));
-    // R101-fix7: Kanan (rail): kartu Saldo, tabel Statistik Saya (judul
-    // h3 DI DALAM kartu), Langganan (judul h3 DI DALAM kartu .subcard),
-    // Reset. Judul Statistik Saya + Langganan dulu h2 telanjang di luar
-    // kartu; user minta masuk ke dalam kolomnya seperti judul Profit
-    // Per Month / Statistik per pair yang di dalam .chart-card.
-    box.innerHTML = `<div class="cols"><div>`
-      + traderIdentityCardHtml()
+    // R105: Statistik satu kolom, urutan: grafik, Statistik Saya,
+    // per bulan, per pair, Reset (pindah dari subtab Profil).
+    box.innerHTML = `<div>`
       + chartCardHtml(st, 'office')
+      + statsSectionHtml(st, 'officeStatsTitle', null)
       + monthTableHtml(st.months, 'office')
       + pairTableHtml(st)
-      + `</div><div>`
-      + balanceCardHtml()
-      + statsSectionHtml(st, 'officeStatsTitle', null)
-      + `<div class="subcard"><h3>${esc(t('officeTraderTabSubs'))}</h3>`
-      + `<div class="empty"><strong>${esc(t('officeSubsEmpty'))}</strong>${esc(t('officeSubsNote'))}</div></div>`
       + `<div class="subcard" style="margin-top:14px;">
           <h3>${esc(t('resetTitle'))}</h3>
           <p>${esc(t('resetDesc'))}</p>
@@ -6386,8 +6388,7 @@ function renderOfficeTraderTab(editing = null) {
           <div style="margin-top:12px;"><button class="btn primary compact" type="button" id="reset-btn"${rCanReset ? '' : ' disabled'}>${esc(t('resetBtn'))}</button></div>
           ${(!rCanReset && !rInCd) ? `<p class="note">${esc(t('resetNotYet'))}</p>` : ''}
         </div>`
-      + `</div></div>`;
-    bindPhotoInput('trader-photo-input', 'trader');
+      + `</div>`;
     // Ronde 35: reset butuh dialog konfirmasi (tindakan destruktif).
     const resetBtn = $('#reset-btn');
     if (resetBtn) {
@@ -6409,6 +6410,23 @@ function renderOfficeTraderTab(editing = null) {
         }
       });
     }
+    bindMonthYear('office', () => renderOfficeTraderTab());
+    bindChartYear('office', () => renderOfficeTraderTab(), chartYearPoints(st));
+    updateBoardScrollHints(box);
+    return;
+  }
+  if (S.officeTraderTab === 'profil') {
+    const tr = S.trader;
+    // R105: Profil tinggal identitas, Saldo, Langganan; lima seksi
+    // statistik pindah ke subtab Statistik.
+    box.innerHTML = `<div class="cols"><div>`
+      + traderIdentityCardHtml()
+      + `</div><div>`
+      + balanceCardHtml()
+      + `<div class="subcard"><h3>${esc(t('officeTraderTabSubs'))}</h3>`
+      + `<div class="empty"><strong>${esc(t('officeSubsEmpty'))}</strong>${esc(t('officeSubsNote'))}</div></div>`
+      + `</div></div>`;
+    bindPhotoInput('trader-photo-input', 'trader');
     const trShare = $('#trader-share-btn');
     if (trShare) {
       // R9-5 (B-05): bagikan kartu PNG portofolio (dulu hanya teks).
@@ -6458,8 +6476,6 @@ function renderOfficeTraderTab(editing = null) {
     }
     const balGuide = $('#bal-guide-link');
     if (balGuide) balGuide.addEventListener('click', () => openGuideSection('level'));
-    bindMonthYear('office', () => renderOfficeTraderTab());
-    bindChartYear('office', () => renderOfficeTraderTab(), chartYearPoints(st));
     updateBoardScrollHints(box);
     return;
   }

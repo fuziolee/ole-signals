@@ -694,6 +694,7 @@ const STR = {
     // --- Profil trader ---
     profTabSignals: 'Sinyal',
     profTabProfile: 'Profil',
+    profTabStats: 'Statistik',
     profFollowers: 'Pengikut',
     profSubPrice: 'Langganan',
     profFree: 'Gratis',
@@ -1640,6 +1641,7 @@ const STR = {
     // --- Trader profile ---
     profTabSignals: 'Signals',
     profTabProfile: 'Profile',
+    profTabStats: 'Statistics',
     profFollowers: 'Followers',
     profSubPrice: 'Subscription',
     profFree: 'Free',
