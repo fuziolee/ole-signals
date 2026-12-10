@@ -6417,15 +6417,15 @@ function renderOfficeTraderTab(editing = null) {
   }
   if (S.officeTraderTab === 'profil') {
     const tr = S.trader;
-    // R105: Profil tinggal identitas, Saldo, Langganan; lima seksi
-    // statistik pindah ke subtab Statistik.
-    box.innerHTML = `<div class="cols"><div>`
+    // R106: Profil satu kolom, urutan: identitas, Saldo,
+    // Langganan (dulu .cols dua kolom: kiri identitas, kanan
+    // Saldo + Langganan).
+    box.innerHTML = `<div>`
       + traderIdentityCardHtml()
-      + `</div><div>`
       + balanceCardHtml()
       + `<div class="subcard"><h3>${esc(t('officeTraderTabSubs'))}</h3>`
       + `<div class="empty"><strong>${esc(t('officeSubsEmpty'))}</strong>${esc(t('officeSubsNote'))}</div></div>`
-      + `</div></div>`;
+      + `</div>`;
     bindPhotoInput('trader-photo-input', 'trader');
     const trShare = $('#trader-share-btn');
     if (trShare) {
