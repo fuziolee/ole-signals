@@ -690,7 +690,12 @@ async function ensureAllSignals() {
     S.allSignals = await api.listAllSignals();
     S.allSignalsLoaded = true;
   } catch (e) {
-    S.allSignals = [];
+    // R104g: gagal ambil = nilai lama dipertahankan (pola G18/R83),
+    // bukan dikosongkan. Mengosongkan di sini menghapus statistik +
+    // daftar sinyal diikuti sampai muat ulang berikutnya, dan poll
+    // harga 1 menit yang kini memakai pasangan
+    // invalidateAllSignals/ensureAllSignals akan mengosongkannya
+    // berulang tiap gangguan jaringan sesaat.
   }
   return S.allSignals;
 }
@@ -2156,23 +2161,58 @@ async function refreshPrices() {
   __priceRefreshing = true;
   try {
     const next = await api.getCryptoPrices();
-    if (applyPrices(next)) repaintVisibleSignalLists();
+    if (applyPrices(next)) await refreshVisibleSignalLists();
   } catch (e) { /* gagal: nilai lama dipertahankan, bukan 0 (pola R26) */ }
   finally { __priceRefreshing = false; }
 }
-function repaintVisibleSignalLists() {
-  // Repaint murah dari cache — JANGAN renderHome() (refetch sinyal tiap
-  // 1 menit + reset daftar) dan JANGAN renderOffice (refetch sinyal +
-  // form edit tab Trader bisa terhapus); kartu office diperbarui saat
-  // navigasi (showView) seperti sebelumnya.
+async function refreshVisibleSignalLists() {
+  // R104g: poll harga 1 menit JUGA menyegarkan status sinyal tampilan
+  // yang sedang terlihat, lalu repaint. Sebelumnya fungsi ini hanya
+  // repaint dari cache, jadi badge kartu bisa PENDING ber menit-menit
+  // sesudah sinyal AKTIF server-side (aktivasi hanya diketahui klien
+  // saat navigasi/aksi). Perbaikan ini memakai fetcher + render yang
+  // SUDAH DIPAKAI tiap tampilan, bukan jalur baru: home memakai
+  // listPublicSignals + renderHomeList (fetch yang sama dengan
+  // renderHome, tanpa skeleton dan tanpa reset filter), profil memakai
+  // listTraderSignals + renderTraderProfileBody, office-trader memakai
+  // listMySignals + paintOfficeList (renderOfficeList sendiri TIDAK
+  // dipakai di sini karena gagal fetch di sana menampilkan pesan galat
+  // dan menghapus daftar; di poll, gagal = cache lama dipertahankan,
+  // pola R26), follower memakai listMyCopies + invalidate/ensureAllSignals
+  // + renderOfficeFollowerTab. TIDAK ada timer kedua: satu-satunya
+  // pemicu tetap __priceTimer.
+  // Larangan lama di sini ("JANGAN renderHome/renderOffice") berlaku
+  // untuk render PENUH (bangun ulang badan + form edit); bentuk baru
+  // ini hanya me-refresh DATA lalu repaint daftar saja, jadi form edit
+  // (di luar #office-list) dan filter tidak tersentuh.
   // R102-fix14: form posting ikut disegarkan tiap poll harga; hanya
   // teks/hitungan di rail (refreshRiskBox tidak pernah menyentuh nilai
   // input), jadi form edit tidak terhapus seperti renderTraderWork.
   if ($('#sig-form')) refreshRiskBox();
   // R83: jangan repaint saat layar reset (R64), konten #app sedang hidden.
   if (S.authScreen === 'reset' || S.authScreen === 'resetDone') return;
+  try {
+    if (S.view === 'home') {
+      S.homeSignals = await api.listPublicSignals();
+    } else if (S.view === 'trader' && S.traderProfileId) {
+      S.traderSignals = await api.listTraderSignals(S.traderProfileId);
+    } else if (S.view === 'office-trader') {
+      S.mySignals = await api.listMySignals(S.user.id);
+    } else if (S.view === 'office-follower' && S.followerTab === 'signals') {
+      // R104g: hanya tab Sinyal. Tab Auto Salin / Binance dilewati
+      // sepenuhnya supaya render ulang tidak menghapus editor risiko
+      // atau konten tab yang sedang dipakai pengguna.
+      const rows = await api.listMyCopies(S.user.id);
+      S.myCopies = rows;
+      S.copiedIds = new Set(rows.map((c) => c.signal_id));
+      invalidateAllSignals();
+      await ensureAllSignals();
+    }
+  } catch (e) { /* gagal: cache lama dipertahankan, repaint di bawah tetap jalan */ }
   if (S.view === 'home') { renderHomeList(); return; }
-  if (S.view === 'trader' && S.traderProfileId) { renderTraderProfileBody(S.traderProfileId); }
+  if (S.view === 'trader' && S.traderProfileId) { renderTraderProfileBody(S.traderProfileId); return; }
+  if (S.view === 'office-trader') { paintOfficeList(); return; }
+  if (S.view === 'office-follower' && S.followerTab === 'signals') { renderOfficeFollowerTab(); }
 }
 function startPricePolling() {
   // Idempotent: handleSession bisa jalan berulang (GoTrue memancarkan
@@ -6461,6 +6501,15 @@ async function renderOfficeList() {
     list.innerHTML = `<div class="empty"><strong>${esc(t('errNetwork'))}</strong></div>`;
     return;
   }
+  paintOfficeList();
+}
+// R104g: render daftar "Sinyal saya" dari cache (tanpa fetch), cermin
+// renderHomeList / renderTraderProfileBody. Dipakai poll harga 1 menit
+// (refreshVisibleSignalLists); semua pemanggil lama tetap memakai
+// renderOfficeList di atas, perilakunya tidak berubah.
+function paintOfficeList() {
+  const list = $('#office-list');
+  if (!list) return;
   const filtered = S.mySignals.filter((s) => {
     if (S.officeTab === 'PENDING') return s.status === 'PENDING';
     if (S.officeTab === 'AKTIF') return s.status === 'AKTIF';
