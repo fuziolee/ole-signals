@@ -221,10 +221,9 @@ button:focus-visible, a:focus-visible, summary:focus-visible, select:focus-visib
 .pill svg { width: 12px; height: 12px; vertical-align: -1px; }
 .menurow .marrow { display: inline-flex; align-items: center; }
 .menurow .marrow svg { width: 16px; height: 16px; display: block; }
-.guide-sec .guide-sec-chev svg { width: 16px; height: 16px; display: block; }
 details.more summary span svg { width: 16px; height: 16px; display: block; }
 .date-filter-btn svg { width: 14px; height: 14px; vertical-align: -2px; }
-.locked-body > span svg, .locknote > span svg { width: 18px; height: 18px; flex: none; }
+.locked-body > span svg { width: 18px; height: 18px; flex: none; }
 .verify-ok svg { width: 18px; height: 18px; vertical-align: -3px; }
 .mono { font-family: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace; }
 
@@ -249,15 +248,8 @@ main { flex: 1; min-width: 0; }
 .cols > div > *:last-child { margin-bottom: 0; }
 @media (max-width: 1180px) { .cols { grid-template-columns: minmax(0, 1fr); } }
 @media (max-width: 1180px) { .cols.cols-wallet { grid-template-columns: minmax(0, 1fr); } }
-.app-header {
-  position: sticky; top: 0; z-index: 30;
-  background: var(--header-bg); padding: 14px 0 10px;
-  display: flex; align-items: baseline; gap: 10px;
-  border-bottom: 1px solid var(--line);
-}
 .logo { font-family: "Archivo", "Source Sans 3", system-ui, sans-serif; font-size: 19px; font-weight: 800; letter-spacing: -.02em; }
 .logo em { font-style: normal; color: var(--teal); }
-.tagline { font-size: 12.5px; color: var(--muted); }
 .view { display: none; }
 .view.active { display: block; }
 h1 { font-family: "Archivo", "Source Sans 3", system-ui, sans-serif; font-size: 26px; font-weight: 800; letter-spacing: -.02em; margin: 2px 0 4px; }
@@ -462,22 +454,17 @@ h2, h3 { font-family: "Archivo", "Source Sans 3", system-ui, sans-serif; }
 .pill.red { background: var(--sell-bg); color: var(--sell-text); }
 /* R109: lencana Terverifikasi (segel bergerigi) di sebelah username. */
 .vbadge { display: inline-block; flex: none; width: 1.12em; height: 1.12em; vertical-align: -0.16em; margin-left: .3em; filter: drop-shadow(0 1px 1px rgba(2,132,199,.25)); }
-.sig-trader { font-size: 13px; color: var(--muted); margin-top: 6px; }
 .sig-levels { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-top: 12px; }
 .sig-levels .lv { background: var(--panel-2); border: 1px solid var(--line); border-radius: 7px; padding: 6px 8px; min-width: 0; }
 .sig-levels .lv small { display: block; font-size: 11.5px; color: var(--muted); }
 .sig-levels .lv b { font-family: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 14.5px; }
-.sig-meta { font-size: 12.5px; color: var(--muted); margin-top: 10px; }
 .sig-actions { display: flex; gap: 8px; margin-top: 12px; flex-wrap: wrap; }
-.locked-box { background: var(--panel-2); border-radius: var(--radius-sm); padding: 12px; margin-top: 12px; font-size: 13.5px; color: var(--muted); }
-.locked-box strong { color: var(--ink); }
 
 /* ---- kartu saldo / level ---- */
 .balance-card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); padding: 20px; margin-bottom: 14px; display: flex; flex-direction: column; gap: 12px; }
 .balance-top { display: flex; justify-content: space-between; gap: 10px; align-items: baseline; flex-wrap: wrap; }
 .balance-top .amt { font-size: 36px; font-weight: 800; letter-spacing: -.03em; line-height: 1.15; }
 .cond { background: var(--panel-2); border-radius: var(--radius-sm); padding: 10px 12px; font-size: 13px; }
-.cond .rowline { display: flex; justify-content: space-between; gap: 8px; }
 .cond .progress { margin-top: 8px; }
 .progress .track { height: 8px; border-radius: 3px; background: var(--panel); position: relative; overflow: hidden; }
 .progress .fill { position: absolute; inset: 0 auto 0 0; background: var(--teal); border-radius: 3px; transition: width .6s ease; }
@@ -586,7 +573,6 @@ h2, h3 { font-family: "Archivo", "Source Sans 3", system-ui, sans-serif; }
   max-height: calc(100vh - 96px); overflow-y: auto;
 }
 .sheet h2 { margin: 0 0 4px; font-size: 17px; }
-.sheet .close-x { float: right; }
 
 /* ---- toast ---- */
 #toasts { position: fixed; left: 50%; transform: translateX(-50%); bottom: 84px; z-index: 80; width: min(92vw, 480px); display: flex; flex-direction: column; gap: 8px; }
@@ -616,9 +602,6 @@ h2, h3 { font-family: "Archivo", "Source Sans 3", system-ui, sans-serif; }
 .kv { display: grid; grid-template-columns: auto 1fr; gap: 4px 14px; font-size: 14px; }
 .kv dt { color: var(--muted); }
 .kv dd { margin: 0; }
-.settings-row { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 10px 0; border-bottom: 1px solid var(--line); }
-.settings-row:last-child { border-bottom: 0; }
-.settings-row select { min-width: 130px; border: 1px solid var(--line-2); border-radius: var(--radius-sm); background: var(--panel-2); color: var(--ink); padding: 6px 8px; }
 .guide-list { margin: 0; padding-left: 18px; font-size: 14px; }
 .guide-list li { margin-bottom: 8px; }
 
@@ -674,8 +657,6 @@ h2, h3 { font-family: "Archivo", "Source Sans 3", system-ui, sans-serif; }
 .guide-sec > summary { list-style: none; cursor: pointer; display: flex; align-items: center; justify-content: space-between; gap: 10px; }
 .guide-sec > summary::-webkit-details-marker { display: none; }
 .guide-sec > summary h3 { margin: 0; }
-.guide-sec .guide-sec-chev { color: var(--muted); font-size: 13px; transition: transform .2s ease; flex: none; }
-.guide-sec[open] .guide-sec-chev { transform: rotate(180deg); }
 .guide-sec .more-body { margin-top: 10px; }
 .guide-sec .more-body p { margin: 0 0 10px; font-size: 14px; }
 .guide-sec .more-body p:last-child { margin-bottom: 0; }
@@ -702,7 +683,6 @@ table.lvltable td.lvlcell { font-weight: 700; color: var(--muted); white-space: 
 /* ---- ronde penyelarasan struktur (port prototipe; hanya var yang ada) ---- */
 
 /* Lonceng notifikasi di header */
-.app-header { position: relative; }
 .notif-wrap { margin-left: auto; position: relative; display: flex; align-items: center; }
 /* R38: lonceng kecil — tombol 36px, glyph 17px, badge 18px.
    min-height: 0 melepaskan dari aturan dasar tombol (2.5rem/40px) —
@@ -736,7 +716,6 @@ table.lvltable td.lvlcell { font-weight: 700; color: var(--muted); white-space: 
 .notif-item .nt { font-size: 13.5px; }
 .notif-item .nm { font-size: 12.5px; color: var(--muted); }
 .notif-item .ntime { font-size: 11.5px; color: var(--muted); margin-top: 2px; }
-.notif-foot { font-size: 12px; color: var(--muted); padding: 10px 16px 14px; }
 
 /* Filter feed Beranda */
 .feed-filters { display: flex; gap: 8px; flex-wrap: wrap; margin: 4px 0 14px; align-items: center; }
@@ -764,7 +743,6 @@ table.lvltable td.lvlcell { font-weight: 700; color: var(--muted); white-space: 
   .ticker-track { animation: none; }
 }
 .feed-filters .filter-break { flex-basis: 100%; height: 0; }
-.feed-filters .sep { width: 1px; height: 24px; background: var(--line); margin: 0 2px; }
 /* Grid kotak syarat level (prototipe): 2 kolom; 1 kolom di layar sempit. */
 .conds { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 10px; }
 /* R101-fix6 butir 4: syarat naik/turun di kartu Saldo bertumpuk vertikal
@@ -773,8 +751,6 @@ table.lvltable td.lvlcell { font-weight: 700; color: var(--muted); white-space: 
 .balance-card .conds { grid-template-columns: 1fr; }
 .cond-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; font-size: 12px; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; flex-wrap: wrap; }
 .cond .cval { font-size: 12.5px; color: var(--muted); margin-top: 6px; }
-/* Catatan floating di bawah grid statistik Jurnal. */
-.journal-note { color: var(--muted); font-size: 13.5px; margin: 10px 0; }
 .fchip {
   appearance: none; border: 1px solid var(--line); background: var(--panel);
   color: var(--ink); border-radius: 8px; padding: 7px 13px;
@@ -791,12 +767,9 @@ table.lvltable td.lvlcell { font-weight: 700; color: var(--muted); white-space: 
 .sig-top { display: flex; gap: 9px; align-items: center; margin-top: 8px; }
 .sig-top .who { min-width: 0; }
 .sig-top .who .nm { font-size: 13.5px; font-weight: 700; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.sig-top .who .mt { font-size: 12px; color: var(--muted); }
 .sig-facts { display: flex; gap: 6px 14px; flex-wrap: wrap; font-size: 12.5px; color: var(--muted); margin-top: 10px; }
 .sig-pills { display: flex; gap: 6px; flex-wrap: wrap; margin-top: 12px; }
 .sig-facts b { color: var(--ink); font-weight: 700; }
-.sig-prog { margin-top: 12px; }
-.sig-prog .ends { display: flex; justify-content: space-between; font-size: 11.5px; color: var(--muted); margin-top: 4px; }
 .pips-pos { color: var(--buy); }
 .pips-neg { color: var(--sell-text); }
 .note { font-size: 12.5px; color: var(--muted); margin: 6px 0 0; }
@@ -930,16 +903,10 @@ table.board td.num, table.board th.num { text-align: right; }
 #search-controls { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px; margin-bottom: 18px; }
 .search-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin: 4px 0 12px; }
 .search-grid .field { margin-bottom: 0; }
-/* Ronde 15 (#2): checkbox "Diikuti saja" di grid filter Cari. */
-.search-grid .field-check { display: flex; align-items: flex-end; padding-bottom: 2px; }
-.search-grid .field-check .chk { display: flex; align-items: center; gap: 8px; font-weight: 600; font-size: 14px; cursor: pointer; min-height: 2.5rem; }
-.search-grid .field-check input[type="checkbox"] { width: 20px; height: 20px; accent-color: var(--teal); cursor: pointer; flex: none; }
 .search-actions { display: flex; gap: 8px; margin: 4px 0 0; flex-wrap: wrap; }
 .search-actions .btn.primary { width: auto; min-width: 140px; }
 
 /* Kartu bagikan (detail sinyal) */
-.share-card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-sm); padding: 12px; margin-top: 14px; }
-.share-card h3 { font-size: 14px; margin: 0 0 8px; }
 .share-id { font-family: "IBM Plex Mono", ui-monospace, monospace; font-size: 13px; font-weight: 700; }
 
 /* Segmented control (Tampilan / Bahasa) */
@@ -950,28 +917,17 @@ table.board td.num, table.board th.num { text-align: right; }
   font-weight: 600; font-size: 13.5px; cursor: pointer; min-height: 32px;
 }
 .seg button[aria-pressed="true"] { background: var(--teal); color: var(--teal-ink); border-color: var(--teal); }
-.settings-row input[type="checkbox"] { width: 20px; height: 20px; accent-color: var(--teal); cursor: pointer; }
 /* R58: tombol Selesai/Batal hapus & stage foto dibuat ringkas (.btn.compact, 38px)
    dan berdampingan, dulu .btn.primary 48px selebar penuh (keluhan user 27 Nov).
    Note menempati baris sendiri supaya teks panjang tidak menghimpit tombol. */
 .avatar-edit { margin-top: 8px; display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 .avatar-edit .note { flex: 1 1 100%; }
-.faq-item { margin-bottom: 12px; }
-.faq-item b { display: block; font-size: 14.5px; margin-bottom: 2px; }
-.faq-item span { color: var(--muted); font-size: 13.5px; }
-
-/* Bilah progres sinyal AKTIF: track harus terlihat meski fill 0% (tanpa harga live). */
-.sig-prog .progress .track { background: var(--panel-2); border: 1px solid var(--line); }
 
 /* Petunjuk scroll tabel statistik (board-wrap): bayangan tepi kanan hanya bila tabel lebih lebar dari wadah. */
 .board-wrap.scrollable {
   -webkit-mask-image: linear-gradient(90deg, #000 0, #000 calc(100% - 28px), transparent 100%);
   mask-image: linear-gradient(90deg, #000 0, #000 calc(100% - 28px), transparent 100%);
 }
-
-/* Daftar aturan Peringkat (seperti prototipe): tiga butir di bawah pengantar. */
-.board-rules { margin: 10px 0 0; padding-left: 20px; font-size: 13.5px; color: var(--muted); }
-.board-rules li { margin: 4px 0; }
 
 /* ---- ronde 2: penyelarasan struktur (port prototipe; :root tidak diubah) ---- */
 
@@ -981,16 +937,6 @@ table.board td.num, table.board th.num { text-align: right; }
 /* Strip pink peringatan risiko (profil trader, form posting, detail sinyal) */
 .risk-note { display: flex; gap: 8px; align-items: flex-start; font-size: 12.5px; line-height: 1.5; color: var(--ink); background: var(--sell-bg); border-radius: var(--radius-sm); padding: 9px 12px; margin-top: 10px; }
 .risk-note b { color: var(--sell-text); }
-
-/* Kotak kuning kunci PENDING di form posting */
-.locknote { display: flex; gap: 8px; align-items: flex-start; background: var(--gold-bg); color: var(--ink); border-radius: var(--radius-sm); padding: 10px 12px; font-size: 13.5px; margin: 12px 0; }
-.locknote .mini-list { margin: 6px 0 0; padding-left: 18px; }
-.locknote .mini-list li { margin: 2px 0; }
-.locknote .guidelink { color: var(--ink); text-decoration: underline; text-underline-offset: 3px; margin-top: 2px; padding: 0; }
-
-/* Kotak hitung risiko di bawah form posting */
-.calc { background: var(--panel-2); border-radius: var(--radius-sm); padding: 10px 12px; font-size: 13px; margin: 12px 0; display: flex; flex-wrap: wrap; gap: 4px 12px; align-items: baseline; }
-.calc .sep { color: var(--muted); }
 
 /* Kartu trader di Cari — R39 (aturan kolom global): 2 kolom di web
    (≥900px), 1 kolom di HP. (R23 dulu 1 kolom atas perintah user
@@ -1079,7 +1025,6 @@ table.board td.num, table.board th.num { text-align: right; }
 .sig-result span { font-size: 13px; font-weight: 600; }
 .sig-result.win { color: var(--buy); }
 .sig-result.loss { color: var(--sell-text); }
-.pend-note { margin-top: 12px; font-size: 13px; color: var(--muted); }
 
 /* Grid kotak detail sinyal (2 kolom) */
 .detail-rows { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-top: 12px; }
@@ -1115,8 +1060,6 @@ table.board td.num, table.board th.num { text-align: right; }
 .profile-head .followers { font-size: 13px; color: var(--muted); margin-top: 6px; }
 .profile-head .profile-id { flex: 1; min-width: 0; }
 .profile-name { font-size: 20px; font-weight: 800; }
-.prof-info { display: flex; gap: 4px 20px; flex-wrap: wrap; font-size: 13.5px; color: var(--muted); margin: 0 0 12px; }
-.prof-info b { color: var(--ink); }
 
 /* Pengantar Peringkat (lebar seperti prototipe) */
 .board-intro { margin: 18px 0 12px; }
@@ -1126,28 +1069,17 @@ table.board td.num, table.board th.num { text-align: right; }
 .hist-row .hist-detail { flex-basis: 100%; font-size: 12px; color: var(--muted); line-height: 1.5; }
 .hist-row .hist-detail b { color: var(--ink); font-weight: 600; }
 
-/* Detail akun: label di atas nilai */
-.kv-rows .kv-row { padding: 10px 0; border-bottom: 1px solid var(--line); }
-.kv-rows .kv-row:last-child { border-bottom: 0; }
-.kv-rows .k { font-size: 13px; font-weight: 700; }
-.kv-rows .v { font-size: 13.5px; color: var(--muted); margin-top: 1px; }
-.detail-menu { border-top: 1px solid var(--line); margin-top: 6px; }
-
 /* Tombol Cari (bar teal full-width) + Reset */
 .search-actions .btn-go { flex: 1 1 220px; justify-content: center; min-height: 48px; font-size: 15.5px; }
 .search-actions .btn-reset { justify-content: center; min-height: 48px; }
 
 /* Filter tanggal (Riwayat): tombol + popup preset + rentang */
 .df-wrap { position: relative; }
-.df-label { font-size: 12.5px; color: var(--muted); }
 .date-filter-btn { appearance: none; border: 1px solid var(--line); background: var(--panel); color: var(--ink); border-radius: 8px; padding: 7px 14px; font-weight: 600; font-size: 13.5px; cursor: pointer; min-height: 36px; }
 .df-popup { position: absolute; left: 0; top: calc(100% + 6px); z-index: 50; background: var(--panel); border: 1px solid var(--line-2); border-radius: var(--radius); box-shadow: var(--shadow); padding: 12px; width: min(92vw, 340px); }
 .df-presets { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
 .df-preset { appearance: none; border: 1px solid var(--line); background: var(--panel); color: var(--ink); border-radius: 8px; padding: 6px 12px; font-weight: 600; font-size: 12.5px; cursor: pointer; min-height: 34px; }
 .df-preset.on { background: var(--teal); color: var(--teal-ink); border-color: var(--teal); }
-.df-dates { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 10px; }
-.df-dates label { display: block; font-size: 12px; font-weight: 600; color: var(--muted); margin-bottom: 4px; }
-.df-dates input { width: 100%; border: 1px solid var(--line-2); border-radius: var(--radius-sm); background: var(--panel-2); color: var(--ink); padding: 8px 10px; font-size: 13px; }
 .df-foot { display: flex; gap: 8px; }
 .df-foot .btn { flex: 1; justify-content: center; min-height: 36px; }
 
@@ -1171,7 +1103,7 @@ table.board td.num, table.board th.num { text-align: right; }
 .setrow .grow { flex: 1; min-width: 0; }
 .setrow .t { display: block; font-weight: 600; font-size: 14.5px; }
 .setrow .d { display: block; font-size: 12.5px; color: var(--muted); margin-top: 1px; }
-.settings-row input[type="checkbox"], .setrow input[type="checkbox"] { width: 20px; height: 20px; accent-color: var(--teal); cursor: pointer; flex: none; }
+.setrow input[type="checkbox"] { width: 20px; height: 20px; accent-color: var(--teal); cursor: pointer; flex: none; }
 .setrow input[type="checkbox"]:disabled { cursor: default; opacity: .5; }
 /* FAQ / aturan draf yang bisa dibuka-tutup (Bantuan) */
 details.more { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); padding: 12px 14px; margin-bottom: 8px; }
@@ -1230,7 +1162,6 @@ details.more .more-body p { margin: 8px 0 0; color: var(--muted); font-size: 13.
 .df-cal-head { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 6px; }
 .df-cal-head h4 { margin: 0; font-size: 14px; }
 .df-grid { display: grid; grid-template-columns: repeat(7, 1fr); gap: 2px; }
-.df-dow { font-size: 11px; font-weight: 700; color: var(--muted); text-align: center; padding: 4px 0; }
 .df-day { appearance: none; border: 0; background: none; color: var(--ink); border-radius: 8px; padding: 6px 0; font-size: 13px; cursor: pointer; min-height: 32px; }
 .df-day:hover { background: var(--panel-2); }
 .df-day.today { font-weight: 800; color: var(--teal); }
@@ -1244,7 +1175,6 @@ details.more .more-body p { margin: 8px 0 0; color: var(--muted); font-size: 13.
 .boot-box { text-align: center; max-width: 360px; }
 .boot-box .logo { font-size: 24px; font-weight: 800; }
 .boot-box .logo em { font-style: normal; color: var(--teal); }
-.boot-msg { color: var(--muted); margin: 10px 0; }
 .boot-err { color: var(--sell-text); font-size: 14px; margin: 10px 0; }
 /* --- Ronde 91: animasi login V2 (spinner + fade) + memuat halaman V2 (skeleton).
    Ikuti preview pratinjau-animasi-login-dan-memuat V2 (durasi dan gerakan sama). --- */
@@ -1272,7 +1202,6 @@ details.more .more-body p { margin: 8px 0 0; color: var(--muted); font-size: 13.
 .skel-circle { width: 40px; height: 40px; border-radius: 50%; flex: none; }
 .skel-line.w80 { width: 80%; }
 .skel-line.w45 { width: 45%; }
-.skel-line.w25 { width: 25%; }
 .skel-tcard, .skel-board { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); margin-bottom: 0; }
 .skel-tcard { padding: 18px; }
 .skel-board { padding: 20px; }
@@ -1298,7 +1227,6 @@ details.more .more-body p { margin: 8px 0 0; color: var(--muted); font-size: 13.
 .board-pager .pinfo { font-size: 13px; color: var(--muted); width: 100%; text-align: center; }
 .board-pager .btn.cur { background: var(--teal); color: var(--teal-ink); border-color: var(--teal); }
 /* D06: editor foto (draft hapus) */
-.avatar-draft-note { font-size: 12.5px; color: var(--gold); margin: 8px 0 0; }
 .trashbtn { color: var(--sell-text); }
 
 /* ============================================================
@@ -1429,7 +1357,6 @@ details.more .more-body p { margin: 8px 0 0; color: var(--muted); font-size: 13.
    teks patah ("14 jam / lalu"). Waktu + nama dipotong elipsis, bukan patah. */
 .sig-top { flex-wrap: wrap; }
 .sig-top .who { min-width: 0; }
-.sig-top .who .mt { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .sig-top .who button.name { display: block; max-width: 100%; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 /* Ronde 90 butir 2: tombol nama setinggi teks (min-height 0), bukan 40px
    dari aturan global button 2.5rem (baris 209). Tanpa ini .who setinggi
