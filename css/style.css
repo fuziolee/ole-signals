@@ -460,6 +460,8 @@ h2, h3 { font-family: "Archivo", "Source Sans 3", system-ui, sans-serif; }
 .pill.gold { background: var(--gold-bg); color: var(--gold); }
 .pill.green { background: var(--buy-bg); color: var(--buy); }
 .pill.red { background: var(--sell-bg); color: var(--sell-text); }
+/* R109: lencana Terverifikasi (segel bergerigi) di sebelah username. */
+.vbadge { display: inline-block; flex: none; width: 1.12em; height: 1.12em; vertical-align: -0.16em; margin-left: .3em; filter: drop-shadow(0 1px 1px rgba(2,132,199,.25)); }
 .sig-trader { font-size: 13px; color: var(--muted); margin-top: 6px; }
 .sig-levels { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; margin-top: 12px; }
 .sig-levels .lv { background: var(--panel-2); border: 1px solid var(--line); border-radius: 7px; padding: 6px 8px; min-width: 0; }
