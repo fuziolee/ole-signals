@@ -681,6 +681,13 @@ function isDemo(traderId) {
 function demoBadge(traderId) {
   return isDemo(traderId) ? ` <span class="pill demo">${esc(t('demoBadge'))}</span>` : '';
 }
+// R109: lencana Terverifikasi = segel bergerigi sky di sebelah username,
+// tanpa teks. Satu-satunya sumber kebenaran bentuk lencana (dipakai semua
+// permukaan); path segel disalin dari preview (12 tonjolan, pusat 12,12).
+function verifiedBadge(level) {
+  if (level < PAY_GATE_LEVEL) return '';
+  return `<svg class="vbadge" role="img" aria-label="Terverifikasi" viewBox="0 0 24 24"><path d="M21.70 12.00 Q22.72 14.87 20.40 16.85 Q19.85 19.85 16.85 20.40 Q14.87 22.72 12.00 21.70 Q9.13 22.72 7.15 20.40 Q4.15 19.85 3.60 16.85 Q1.28 14.87 2.30 12.00 Q1.28 9.13 3.60 7.15 Q4.15 4.15 7.15 3.60 Q9.13 1.28 12.00 2.30 Q14.87 1.28 16.85 3.60 Q19.85 4.15 20.40 7.15 Q22.72 9.13 21.70 12.00 Z" fill="#38BDF8"/><path d="M8.4 12.3 L10.9 14.8 L15.8 9.6" fill="none" stroke="#fff" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+}
 
 // ------------------------------------------------------------- statistik ---
 // Cache sinyal ringan untuk semua perhitungan statistik client-side.
@@ -2252,8 +2259,6 @@ function signalCardHtml(sig) {
   const tr = traderOf(sig);
   const name = traderHandle(tr); // publik: hanya @username (ronde 5)
   const level = levelOfSignal(sig);
-  const verified = level >= PAY_GATE_LEVEL
-    ? ` <span class="pill gold">${ICONS.check} ${esc(t('verified'))}</span>` : '';
   const mine = S.user && sig.trader_id === S.user.id;
   const locked = isLockedOrHidden(sig);
   const d = decimalsForPair(sig.pair, registryRow(sig.pair));
@@ -2273,7 +2278,7 @@ function signalCardHtml(sig) {
   // tombol Langganan/Ikuti.
   if (locked) {
     return `<article class="sig ${dirCls}" data-sig="${esc(sig.id)}">
-    <div class="sig-top"><button class="avatar-btn" data-profile="${esc(sig.trader_id)}" aria-label="${esc(name)}">${avatarImg(name, sig.trader_id, tr.trader_avatar_url, 'avatar-sm')}</button><div class="who"><button class="name" data-profile="${esc(sig.trader_id)}">${esc(name)}${demoBadge(sig.trader_id)}</button><div class="who-lvl"><span class="lvlbadge">${esc(levelName(level, getLang()))}</span></div></div><div class="right">${verified} ${subBadgeHtml(sig.trader_id)}<span class="pill">${ICONS.lock} ${esc(t('locked'))}</span></div></div>
+    <div class="sig-top"><button class="avatar-btn" data-profile="${esc(sig.trader_id)}" aria-label="${esc(name)}">${avatarImg(name, sig.trader_id, tr.trader_avatar_url, 'avatar-sm')}</button><div class="who"><button class="name" data-profile="${esc(sig.trader_id)}">${esc(name)}${verifiedBadge(level)}${demoBadge(sig.trader_id)}</button><div class="who-lvl"><span class="lvlbadge">${esc(levelName(level, getLang()))}</span></div></div><div class="right">${subBadgeHtml(sig.trader_id)}<span class="pill">${ICONS.lock} ${esc(t('locked'))}</span></div></div>
     <div class="locked-body"><span aria-hidden="true">${ICONS.lock}</span><div><div class="lt">${esc(t('lockedTitle'))}</div><div class="ld">${esc(lockedDescFor(sig.trader_id))}</div></div></div>
     ${dupHtml}
     <div class="sig-foot"><span class="facts">${esc(t('lockedTitle'))}</span>${subscribeBtnHtml(sig.trader_id)}${followBtnHtml(sig.trader_id)}</div>
@@ -2333,7 +2338,7 @@ function signalCardHtml(sig) {
   const editedBadge = (sig.version && Number(sig.version) > 1)
     ? ` <span class="pill edited">${esc(t('editedBadge'))}</span>` : '';
   return `<article class="sig ${dirCls}" data-sig="${esc(sig.id)}" tabindex="0" role="button">
-    <div class="sig-top"><button class="avatar-btn" data-profile="${esc(sig.trader_id)}" aria-label="${esc(name)}">${avatarImg(name, sig.trader_id, tr.trader_avatar_url, 'avatar-sm')}</button><div class="who"><button class="name" data-profile="${esc(sig.trader_id)}">${esc(name)}${demoBadge(sig.trader_id)}</button><div class="who-lvl"><span class="lvlbadge">${esc(levelName(level, getLang()))}</span></div></div><div class="right">${verified} ${subBadgeHtml(sig.trader_id)}</div></div>
+    <div class="sig-top"><button class="avatar-btn" data-profile="${esc(sig.trader_id)}" aria-label="${esc(name)}">${avatarImg(name, sig.trader_id, tr.trader_avatar_url, 'avatar-sm')}</button><div class="who"><button class="name" data-profile="${esc(sig.trader_id)}">${esc(name)}${verifiedBadge(level)}${demoBadge(sig.trader_id)}</button><div class="who-lvl"><span class="lvlbadge">${esc(levelName(level, getLang()))}</span></div></div><div class="right">${subBadgeHtml(sig.trader_id)}</div></div>
     ${dupHtml}
     <div class="sig-head">
       <span class="sig-pair sig-pair-lg">${pairHtml(sig.pair)}</span>
@@ -3818,8 +3823,6 @@ async function openSignalDetail(id) {
   const tr = traderOf(sig);
   const name = traderHandle(tr); // publik: hanya @username (ronde 5)
   const level = levelOfSignal(sig);
-  const verified = level >= PAY_GATE_LEVEL
-    ? ` <span class="pill gold">${ICONS.check} ${esc(t('verified'))}</span>` : '';
   const mine = S.user && sig.trader_id === S.user.id;
   const locked = isLockedOrHidden(sig) || isHistoryLockedForMe(sig); // Ronde 84: baris riwayat terkunci juga membuka overlay terkunci
   const d = decimalsForPair(sig.pair, registryRow(sig.pair));
@@ -3838,7 +3841,7 @@ async function openSignalDetail(id) {
   // judul terkunci + tombol Langganan (prototipe: subscribe + Tutup).
   if (locked) {
     openOverlay(`
-    <div class="sig-top"><button class="avatar-btn" data-profile="${esc(sig.trader_id)}" aria-label="${esc(name)}">${avatarImg(name, sig.trader_id, tr.trader_avatar_url, 'avatar-sm')}</button><div class="who"><button class="name" data-profile="${esc(sig.trader_id)}">${esc(name)}${demoBadge(sig.trader_id)}</button><div class="who-lvl"><span class="pill">${esc(levelName(level, getLang()))}</span></div></div><span class="spacer"></span>${verified}<span class="pill">${ICONS.lock} ${esc(t('locked'))}</span></div>
+    <div class="sig-top"><button class="avatar-btn" data-profile="${esc(sig.trader_id)}" aria-label="${esc(name)}">${avatarImg(name, sig.trader_id, tr.trader_avatar_url, 'avatar-sm')}</button><div class="who"><button class="name" data-profile="${esc(sig.trader_id)}">${esc(name)}${verifiedBadge(level)}${demoBadge(sig.trader_id)}</button><div class="who-lvl"><span class="pill">${esc(levelName(level, getLang()))}</span></div></div><span class="spacer"></span><span class="pill">${ICONS.lock} ${esc(t('locked'))}</span></div>
     <div class="locked-body" style="margin-top:14px;"><span aria-hidden="true">${ICONS.lock}</span><div><div class="lt">${esc(t('lockedTitle'))}</div><div class="ld">${esc(lockedDescFor(sig.trader_id))}</div></div></div>
     ${dupHtml}
     <div class="detail-actions">${subscribeBtnHtml(sig.trader_id)}<button class="btn" id="ov-close2" type="button">${esc(t('close'))}</button></div>`);
@@ -3944,7 +3947,7 @@ async function openSignalDetail(id) {
   actions.push(`<button class="btn" id="ov-trader" type="button">${esc(t('sigViewTrader'))}</button>`);
   actions.push(`<button class="btn" id="ov-close2" type="button">${esc(t('close'))}</button>`);
   openOverlay(`
-    <div class="sig-top"><button class="avatar-btn" data-profile="${esc(sig.trader_id)}" aria-label="${esc(name)}">${avatarImg(name, sig.trader_id, tr.trader_avatar_url, 'avatar-sm')}</button><div class="who"><button class="name" data-profile="${esc(sig.trader_id)}">${esc(name)}${demoBadge(sig.trader_id)}</button><div class="who-lvl"><span class="pill">${esc(levelName(level, getLang()))}</span></div></div><span class="spacer"></span>${verified}${statusPill(sig.status)}${editedBadge}</div>
+    <div class="sig-top"><button class="avatar-btn" data-profile="${esc(sig.trader_id)}" aria-label="${esc(name)}">${avatarImg(name, sig.trader_id, tr.trader_avatar_url, 'avatar-sm')}</button><div class="who"><button class="name" data-profile="${esc(sig.trader_id)}">${esc(name)}${verifiedBadge(level)}${demoBadge(sig.trader_id)}</button><div class="who-lvl"><span class="pill">${esc(levelName(level, getLang()))}</span></div></div><span class="spacer"></span>${statusPill(sig.status)}${editedBadge}</div>
     ${dupHtml}
     <div class="sig-main"><span class="sig-pair sig-pair-lg">${pairHtml(sig.pair)}</span><span class="dir ${dirCls}">${esc(sig.direction)}</span><span class="spacer"></span>${lockNote ? `<span class="det-lock-note">${lockNote}</span>` : ''}</div>
     ${rowsHtml}
@@ -4753,7 +4756,6 @@ async function renderHome(force = false) {
 function traderCardHtml(tr, rank, badge) {
   const p = progressOf(tr);
   const level = p ? Number(p.level) || 1 : 1;
-  const verified = level >= PAY_GATE_LEVEL ? ` <span class="pill gold">${ICONS.check} ${esc(t('verified'))}</span>` : '';
   const st = statsForTrader(tr.profile_id);
   const ddUsd = (st.drawdown && st.drawdown.usd) || 0; // R16: Max DD kartu Cari
   const price = tr.subscription_price_usd;
@@ -4776,7 +4778,7 @@ function traderCardHtml(tr, rank, badge) {
       <span class="rank-num${rank <= 3 ? ' top' : ''}">${rank}</span>
       ${avatarImg(handle, tr.profile_id, tr.trader_avatar_url, 'avatar')}
       <div style="min-width:0; flex:1;">
-        <div class="n">${esc(handle)}${verified}${demoBadge(tr.profile_id)}</div>
+        <div class="n">${esc(handle)}${verifiedBadge(level)}${demoBadge(tr.profile_id)}</div>
       </div>
       <span class="lvlbadge">Level ${level} · ${esc(levelName(level, getLang()))}</span>
     </div>
@@ -5087,7 +5089,6 @@ function boardCardHtml(row, rank) {
   const st = row.stats;
   const p = progressOf(tr);
   const level = p ? Number(p.level) || 1 : 1;
-  const verified = level >= PAY_GATE_LEVEL ? ` <span class="pill gold">${ICONS.check} ${esc(t('verified'))}</span>` : '';
   const name = traderHandle(tr); // publik: hanya @username (ronde 5)
   // R34 (audit B-1/S-3): pola "—" Ronde 26 — trader tanpa trade tertutup
   // tidak menampilkan "$0.00" hijau / "0R" mentah (Max DD, PF, RF sudah
@@ -5098,7 +5099,7 @@ function boardCardHtml(row, rank) {
       <span class="board-rank${rank <= 3 ? ' top' : ''}">${rank}</span>
       <button class="avatar-btn" data-profile="${esc(tr.profile_id)}" aria-label="${esc(name)}">${avatarImg(name, tr.profile_id, tr.trader_avatar_url, 'avatar-md')}</button>
       <div style="min-width:0; flex:1;">
-        <div style="font-weight:800; font-size:15.5px;">${esc(name)}${verified}${demoBadge(tr.profile_id)}</div>
+        <div style="font-weight:800; font-size:15.5px;">${esc(name)}${verifiedBadge(level)}${demoBadge(tr.profile_id)}</div>
       </div>
       <span class="lvlbadge">Level ${level} · ${esc(levelName(level, getLang()))}</span>
       ${followBtnHtml(tr.profile_id)}
@@ -5224,7 +5225,6 @@ async function renderTraderProfile() {
   });
   const p = progressOf(tr);
   const level = p ? Number(p.level) || 1 : 1;
-  const verified = level >= PAY_GATE_LEVEL ? ` <span class="pill gold">${ICONS.check} ${esc(t('verified'))}</span>` : '';
   const name = traderHandle(tr); // publik: hanya @username (ronde 5)
   const mine = S.user && traderId === S.user.id;
   box.innerHTML = `
@@ -5232,7 +5232,7 @@ async function renderTraderProfile() {
     <div class="profile-head">
       ${avatarImg(name, traderId, tr.trader_avatar_url, 'avatar-lg')}
       <div style="min-width:0; flex:1;">
-        <h2>${esc(name)}${verified}${demoBadge(traderId)}</h2>
+        <h2>${esc(name)}${verifiedBadge(level)}${demoBadge(traderId)}</h2>
         <div class="sub">Level ${level} · ${esc(levelName(level, getLang()))}</div>
       </div>
       <div class="followbox">${followBtnHtml(traderId)}${subscribeBtnHtml(traderId)}<button class="iconbtn" id="tp-share" type="button" aria-label="${esc(t('shareTrader'))}">${ICONS.share}</button><div class="followers" id="tp-followers">—</div></div>
@@ -5449,7 +5449,6 @@ function balanceCardHtmlFor(trader, opts) {
     </div>
     <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
       <span class="pill gold">Level ${level} · ${esc(levelName(level, getLang()))}</span>
-      ${level >= PAY_GATE_LEVEL ? `<span class="pill gold">${ICONS.check} ${esc(t('verified'))}</span>` : ''}
       <span style="font-size:13px;color:var(--muted);">${level > 1 ? t('lvlProgress', { up: upCount, down: downCount }) : t('lvlProgressUp', { up: upCount })}</span>
     </div>
     <div>
@@ -6262,7 +6261,6 @@ function traderIdentityCardHtml() {
   const tr = S.trader;
   const p = progressOf(tr);
   const level = p ? Number(p.level) || 1 : 1;
-  const verified = level >= PAY_GATE_LEVEL ? ` <span class="pill gold">${ICONS.check} ${esc(t('verified'))}</span>` : '';
   const username = tr.username ? '@' + tr.username : '—';
   const price = tr.subscription_price_usd;
   const subLabel = price !== null && price !== undefined && Number(price) > 0
@@ -6274,7 +6272,7 @@ function traderIdentityCardHtml() {
     <div class="board-top">
       ${avatarImg(username, tr.profile_id, avUrl, 'avatar-md')}
       <div style="min-width:0; flex:1;">
-        <div style="font-weight:800; font-size:16px;">${esc(username)}${verified}${demoBadge(tr.profile_id)}</div>
+        <div style="font-weight:800; font-size:16px;">${esc(username)}${verifiedBadge(level)}${demoBadge(tr.profile_id)}</div>
         <div style="font-size:13px; color:var(--muted);">Level ${level} · ${esc(levelName(level, getLang()))} · ${subLabel}</div>
       </div>
       <button class="iconbtn" id="trader-share-btn" type="button" aria-label="${esc(t('shareTrader'))}">${ICONS.share}</button>
