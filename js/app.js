@@ -157,6 +157,11 @@ const S = {
 // ---------------------------------------------------------------- util ---
 const $ = (sel, root = document) => root.querySelector(sel);
 const $$ = (sel, root = document) => [...root.querySelectorAll(sel)];
+// R110: Enter pada kartu/baris yang bisa diklik = klik (satu sumber
+// untuk notifikasi, kartu sinyal, dan kartu trader).
+function onEnterKey(el, fn) {
+  el.addEventListener('keydown', (e) => { if (e.key === 'Enter') fn(); });
+}
 
 export function esc(s) {
   return String(s ?? '').replace(/[&<>"']/g, (c) => ({
@@ -409,9 +414,13 @@ function traderHandle(tr) {
   if (un) return '@' + un;
   return tr?.trader_display_name || t('noName');
 }
-function levelOfSignal(sig) {
-  const p = progressOf(traderOf(sig));
+// R110: level dari baris progress (satu sumber; dulu idiom yang sama
+// ditempel di 10 tempat + levelOfSignal).
+function levelOfProgress(p) {
   return p ? Number(p.level) || 1 : 1;
+}
+function levelOfSignal(sig) {
+  return levelOfProgress(progressOf(traderOf(sig)));
 }
 // Harga langganan trader (USD; null/0 = gratis). Diambil dari daftar
 // trader yang dimuat (bukan embed sinyal — embed tidak membawa harga).
@@ -688,6 +697,16 @@ function verifiedBadge(level) {
   if (level < PAY_GATE_LEVEL) return '';
   return `<svg class="vbadge" role="img" aria-label="Terverifikasi" viewBox="0 0 24 24"><path d="M21.70 12.00 Q22.72 14.87 20.40 16.85 Q19.85 19.85 16.85 20.40 Q14.87 22.72 12.00 21.70 Q9.13 22.72 7.15 20.40 Q4.15 19.85 3.60 16.85 Q1.28 14.87 2.30 12.00 Q1.28 9.13 3.60 7.15 Q4.15 4.15 7.15 3.60 Q9.13 1.28 12.00 2.30 Q14.87 1.28 16.85 3.60 Q19.85 4.15 20.40 7.15 Q22.72 9.13 21.70 12.00 Z" fill="#38BDF8"/><path d="M8.4 12.3 L10.9 14.8 L15.8 9.6" fill="none" stroke="#fff" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
 }
+// R110: satu sumber label duplikat "Mirip sinyal @username" (dulu
+// ditempel mentah di kartu, overlay detail, jurnal, dan /v/).
+// Ronde 96: pakai duplicate_of_username dari view bila ada (asli bisa
+// tidak ada di cache lokal); fallback lookup lama bila kolom kosong.
+function dupFlagHtml(sig) {
+  if (!sig.duplicate_flagged || !sig.duplicate_of) return '';
+  const orig = findSignal(sig.duplicate_of);
+  const origName = sig.duplicate_of_username ? '@' + sig.duplicate_of_username : (orig ? traderHandle(traderOf(orig)) : '');
+  return `<div class="dup-flag">${esc(t('dupFlag', { name: origName }))}</div>`;
+}
 
 // ------------------------------------------------------------- statistik ---
 // Cache sinyal ringan untuk semua perhitungan statistik client-side.
@@ -836,7 +855,7 @@ function bindNotifItems(container) {
       if (el.dataset.sig) openSignalDetail(el.dataset.sig);
     };
     el.addEventListener('click', open);
-    el.addEventListener('keydown', (e) => { if (e.key === 'Enter') open(); });
+    onEnterKey(el, open);
   });
 }
 function renderNotifPanel() {
@@ -957,6 +976,16 @@ function authErrorMessage(err) {
   if (/password.*(6|short|weak)|weak/i.test(m)) return t('authErrWeak');
   if (/failed to fetch|network/i.test(m)) return t('errNetwork');
   return t('authErrGeneric');
+}
+// R110: pesan galat jaringan di kotak error form (satu sumber; dulu
+// ditempel mentah di 4 catch).
+function showNetErr(errBox) {
+  errBox.textContent = t('errNetwork');
+}
+// R110: keadaan kosong galat jaringan untuk daftar (satu sumber;
+// dulu ditempel mentah di 9 tempat).
+function emptyNetErrHtml() {
+  return `<div class="empty"><strong>${esc(t('errNetwork'))}</strong></div>`;
 }
 
 // -------------------------------------------------------------- overlay ---
@@ -1759,7 +1788,7 @@ $('#sent-resend').addEventListener('click', async () => {
     const m = String(err?.message || '');
     if (/failed to fetch|network/i.test(m)) {
       const errBox = $('#auth-error');
-      errBox.textContent = t('errNetwork');
+      showNetErr(errBox);
       errBox.hidden = false;
       refreshResendLock();
     } else {
@@ -1808,7 +1837,7 @@ $('#forgot-form').addEventListener('submit', async (e) => {
     // menampilkan pesan yang sama, kecuali jaringan mati, yang harus jujur.
     const m = String(err?.message || '');
     if (/failed to fetch|network/i.test(m)) {
-      errBox.textContent = t('errNetwork');
+      showNetErr(errBox);
       errBox.hidden = false;
     } else {
       recordResend(email);
@@ -2265,14 +2294,7 @@ function signalCardHtml(sig) {
   const dirCls = sig.direction === 'BUY' ? 'buy' : 'sell';
   // D10: flag duplikat — dihitung sebelum cabang terkunci supaya tampil
   // juga di kartu terkunci (tidak membocorkan pair/arah).
-  let dupHtml = '';
-  if (sig.duplicate_flagged && sig.duplicate_of) {
-    // Ronde 96: pakai duplicate_of_username dari view bila ada (asli bisa
-    // tidak ada di cache lokal); fallback lookup lama bila kolom kosong.
-    const orig = findSignal(sig.duplicate_of);
-    const origName = sig.duplicate_of_username ? '@' + sig.duplicate_of_username : (orig ? traderHandle(traderOf(orig)) : '');
-    dupHtml = `<div class="dup-flag">${esc(t('dupFlag', { name: origName }))}</div>`;
-  }
+  const dupHtml = dupFlagHtml(sig);
   // D02: kartu terkunci prototipe (lockedCardHTML) — pair, arah, entry,
   // SL, TP, hasil disembunyikan total; hanya nama/meta + judul terkunci +
   // tombol Langganan/Ikuti.
@@ -2288,7 +2310,7 @@ function signalCardHtml(sig) {
   {
     // R54: sel ke-4 DIHAPUS dari kartu (dulu: Harga sekarang untuk sinyal
     // terbuka, Harga keluar untuk WIN/LOSS). Keduanya duplikat: harga
-    // sekarang sudah tampil di baris status kartu (pendDist / floating)
+    // sekarang sudah tampil di baris status kartu (jarak entry / floating)
     // + Detail + ticker; harga keluar tetap di Detail. Tersisa 3 sel.
     levelsHtml = `<div class="sig-levels">
       <div class="lv"><small>${esc(t('entry'))}</small><b class="mono">${fmtNum(sig.entry, d)}</b></div>
@@ -2367,7 +2389,7 @@ function bindSignalCards(root) {
       if (e.target.closest('[data-act]')) return;
       open();
     });
-    el.addEventListener('keydown', (e) => { if (e.key === 'Enter') open(); });
+    onEnterKey(el, open);
   });
   $$('[data-act]', root).forEach((btn) => {
     btn.addEventListener('click', async (e) => {
@@ -3075,7 +3097,7 @@ function shareCardText(sig) {
 function traderShareText(tr) {
   const st = statsForTrader(tr.profile_id);
   const p = progressOf(tr);
-  const level = p ? Number(p.level) || 1 : 1;
+  const level = levelOfProgress(p);
   const wr = st.wr === null ? '—' : ds(st.wr.toFixed(1)) + '%';
   return `${t('portfolioShareTitle')} ${traderHandle(tr)}\n`
     + `Level ${level} · ${levelName(level, getLang())}\n`
@@ -3695,7 +3717,7 @@ async function drawPortfolioCard(tr) {
   const ctx = cv.getContext('2d');
   const st = statsForTrader(tr.profile_id);
   const p = progressOf(tr);
-  const level = p ? Number(p.level) || 1 : 1;
+  const level = levelOfProgress(p);
   const name = traderHandle(tr);
   cardBg(ctx);
   // Brand emas (nama live tetap "OLE SIGNALS", gaya prototipe).
@@ -3829,14 +3851,7 @@ async function openSignalDetail(id) {
   const dirCls = sig.direction === 'BUY' ? 'buy' : 'sell';
   const editedBadge = (sig.version && Number(sig.version) > 1)
     ? ` <span class="pill edited">${esc(t('editedBadge'))}</span>` : '';
-  let dupHtml = '';
-  if (sig.duplicate_flagged && sig.duplicate_of) {
-    // Ronde 96: pakai duplicate_of_username dari view bila ada (asli bisa
-    // tidak ada di cache lokal); fallback lookup lama bila kolom kosong.
-    const orig = findSignal(sig.duplicate_of);
-    const origName = sig.duplicate_of_username ? '@' + sig.duplicate_of_username : (orig ? traderHandle(traderOf(orig)) : '');
-    dupHtml = `<div class="dup-flag">${esc(t('dupFlag', { name: origName }))}</div>`;
-  }
+  const dupHtml = dupFlagHtml(sig);
   // D02: overlay terkunci — tanpa pair/arah/entry/SL/TP; hanya nama/meta +
   // judul terkunci + tombol Langganan (prototipe: subscribe + Tutup).
   if (locked) {
@@ -4449,12 +4464,7 @@ function journalRowHtml(sig, opts = {}) {
   }
   // Ronde 96: label duplikat pada baris biasa (baris terkunci di atas
   // tidak diberi label, locked-body sudah menjelaskan keadaannya).
-  let dupHtml = '';
-  if (sig.duplicate_flagged && sig.duplicate_of) {
-    const orig = findSignal(sig.duplicate_of);
-    const origName = sig.duplicate_of_username ? '@' + sig.duplicate_of_username : (orig ? traderHandle(traderOf(orig)) : '');
-    dupHtml = `<div class="dup-flag">${esc(t('dupFlag', { name: origName }))}</div>`;
-  }
+  const dupHtml = dupFlagHtml(sig);
   // Ronde 103b: status pengiriman salinan dari kolom order DB (jujur:
   // terkirim/gagal/menunggu, bukan tebakan dari status koneksi).
   // Salinan 'revoked' (Q3) diberi label. Perkiraan unrealized (Q4)
@@ -4743,7 +4753,7 @@ async function renderHome(force = false) {
     S.myFollows = follows;
     await ensureAllSignals();
   } catch (e) {
-    list.innerHTML = `<div class="empty"><strong>${esc(t('errNetwork'))}</strong></div>`;
+    list.innerHTML = emptyNetErrHtml();
     return;
   } finally {
     __homeLoading = false;
@@ -4755,7 +4765,7 @@ async function renderHome(force = false) {
 // ------------------------------------------------------------------ Cari ---
 function traderCardHtml(tr, rank, badge) {
   const p = progressOf(tr);
-  const level = p ? Number(p.level) || 1 : 1;
+  const level = levelOfProgress(p);
   const st = statsForTrader(tr.profile_id);
   const ddUsd = (st.drawdown && st.drawdown.usd) || 0; // R16: Max DD kartu Cari
   const price = tr.subscription_price_usd;
@@ -4832,7 +4842,7 @@ function renderSearchList() {
     if (tabScope && !tabScope.has(tr.profile_id)) return false;
     const st = stats[tr.profile_id];
     const p = progressOf(tr);
-    const level = p ? Number(p.level) || 1 : 1;
+    const level = levelOfProgress(p);
     if (q) {
       // B1-11b: prototipe hanya mencocokkan handle (@ diabaikan) — nama
       // tampilan bukan identitas publik, jadi tidak dicari.
@@ -4872,7 +4882,7 @@ function renderSearchList() {
     else if (S.searchFilters.sort === 'wr') primary = st.wr === null ? -1 : st.wr;
     else if (S.searchFilters.sort === 'rf') primary = st.recovery === null || st.recovery === undefined ? -1 : (st.recovery === Infinity ? 999 : st.recovery);
     else if (S.searchFilters.sort === 'followers') primary = S.followerCounts[tr.profile_id] || 0;
-    else primary = p ? Number(p.level) || 1 : 1;
+    else primary = levelOfProgress(p);
     return [primary, st.totalR, st.totalUSD, (tr.trader_display_name || '').toLowerCase()];
   };
   rows = [...rows].sort((a, b) => {
@@ -4910,7 +4920,7 @@ function renderSearchList() {
   $$('[data-trader]', list).forEach((el) => {
     const open = () => openTraderProfile(el.dataset.trader);
     el.addEventListener('click', open);
-    el.addEventListener('keydown', (e) => { if (e.key === 'Enter') open(); });
+    onEnterKey(el, open);
   });
   bindFollowSubscribe(list);
   // R26: bila ada kartu yang hitungannya belum diketahui ("—"), coba muat
@@ -5076,7 +5086,7 @@ async function renderSearch() {
       paintAllFollowerCounts();
     } catch (e) { /* abaikan */ }
   } catch (e) {
-    list.innerHTML = `<div class="empty"><strong>${esc(t('errNetwork'))}</strong></div>`;
+    list.innerHTML = emptyNetErrHtml();
     return;
   }
   renderSearchControls();
@@ -5088,7 +5098,7 @@ function boardCardHtml(row, rank) {
   const tr = row.tr;
   const st = row.stats;
   const p = progressOf(tr);
-  const level = p ? Number(p.level) || 1 : 1;
+  const level = levelOfProgress(p);
   const name = traderHandle(tr); // publik: hanya @username (ronde 5)
   // R34 (audit B-1/S-3): pola "—" Ronde 26 — trader tanpa trade tertutup
   // tidak menampilkan "$0.00" hijau / "0R" mentah (Max DD, PF, RF sudah
@@ -5126,7 +5136,7 @@ function bindBoardCards(container) {
   $$('[data-trader]', container).forEach((el) => {
     const open = () => openTraderProfile(el.dataset.trader);
     el.addEventListener('click', open);
-    el.addEventListener('keydown', (e) => { if (e.key === 'Enter') open(); });
+    onEnterKey(el, open);
   });
 }
 function renderBoardList() {
@@ -5216,7 +5226,7 @@ async function renderTraderProfile() {
   const traderId = S.traderProfileId;
   const tr = S.traders.find((x) => x.profile_id === traderId);
   if (!tr) {
-    box.innerHTML = `<div class="empty"><strong>${esc(t('errNetwork'))}</strong></div>`;
+    box.innerHTML = emptyNetErrHtml();
     return;
   }
   // Nav asal tetap ditandai aktif selama di halaman profil trader.
@@ -5224,7 +5234,7 @@ async function renderTraderProfile() {
     b.setAttribute('aria-selected', String(b.dataset.nav === S.traderProfileFrom));
   });
   const p = progressOf(tr);
-  const level = p ? Number(p.level) || 1 : 1;
+  const level = levelOfProgress(p);
   const name = traderHandle(tr); // publik: hanya @username (ronde 5)
   const mine = S.user && traderId === S.user.id;
   box.innerHTML = `
@@ -5273,7 +5283,7 @@ async function renderTraderProfile() {
     renderTraderProfileBody(traderId);
   } catch (e) {
     const b = $('#trader-profile-body');
-    if (b) b.innerHTML = `<div class="empty"><strong>${esc(t('errNetwork'))}</strong></div>`;
+    if (b) b.innerHTML = emptyNetErrHtml();
   }
 }
 // R102-fix13: kartu publik kini kartu Saldo LENGKAP (saldo + progres
@@ -5364,7 +5374,7 @@ function renderTraderProfileBody(traderId) {
 // Satu sumber rendering, tidak ada duplikasi blok.
 function balanceCardHtmlFor(trader, opts) {
   const p = progressOf(trader);
-  const level = p ? Number(p.level) || 1 : 1;
+  const level = levelOfProgress(p);
   const balance = p ? Number(p.balance_usd) : START_BALANCE_USD;
   const r = p ? Number(p.r_since_level) || 0 : 0;
   const trades = p ? Number(p.trades_since_level) || 0 : 0;
@@ -5482,7 +5492,7 @@ function signalFormHtml(editing) {
   const needUsername = !S.trader?.username;
   // R102-fix14: pills header dari nilai live (level + saldo acuan).
   const prog = progressOf(S.trader);
-  const sfLevel = prog ? Number(prog.level) || 1 : 1;
+  const sfLevel = levelOfProgress(prog);
   const sfRef = prog && Number(prog.level_ref_balance) > 0
     ? Number(prog.level_ref_balance) : START_BALANCE_USD;
   const sfMaxRisk = sfRef * 0.01;
@@ -6016,7 +6026,7 @@ function bindSignalForm(editing) {
       await renderTraderWork();
       await renderHome();
     } catch (err) {
-      errBox.textContent = t('errNetwork');
+      showNetErr(errBox);
     } finally {
       btn.innerHTML = prevBtnHtml;
       btn.removeAttribute('aria-label');
@@ -6260,7 +6270,7 @@ async function renderFollowerWork() {
 function traderIdentityCardHtml() {
   const tr = S.trader;
   const p = progressOf(tr);
-  const level = p ? Number(p.level) || 1 : 1;
+  const level = levelOfProgress(p);
   const username = tr.username ? '@' + tr.username : '—';
   const price = tr.subscription_price_usd;
   const subLabel = price !== null && price !== undefined && Number(price) > 0
@@ -6328,7 +6338,7 @@ async function renderOfficeTrader(box) {
     ]);
     S.mySignals = mySigs;
   } catch (e) {
-    box.innerHTML = `<div class="empty"><strong>${esc(t('errNetwork'))}</strong></div>`;
+    box.innerHTML = emptyNetErrHtml();
     return;
   }
   const editing = S.editingId
@@ -6512,7 +6522,7 @@ async function renderOfficeList() {
   try {
     S.mySignals = await api.listMySignals(S.user.id);
   } catch (e) {
-    list.innerHTML = `<div class="empty"><strong>${esc(t('errNetwork'))}</strong></div>`;
+    list.innerHTML = emptyNetErrHtml();
     return;
   }
   paintOfficeList();
@@ -6582,7 +6592,7 @@ async function renderOfficeFollower(box) {
     S.myCopies = copies;
     S.mySubs = subs;
   } catch (e) {
-    box.innerHTML = `<div class="empty"><strong>${esc(t('errNetwork'))}</strong></div>`;
+    box.innerHTML = emptyNetErrHtml();
     return;
   }
   // Ronde 39: ruang kerja follower jadi 2 sub-menu (gaya tab Ruang Kerja
@@ -6760,7 +6770,7 @@ async function renderAutoCopyTab(box) {
       api.listAutoCopySkips(S.user.id, 30),
     ]);
   } catch (e) {
-    box.innerHTML = `<div class="empty"><strong>${esc(t('errNetwork'))}</strong></div>`;
+    box.innerHTML = emptyNetErrHtml();
     return;
   }
   const now = Date.now();
@@ -6909,7 +6919,7 @@ async function renderBinanceTab(box) {
   try {
     status = await api.getBinanceStatus();
   } catch (e) {
-    box.innerHTML = `<div class="empty"><strong>${esc(t('errNetwork'))}</strong></div>`;
+    box.innerHTML = emptyNetErrHtml();
     return;
   }
   // R103a: simpan status koneksi untuk label status salinan.
@@ -7371,7 +7381,7 @@ function renderSettingsAcctNameEdit(body) {
       S.acctPage = null;
       renderSettings();
     } catch (err) {
-      errBox.textContent = t('errNetwork');
+      showNetErr(errBox);
       saveBtn.disabled = false;
     }
   });
@@ -8051,12 +8061,7 @@ async function renderVerifyView() {
     } else {
       // Ronde 96: label duplikat di halaman verifikasi publik (cabang
       // tidak terkunci saja; cabang terkunci tidak diberi label).
-      let dupHtml = '';
-      if (sig.duplicate_flagged && sig.duplicate_of) {
-        const orig = findSignal(sig.duplicate_of);
-        const origName = sig.duplicate_of_username ? '@' + sig.duplicate_of_username : (orig ? traderHandle(traderOf(orig)) : '');
-        dupHtml = `<div class="dup-flag">${esc(t('dupFlag', { name: origName }))}</div>`;
-      }
+      const dupHtml = dupFlagHtml(sig);
       body = `<p class="verify-ok">${ICONS.check} ${esc(t('verifyValid'))}</p>`
       + dupHtml
       + `<dl class="kv"><dt>${esc(t('sigShareId'))}</dt><dd class="share-id">${esc(cardId)}</dd>`
