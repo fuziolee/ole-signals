@@ -406,13 +406,16 @@ export async function listAutoCopySettings(userId) {
   return data || [];
 }
 
-// Ronde R104c: log sinyal dilewati auto salin (30 terbaru). Hanya pair +
-// arah yang dibaca (pola R103c): TANPA entry/SL/TP/notional/leverage,
-// supaya detail sinyal berbayar tidak bocor lewat log.
+// Ronde R104c: log sinyal dilewati auto salin (30 terbaru). Label
+// pair + arah dari snapshot baris skip (sql/67, R112): join ke
+// signals_public hanya untuk status, karena view itu menyembunyikan
+// sinyal CANCELLED/EXPIRED bukan milik/penyalin sehingga label baris
+// lama hilang. TANPA entry/SL/TP/notional/leverage, supaya detail
+// sinyal berbayar tidak bocor lewat log (pola R103c).
 export async function listAutoCopySkips(userId, limit = 30) {
   const { data, error } = await supabase
     .from('auto_copy_skips')
-    .select('id, follower_id, trader_id, signal_id, reason_code, created_at')
+    .select('id, follower_id, trader_id, signal_id, reason_code, pair, direction, created_at')
     .eq('follower_id', userId)
     .order('created_at', { ascending: false })
     .limit(limit);
@@ -423,7 +426,7 @@ export async function listAutoCopySkips(userId, limit = 30) {
   if (ids.length) {
     const { data: sigs, error: sigErr } = await supabase
       .from('signals_public')
-      .select('id, pair, direction')
+      .select('id, pair, direction, status')
       .in('id', ids);
     if (sigErr) throw sigErr;
     byId = Object.fromEntries((sigs || []).map((s) => [s.id, s]));

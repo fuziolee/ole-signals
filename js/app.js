@@ -2228,6 +2228,25 @@ async function refreshVisibleSignalLists() {
   // R83: jangan repaint saat layar reset (R64), konten #app sedang hidden.
   if (S.authScreen === 'reset' || S.authScreen === 'resetDone') return;
   try {
+    // R112 (temuan 1 + 4 uji live 2026-12-11): poll yang sama juga
+    // menyegarkan SALINAN dan NOTIFIKASI untuk semua tampilan. Dulu
+    // salinan hanya disegarkan di tab Follower Sinyal, jadi salinan
+    // yang lahir server-side (auto salin) tidak mengubah label tombol
+    // kartu di Beranda/profil/Ruang Kerja Trader ("Salin sinyal"
+    // padahal sudah tersalin). Notifikasi hanya dimuat saat boot,
+    // jadi order_sent yang lahir selama sesi tidak pernah tampil
+    // sampai reload. Satu mekanisme kesegaran, tanpa timer baru.
+    // Gagal fetch salinan = cache lama dipertahankan (pola R26);
+    // loadNotifications tidak pernah throw dan mengecat badge.
+    const [copyRows] = await Promise.all([
+      api.listMyCopies(S.user.id).catch(() => null),
+      loadNotifications(),
+    ]);
+    if (copyRows) {
+      S.myCopies = copyRows;
+      S.copiedIds = new Set(copyRows.map((c) => c.signal_id));
+    }
+    if (S.notifOpen) renderNotifPanel();
     if (S.view === 'home') {
       S.homeSignals = await api.listPublicSignals();
     } else if (S.view === 'trader' && S.traderProfileId) {
@@ -2241,10 +2260,8 @@ async function refreshVisibleSignalLists() {
     } else if (S.view === 'office-follower' && S.followerTab === 'signals') {
       // R104g: hanya tab Sinyal. Tab Auto Salin / Binance dilewati
       // sepenuhnya supaya render ulang tidak menghapus editor risiko
-      // atau konten tab yang sedang dipakai pengguna.
-      const rows = await api.listMyCopies(S.user.id);
-      S.myCopies = rows;
-      S.copiedIds = new Set(rows.map((c) => c.signal_id));
+      // atau konten tab yang sedang dipakai pengguna. Salinan sudah
+      // disegarkan di atas (R112), tidak fetch dua kali.
       invalidateAllSignals();
       await ensureAllSignals();
     }
@@ -3956,8 +3973,12 @@ async function openSignalDetail(id) {
     actions.push(`<button class="btn" id="ov-share" type="button" aria-label="${esc(t('sigShare'))}">${ICONS.share} ${esc(t('sigShare'))}</button>`);
   }
   // Ronde 96: sinyal tertandai duplikat tidak bisa disalin (tombol hilang).
+  // R112 (temuan 1): label dari S.copiedIds yang sama dengan kartu,
+  // supaya salinan manual maupun auto tampil "Sudah disalin" di sini
+  // juga (kliknya membuka ringkasan lewat copySignalText).
   if (sig.status === 'PENDING' && !sig.duplicate_flagged) {
-    actions.push(`<button class="btn primary" id="ov-copy" type="button">${ICONS.copy} ${esc(t('copySignal'))}</button>`);
+    const copied = S.copiedIds.has(sig.id);
+    actions.push(`<button class="btn primary" id="ov-copy" type="button">${copied ? ICONS.check : ICONS.copy} ${esc(copied ? t('copied') : t('copySignal'))}</button>`);
   }
   actions.push(`<button class="btn" id="ov-trader" type="button">${esc(t('sigViewTrader'))}</button>`);
   actions.push(`<button class="btn" id="ov-close2" type="button">${esc(t('close'))}</button>`);
@@ -5693,6 +5714,23 @@ function collectFormErrors(v, ctx) {
   return errors;
 }
 
+// R112 (temuan 2 uji live 2026-12-11): daftar error form hanya
+// DITAMPILKAN sesudah pengguna berinteraksi dengan form, atau pada
+// form edit (field terisi sinyal; error seperti entrytype basi
+// bermakna). Form baru kosong dan form reset sesudah posting sukses
+// tidak lagi membuka dengan error merah "tidak valid". Gate tombol
+// submit tidak ikut berubah: tetap nonaktif selama ada error.
+// Penanda menempel pada elemen form, jadi form hasil render ulang
+// (sesudah posting) mulai bersih lagi dengan sendirinya.
+function sfErrorsShown() {
+  const form = $('#sig-form');
+  return !!(form && form.dataset.sfTouched) || !!S.editingId;
+}
+function markSignalFormTouched() {
+  const form = $('#sig-form');
+  if (form) form.dataset.sfTouched = '1';
+}
+
 function refreshRiskBox() {
   // R102-fix14: #sf-risk (kotak lama) sudah tidak ada; penjaga sekarang
   // #sig-form, yang hanya ada bila form posting sedang dirender.
@@ -5859,8 +5897,11 @@ function refreshRiskBox() {
   const errors = collectFormErrors(v, ctx);
   const errList = $('#sf-errors');
   if (errList) {
-    errList.innerHTML = errors.map((e) => `<li>${esc(e.text)}</li>`).join('');
-    errList.hidden = errors.length === 0;
+    // R112: sembunyikan sampai form disentuh / mode edit (lihat
+    // sfErrorsShown); errors tetap menggerbang tombol di bawah.
+    const showErrors = sfErrorsShown();
+    errList.innerHTML = showErrors ? errors.map((e) => `<li>${esc(e.text)}</li>`).join('') : '';
+    errList.hidden = !showErrors || errors.length === 0;
   }
   const okNote = $('#sf-oknote');
   if (okNote) okNote.hidden = errors.length > 0 || full || inResetCd;
@@ -5898,6 +5939,17 @@ function ensureBinanceBalance() {
 function bindSignalForm(editing) {
   // R103b-fix11: saldo untuk estimasi likuidasi cross.
   ensureBinanceBalance();
+  // R112 (temuan 2): tandai form disentuh pada interaksi yang
+  // mengubah nilai (input field, toggle arah/tipe, chip), fase
+  // capture supaya penanda terpasang SEBELUM handler refreshRiskBox
+  // yang terdaftar sesudahnya. Klik fokus semata tidak menandai.
+  const sfForm = $('#sig-form');
+  sfForm.addEventListener('input', markSignalFormTouched, true);
+  sfForm.addEventListener('click', (e) => {
+    if (e.target.closest('#sf-buy, #sf-sell, #sf-stop, #sf-limit, [data-sf-usdt], [data-sf-lev]')) {
+      markSignalFormTouched();
+    }
+  }, true);
   const buyBtn = $('#sf-buy');
   const sellBtn = $('#sf-sell');
   const guideLink = $('#sf-guide-link');
@@ -5963,6 +6015,8 @@ function bindSignalForm(editing) {
   }
   $('#sig-form').addEventListener('submit', async (e) => {
     e.preventDefault();
+    // R112: percobaan submit = interaksi; error validasi tampil.
+    markSignalFormTouched();
     const errBox = $('#sf-err');
     errBox.textContent = '';
     const v = readSignalForm();
@@ -6744,6 +6798,26 @@ function acSkipReasonLabel(code) {
   }
 }
 
+// R112 (temuan 3): satu baris log sinyal dilewati. Label pair/arah
+// dari snapshot baris skip (sql/67), fallback join signals_public
+// untuk baris sebelum backfill; sinyal yang sudah dibatalkan/
+// kedaluwarsa hilang dari view tetapi labelnya tetap tampil.
+// Tombol Salin manual hanya bila sinyal masih terlihat dan PENDING
+// (selain itu salin manual memang tidak mungkin).
+function acSkipRowHtml(s) {
+  const sig = s.signal;
+  const pair = s.pair || sig?.pair || '';
+  const direction = s.direction || sig?.direction || '';
+  const pairTxt = pair
+    ? `${esc(pair)} <span class="dir ${direction === 'BUY' ? 'buy' : 'sell'}" style="display:inline-block;font-size:11px;padding:3px 9px">${esc(direction)}</span>`
+    : '';
+  const canCopy = sig && sig.status === 'PENDING';
+  return `<div class="bin-perm-row" data-ac-skip="${esc(s.id)}">
+        <div><b>${pairTxt}</b><span>${esc(acSkipReasonLabel(s.reason_code))} · ${esc(fmtDate(s.created_at))}</span></div>
+        ${canCopy ? `<button class="btn" type="button" data-ac-copy="${esc(s.signal_id)}" style="min-height:34px;padding:6px 12px;font-size:12.5px;">${esc(t('acManualCopy'))}</button>` : ''}
+      </div>`;
+}
+
 // R104c: teks persen risiko ("0,5%" ID / "0.5%" EN), maks 2 desimal.
 function acPctText(pct) {
   const v = Math.round(Number(pct) * 100) / 100;
@@ -6804,14 +6878,7 @@ async function renderAutoCopyTab(box) {
     return rowHtml(s.trader_id, tr.username || tr.trader_display_name || '', false, s.price_usd);
   }).join('');
   const logHtml = (skips || []).length
-    ? (skips || []).map((s) => {
-      const sig = s.signal;
-      const pairTxt = sig ? `${esc(sig.pair)} <span class="dir ${sig.direction === 'BUY' ? 'buy' : 'sell'}" style="font-size:11px;padding:3px 9px">${esc(sig.direction)}</span>` : '';
-      return `<div class="bin-perm-row" data-ac-skip="${esc(s.id)}">
-        <div><b>${pairTxt}</b><span>${esc(acSkipReasonLabel(s.reason_code))} · ${esc(fmtDate(s.created_at))}</span></div>
-        <button class="btn" type="button" data-ac-copy="${esc(s.signal_id)}" style="min-height:34px;padding:6px 12px;font-size:12.5px;">${esc(t('acManualCopy'))}</button>
-      </div>`;
-    }).join('')
+    ? (skips || []).map(acSkipRowHtml).join('')
     : `<div class="empty"><strong>${esc(t('acLogEmpty'))}</strong></div>`;
   box.innerHTML = `<div class="subcard"><h3>${esc(t('acTitle'))}</h3>`
     + (listHtml || `<div class="empty"><strong>${esc(t('acEmpty'))}</strong></div>`)
