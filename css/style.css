@@ -903,6 +903,12 @@ html[data-theme="dark"] .score-hrow b { color: #38BDF8; }
   font-weight: 600; font-size: 13.5px; cursor: pointer; min-height: 36px;
 }
 .subtab[aria-selected="true"] { background: var(--teal-soft); color: var(--chip-on-ink); border: 1.5px solid var(--teal); }
+/* R114: 4 subtab ruang kerja di HP sempit (label terpanjang EN
+   "Connect Account") tetap muat tanpa overflow horizontal. */
+@media (max-width: 560px) {
+  .subtabs { gap: 6px; }
+  .subtab { padding: 7px 8px; font-size: 12.5px; }
+}
 
 /* Chip status (KYC, syarat level) */
 .stchip { display: inline-block; font-size: 12px; font-weight: 700; padding: 3px 10px; border-radius: 8px; background: var(--panel-2); color: var(--muted); }
