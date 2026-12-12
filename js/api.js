@@ -89,7 +89,7 @@ export async function getMyProfile(userId) {
 export async function getMyTrader(userId) {
   const { data, error } = await supabase
     .from('traders')
-    .select('profile_id, username, username_changed_at, trader_display_name, trader_avatar_url, is_demo, trader_progress(level, balance_usd, level_ref_balance, r_since_level, trades_since_level, max_drawdown_usd, max_drawdown_pct, last_reset_at, reset_cooldown_until, updated_at)')
+    .select('profile_id, username, username_changed_at, trader_display_name, trader_avatar_url, is_demo, subscription_price_usd, subscription_price_changed_at, trader_progress(level, balance_usd, level_ref_balance, r_since_level, trades_since_level, max_drawdown_usd, max_drawdown_pct, last_reset_at, reset_cooldown_until, updated_at)')
     .eq('profile_id', userId)
     .maybeSingle();
   if (error) throw error;
@@ -257,6 +257,30 @@ export async function listTraders() {
     .order('created_at', { ascending: false });
   if (error) throw error;
   return data || [];
+}
+
+// R113: riwayat skor trader per bulan (sql/68, dibaca publik).
+// Urut terbaru dulu; baris pertama = skor berlaku.
+export async function listTraderScores(traderId) {
+  const { data, error } = await supabase
+    .from('trader_scores')
+    .select('period_month, score, level, level_points, total_r, total_r_points, profit_factor, profit_factor_points, recovery_factor, recovery_factor_points, drawdown_pct, drawdown_points, trades_6m, validity, price_min_usd, price_max_usd, computed_at')
+    .eq('trader_id', traderId)
+    .order('period_month', { ascending: false })
+    .limit(12);
+  if (error) throw error;
+  return data || [];
+}
+
+// R113: pasang harga langganan (sql/68). price null = gratis.
+// Jawaban {ok, code, message, ...}; server memeriksa gerbang Level 5,
+// kisaran skor terakhir, dan cooldown sebulan.
+export async function setSubscriptionPrice(price) {
+  const { data, error } = await supabase.rpc('set_subscription_price', {
+    p_price: price,
+  });
+  if (error) throw error;
+  return data;
 }
 
 // ID trader demo (kolom traders.is_demo, migrasi 09_demo_traders_migration).

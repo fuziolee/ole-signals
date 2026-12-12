@@ -240,12 +240,13 @@ function fmtUsdTable(n) {
 function fmtIdr(n) {
   return 'Rp' + Math.round(Number(n) || 0).toLocaleString(getLang() === 'en' ? 'en-US' : 'id-ID');
 }
-// Ronde 75: harga langganan tersimpan USD (subscription_price_usd), tampil
-// IDR kurs tetap Rp16.000/$ (blueprint pasal 5, sql/16). fmtIdr kontraknya
-// IDR masuk, jadi konversi dilakukan di helper ini, bukan di fmtIdr.
-const IDR_PER_USD = 16000;
-function fmtIdrUsd(usd) {
-  return fmtIdr(Number(usd) * IDR_PER_USD);
+// R113: harga langganan tampil USDT saja (keputusan user 2026-12-11),
+// menggantikan tampilan IDR kurs tetap ronde 75. Nilai tersimpan di
+// subscription_price_usd adalah jumlah USDT-nya langsung.
+function fmtUsdtPrice(usd) {
+  const v = Number(usd) || 0;
+  const s = Number.isInteger(v) ? String(v) : ds(v.toFixed(2));
+  return '$' + s + ' USDT';
 }
 // Poin bertanda seperti prototipe: +428 poin, -31 poin (R99: pips -> poin).
 function fmtPointsSigned(n) {
@@ -478,7 +479,7 @@ function lockedDescFor(traderId, priceOverride) {
   // Ronde 76: priceOverride dipakai jalur /v/, karena S.traders tidak
   // dimuat di sana; harga diambil dari embed traders sinyal itu.
   const price = (priceOverride !== undefined && priceOverride !== null) ? priceOverride : subPriceOfTrader(traderId);
-  return t('lockedSignalDesc', { price: price ? fmtIdrUsd(price) + t('perMonth') : t('profFree') });
+  return t('lockedSignalDesc', { price: price ? fmtUsdtPrice(price) + t('perMonth') : t('profFree') });
 }
 // D08: tombol Ikuti / Langganan (struktur prototipe). Ikuti = Fase 5 dan
 // Langganan = fase pembayaran — keduanya menampilkan aksi jujur "menyusul",
@@ -497,14 +498,14 @@ function subscribeBtnHtml(traderId) {
   if (S.user && traderId === S.user.id) return '';
   const price = subPriceOfTrader(traderId);
   const label = price > 0
-    ? `${esc(t('subscribe'))} · ${esc(fmtIdrUsd(price))}${esc(t('perMonth'))}`
+    ? `${esc(t('subscribe'))} · ${esc(fmtUsdtPrice(price))}${esc(t('perMonth'))}`
     : `${esc(t('subscribe'))} · ${esc(t('profFree'))}`;
   return `<button class="btn" type="button" data-subscribe="${esc(traderId)}">${label}</button>`;
 }
 function subBadgeHtml(traderId) {
   const price = subPriceOfTrader(traderId);
   return price > 0
-    ? `<span class="subbadge">${esc(t('subscribe'))} ${esc(fmtIdrUsd(price))}${esc(t('perMonth'))}</span>`
+    ? `<span class="subbadge">${esc(t('subscribe'))} ${esc(fmtUsdtPrice(price))}${esc(t('perMonth'))}</span>`
     : `<span class="subbadge free">${esc(t('profFree'))}</span>`;
 }
 // Ronde 8b (a): perbarui SEMUA tombol Ikuti untuk trader yang sama di
@@ -959,6 +960,8 @@ function rpcErrorMessage(res) {
     distance: 'errDistance', duplicate: 'errDuplicate',
     minnotional: 'errMinNotional', leverage: 'errLeverage', entrytype: 'errEntryType',
     pairtype: 'errPairType',
+    pricerange: 'errPriceRange', pricecooldown: 'errPriceCooldown',
+    levelgate: 'errLevelGate',
   };
   if (res.code && map[res.code]) return t(map[res.code]);
   // R102: pesan server sudah memuat pair + maks ("Maks leverage
@@ -4792,7 +4795,7 @@ function traderCardHtml(tr, rank, badge) {
   const price = tr.subscription_price_usd;
   // D34: lencana langganan dalam IDR (fmtIDR prototipe).
   const subBadge = price !== null && price !== undefined && Number(price) > 0
-    ? `${esc(t('subscribe'))} ${esc(fmtIdrUsd(price))}${esc(t('perMonth'))}`
+    ? `${esc(t('subscribe'))} ${esc(fmtUsdtPrice(price))}${esc(t('perMonth'))}`
     : esc(t('profFree'));
   // R17: lencana tab — HANYA di tab Diikuti/Langganan (kartu Traders
   // tidak berubah, sesuai Ronde 16).
@@ -5336,9 +5339,14 @@ function renderTraderProfileBody(traderId) {
     return;
   }
   if (S.traderProfileTab === 'profil') {
-    // R105: Profil kunjungan hanya kartu Saldo publik; statistik
-    // pindah ke subtab Statistik.
-    box.innerHTML = publicBalanceCardHtml(traderId);
+    // R105: Profil kunjungan kartu Saldo publik; statistik pindah ke
+    // subtab Statistik. R113: submenu Skor di bawah Saldo publik,
+    // hanya trader Level 5+.
+    const visitLevel = levelOfProgress(progressOf(
+      S.traders.find((x) => x.profile_id === traderId)));
+    box.innerHTML = publicBalanceCardHtml(traderId)
+      + (visitLevel >= PAY_GATE_LEVEL ? scoreSubmenuHtml(traderId, false, visitLevel) : '');
+    loadScoreSubmenu(box);
     // R102-fix13: tombol panduan di kartu Saldo publik (sama seperti workspace).
     const balGuide = $('#bal-guide-link');
     if (balGuide) balGuide.addEventListener('click', () => openGuideSection('level'));
@@ -5502,6 +5510,180 @@ function balanceCardHtmlFor(trader, opts) {
 }
 function balanceCardHtml() {
   return balanceCardHtmlFor(S.trader, { labelKey: 'balanceCard', floatingFromKey: 'balFloatingFrom', aktif: S.mySignals.filter((s) => s.status === 'AKTIF') });
+}
+
+// ------------------------------------------------- R113: submenu Skor --
+// Penempatan (koreksi user 2026-12-13): submenu di Profil tepat di
+// bawah kartu Saldo (saldo acuan level), sebelum Langganan. Profil
+// kunjungan trader Level 5+ posisi yang sama di bawah Saldo publik.
+// Tampilan patokan disetujui 2026-12-12: gauge setengah lingkaran
+// lurus, kepala navy gradasi, busur terisi sky mengikuti nilai + titik
+// penanda ujung, skor besar di tengah busur, label band, kartu kisaran
+// harga, kartu komponen, faktor validitas, riwayat per bulan.
+function scoreBandKey(score) {
+  return score <= 40 ? 'scoreBand0' : score <= 60 ? 'scoreBand1'
+    : score <= 80 ? 'scoreBand2' : 'scoreBand3';
+}
+function scoreGaugeSvg(score) {
+  const cx = 170; const cy = 160; const r = 120;
+  const len = Math.PI * r;
+  const filled = len * Math.max(0, Math.min(100, score)) / 100;
+  const a = Math.PI * (1 - Math.max(0, Math.min(100, score)) / 100);
+  const nx = cx + r * Math.cos(a);
+  const ny = cy - r * Math.sin(a);
+  const ticks = [0, 25, 50, 75, 100].map((v) => {
+    const aa = Math.PI * (1 - v / 100);
+    const tx = cx + 143 * Math.cos(aa);
+    const ty = cy - 143 * Math.sin(aa);
+    return `<text x="${tx.toFixed(1)}" y="${(ty + 4).toFixed(1)}" text-anchor="middle" font-size="12" fill="#7DD3FC">${v}</text>`;
+  }).join('');
+  return `<svg viewBox="0 0 340 172" role="img" aria-label="${esc(t('scoreTitle'))} ${score} ${esc(t('scoreOf100'))}">`
+    + '<defs><linearGradient id="score-grad" x1="0" x2="1">'
+    + '<stop offset="0" stop-color="#0369A1"/><stop offset="1" stop-color="#38BDF8"/>'
+    + '</linearGradient></defs>'
+    + '<path d="M 50 160 A 120 120 0 0 1 290 160" fill="none" stroke="rgba(255,255,255,.14)" stroke-width="16" stroke-linecap="round"/>'
+    + `<path d="M 50 160 A 120 120 0 0 1 290 160" fill="none" stroke="url(#score-grad)" stroke-width="16" stroke-linecap="round" stroke-dasharray="${filled.toFixed(1)} ${len.toFixed(1)}"/>`
+    + `<circle cx="${nx.toFixed(1)}" cy="${ny.toFixed(1)}" r="11" fill="#fff" stroke="#38BDF8" stroke-width="5"/>`
+    + ticks + '</svg>';
+}
+function scoreFactorText(v) {
+  if (v === null || v === undefined) return '-';
+  const n = Number(v);
+  if (n >= 999) return '99+';
+  return ds(n.toFixed(2));
+}
+function scoreCardHtml(rows, own) {
+  const row = rows[0];
+  const score = Number(row.score) || 0;
+  const comps = [
+    [t('scoreCompLevel'), 'Level ' + row.level, row.level_points, 25],
+    [t('scoreCompR'), fmtRShort(Number(row.total_r) || 0), row.total_r_points, 25],
+    [t('scoreCompPf'), scoreFactorText(row.profit_factor), row.profit_factor_points, 15],
+    [t('scoreCompRf'), scoreFactorText(row.recovery_factor), row.recovery_factor_points, 20],
+    [t('scoreCompDd'), ds((Number(row.drawdown_pct) || 0).toFixed(1)) + '%', row.drawdown_points, 15],
+  ];
+  const monthLabel = (iso) => {
+    try {
+      return new Intl.DateTimeFormat(getLang() === 'en' ? 'en-US' : 'id-ID',
+        { month: 'long', year: 'numeric', timeZone: 'UTC' }).format(new Date(iso + 'T00:00:00Z'));
+    } catch (e) { return String(iso || ''); }
+  };
+  const validity = ds(String(Number(row.validity) || 0).replace(/0$/, '').replace(/\.$/, ''));
+  let html = `<div class="score-card">
+    <div class="score-hero">
+      <span class="score-band">${esc(t(scoreBandKey(score)))}</span>
+      <div class="score-gauge">${scoreGaugeSvg(score)}
+        <div class="score-center">
+          <div class="score-num">${score}<small> /100</small></div>
+        </div>
+      </div>
+      <div class="score-sub">${esc(t('scoreTitle'))}, ${esc(t('scoreUpdated').toLowerCase())}</div>
+    </div>
+    <div class="score-range">
+      <div><div class="score-range-lbl">${esc(t('scoreRangeLbl'))}</div>
+      <b>$${esc(Number(row.price_min_usd))} - $${esc(Number(row.price_max_usd))} USDT</b></div>
+      <div class="score-range-per">${esc(t('scorePer30'))}</div>
+    </div>
+    <div class="score-valid">${esc(t('scoreValidity', { factor: validity, n: row.trades_6m }))}</div>
+    <div class="score-comps">`
+    + comps.map((c) => `<div class="score-comp">
+        <div class="score-comp-row"><span class="score-comp-lbl">${esc(c[0])}</span>
+        <span class="score-comp-pts">${c[2]} <span>/ ${c[3]}</span></span></div>
+        <div class="score-comp-val">${esc(c[1])}</div>
+        <div class="score-bar"><i style="width:${Math.round((Number(c[2]) / c[3]) * 100)}%"></i></div>
+      </div>`).join('')
+    + `</div>
+    <div class="score-hist"><h4>${esc(t('scoreHistory'))}</h4>`
+    + rows.map((h) => `<div class="score-hrow"><span>${esc(monthLabel(h.period_month))}</span><b>${esc(h.score)}</b></div>`).join('')
+    + '</div>';
+  if (own) html += scorePriceFormHtml(row);
+  return html + '</div>';
+}
+function scorePriceFormHtml(row) {
+  const price = S.trader?.subscription_price_usd;
+  const hasPrice = price !== null && price !== undefined && Number(price) > 0;
+  const changedAt = S.trader?.subscription_price_changed_at
+    ? new Date(S.trader.subscription_price_changed_at) : null;
+  const nextChange = changedAt && !S.trader?.is_demo
+    ? new Date(changedAt.getTime()) : null;
+  if (nextChange) nextChange.setMonth(nextChange.getMonth() + 1);
+  const inCooldown = !!(nextChange && nextChange.getTime() > Date.now());
+  const outside = hasPrice
+    && (Number(price) < Number(row.price_min_usd) || Number(price) > Number(row.price_max_usd));
+  return `<form class="score-price" id="score-price-form">
+    <div class="score-price-now">${esc(t('scorePriceNow', {
+      price: hasPrice ? fmtUsdtPrice(price) + t('perMonth') : t('scorePriceFree'),
+    }))}</div>
+    ${outside ? `<p class="note">${esc(t('scorePriceOutside'))}</p>` : ''}
+    <div class="field">
+      <label for="score-price-input">${esc(t('scorePriceLbl'))}</label>
+      <input id="score-price-input" type="number" step="0.01"
+        min="${esc(row.price_min_usd)}" max="${esc(row.price_max_usd)}"
+        value="${hasPrice ? esc(price) : esc(row.price_min_usd)}" required />
+    </div>
+    <p class="note">${esc(t('scorePriceHint', { min: row.price_min_usd, max: row.price_max_usd }))}</p>
+    ${inCooldown ? `<p class="note">${esc(t('scorePriceCooldown', { date: fmtDate(nextChange.toISOString()) }))}</p>` : ''}
+    <div class="score-price-actions">
+      <button class="btn primary compact" type="submit" id="score-price-save">${esc(t('scorePriceSave'))}</button>
+      ${hasPrice ? `<button class="btn compact" type="button" id="score-price-free">${esc(t('scorePriceMakeFree'))}</button>` : ''}
+    </div>
+  </form>`;
+}
+function scoreSubmenuHtml(traderId, own, level) {
+  if (own && level < PAY_GATE_LEVEL) {
+    return `<div class="subcard score-locked"><h3>${esc(t('scoreLockedTitle'))}</h3>`
+      + `<p>${esc(t('scoreLockedNote'))}</p></div>`;
+  }
+  return `<div class="score-slot" data-score-for="${esc(traderId)}" data-score-own="${own ? '1' : ''}">`
+    + `<div class="subcard"><p>${esc(t('scoreLoading'))}</p></div></div>`;
+}
+async function loadScoreSubmenu(root) {
+  const slot = root ? root.querySelector('[data-score-for]') : null;
+  if (!slot) return;
+  const traderId = slot.dataset.scoreFor;
+  const own = slot.dataset.scoreOwn === '1';
+  try {
+    const rows = await api.listTraderScores(traderId);
+    if (!slot.isConnected) return;
+    slot.innerHTML = rows.length
+      ? scoreCardHtml(rows, own)
+      : `<div class="subcard"><h3>${esc(t('scoreTitle'))}</h3><p>${esc(t('scoreEmpty'))}</p></div>`;
+    if (own && rows.length) bindScorePriceForm(slot, rows[0]);
+  } catch (e) {
+    if (slot.isConnected) slot.innerHTML = emptyNetErrHtml();
+  }
+}
+function bindScorePriceForm(slot, row) {
+  const form = slot.querySelector('#score-price-form');
+  if (!form) return;
+  const submitPrice = async (price) => {
+    const saveBtn = slot.querySelector('#score-price-save');
+    if (saveBtn) saveBtn.disabled = true;
+    try {
+      const res = await api.setSubscriptionPrice(price);
+      if (!res.ok) { toast(rpcErrorMessage(res), true); return; }
+      toast(t('scorePriceSaved'));
+      await refreshIdentity();
+      await refreshTraders();
+      renderOfficeTraderTab();
+    } catch (err) {
+      toast(t('errNetwork'), true);
+    } finally {
+      if (saveBtn) saveBtn.disabled = false;
+    }
+  };
+  form.addEventListener('submit', (e) => {
+    e.preventDefault();
+    const input = slot.querySelector('#score-price-input');
+    const price = Number(input?.value);
+    if (!(price >= Number(row.price_min_usd) && price <= Number(row.price_max_usd))) {
+      toast(t('errPriceRange'), true);
+      return;
+    }
+    submitPrice(price);
+  });
+  const freeBtn = slot.querySelector('#score-price-free');
+  if (freeBtn) freeBtn.addEventListener('click', () => submitPrice(null));
 }
 
 // ------------------------------------------------------------- form sinyal ---
@@ -6328,7 +6510,7 @@ function traderIdentityCardHtml() {
   const username = tr.username ? '@' + tr.username : '—';
   const price = tr.subscription_price_usd;
   const subLabel = price !== null && price !== undefined && Number(price) > 0
-    ? `${esc(t('subscribe'))} ${esc(fmtIdrUsd(price))}${esc(t('perMonth'))}` : esc(t('profFree'));
+    ? `${esc(t('subscribe'))} ${esc(fmtUsdtPrice(price))}${esc(t('perMonth'))}` : esc(t('profFree'));
   const draftDel = !!S.photoDraft.trader;
   const uploadDraft = !!S.photoUploadDraft.trader;
   const avUrl = draftDel ? null : (S.photoUploadPreview.trader || tr.trader_avatar_url);
@@ -6485,9 +6667,12 @@ function renderOfficeTraderTab(editing = null) {
     box.innerHTML = `<div>`
       + traderIdentityCardHtml()
       + balanceCardHtml()
+      // R113: submenu Skor tepat di bawah kartu Saldo, sebelum Langganan.
+      + scoreSubmenuHtml(S.user.id, true, levelOfProgress(progressOf(tr)))
       + `<div class="subcard"><h3>${esc(t('officeTraderTabSubs'))}</h3>`
       + `<div class="empty"><strong>${esc(t('officeSubsEmpty'))}</strong>${esc(t('officeSubsNote'))}</div></div>`
       + `</div>`;
+    loadScoreSubmenu(box);
     bindPhotoInput('trader-photo-input', 'trader');
     const trShare = $('#trader-share-btn');
     if (trShare) {
