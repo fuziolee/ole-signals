@@ -816,6 +816,45 @@ table.board td.num, table.board th.num { text-align: right; }
 
 /* Subcard + baris menu (Profil / Pengaturan) */
 .subcard { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); padding: 8px 20px; margin-bottom: 12px; }
+
+/* R113: submenu Skor di Profil, di bawah kartu Saldo. Kepala navy
+   gradasi + busur sky sesuai patokan disetujui user 2026-12-12;
+   gradasi di sini penanda hierarki kepala skor, bukan dekorasi umum. */
+.score-card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius-lg); box-shadow: var(--shadow); overflow: hidden; margin-bottom: 12px; }
+.score-hero { background: linear-gradient(150deg, #0A1128 0%, #0B2A4A 55%, #075985 100%); color: #fff; padding: 18px 20px 14px; text-align: center; }
+.score-band { display: inline-block; padding: 3px 14px; border-radius: 999px; background: rgba(56, 189, 248, .18); border: 1px solid rgba(56, 189, 248, .6); color: #7DD3FC; font-weight: 700; font-size: 13px; letter-spacing: .04em; }
+.score-gauge { position: relative; width: 100%; max-width: 340px; margin: 4px auto 0; }
+.score-gauge svg { display: block; width: 100%; }
+.score-center { position: absolute; left: 0; right: 0; bottom: 10%; text-align: center; }
+.score-num { font-size: 64px; font-weight: 800; line-height: 1; }
+.score-num small { font-size: 19px; color: #7DD3FC; font-weight: 600; }
+.score-sub { color: #BAE6FD; font-size: 13px; margin-top: 4px; }
+.score-range { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin: 16px 16px 0; padding: 14px 16px; border-radius: var(--radius-lg); background: linear-gradient(120deg, rgba(56, 189, 248, .16), rgba(56, 189, 248, .05)); border: 1px solid rgba(56, 189, 248, .4); }
+.score-range-lbl { font-size: 13px; color: var(--muted); }
+.score-range b { font-size: 22px; }
+.score-range-per { font-size: 13px; color: var(--muted); white-space: nowrap; }
+.score-valid { margin: 12px 16px 0; font-size: 13px; color: var(--muted); }
+.score-comps { padding: 12px 16px 6px; display: grid; gap: 10px; }
+.score-comp { border: 1px solid var(--line); border-radius: var(--radius-lg); padding: 13px 15px; }
+.score-comp-row { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+.score-comp-lbl { font-size: 13px; color: var(--muted); }
+.score-comp-val { font-size: 19px; font-weight: 750; }
+.score-comp-pts { font-weight: 800; font-size: 17px; white-space: nowrap; }
+.score-comp-pts span { color: var(--muted); font-weight: 400; font-size: 13px; }
+.score-bar { height: 7px; border-radius: 99px; background: var(--line); margin-top: 9px; overflow: hidden; }
+.score-bar i { display: block; height: 100%; border-radius: 99px; background: linear-gradient(90deg, #0284C7, #38BDF8); }
+.score-hist { padding: 12px 16px 18px; }
+.score-hist h4 { margin: 0 0 9px; font-size: 15px; }
+.score-hrow { display: flex; justify-content: space-between; padding: 10px 13px; border-radius: 13px; background: rgba(56, 189, 248, .08); margin-bottom: 6px; font-size: 14px; }
+.score-hrow b { color: #0284C7; }
+html[data-theme="dark"] .score-hrow b { color: #38BDF8; }
+.score-price { padding: 4px 16px 18px; border-top: 1px solid var(--line); margin-top: 6px; }
+.score-price-now { font-weight: 700; margin: 12px 0 10px; }
+.score-price-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+@media (max-width: 480px) {
+  .score-num { font-size: 52px; }
+  .score-range b { font-size: 19px; }
+}
 /* Ronde 68 (Arah C): kartu identitas Trader sempit di tengah. */
 .narrow-card { max-width: 520px; margin-left: auto; margin-right: auto; }
 .subcard h3 { font-size: 15.5px; margin: 10px 0 6px; }
