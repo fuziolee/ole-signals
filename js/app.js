@@ -1888,7 +1888,7 @@ $('#reset-form').addEventListener('submit', async (e) => {
 // Q1(c) tidak pernah muncul bila profil dibuka sebelum data ikutan
 // selesai dimuat. Hanya membangun ulang followbox bila keberadaan tombol
 // Ikuti tidak cocok dengan flag (bila cocok, cukup sinkronkan label).
-// Teks jumlah pengikut dipertahankan apa adanya saat membangun ulang.
+// Jumlah pengikut di baris sub bawah username, tidak ikut dibangun ulang.
 function paintTraderFollowbox() {
   const box = document.querySelector('#trader-profile .followbox');
   if (!box || !S.traderProfileId) return;
@@ -1897,11 +1897,9 @@ function paintTraderFollowbox() {
   if ((expected !== '') === hasBtn) { paintFollowButtons(S.traderProfileId); return; }
   const tr = S.traders.find((x) => x.profile_id === S.traderProfileId);
   if (!tr) return;
-  const folEl = box.querySelector('#tp-followers');
-  // Nilai awal sama seperti placeholder lama di kepala profil (escape
-  // unicode supaya diff ronde ini tetap 0 em dash literal).
-  const folTxt = folEl ? folEl.textContent : '\u2014';
-  box.innerHTML = `${followBtnHtml(S.traderProfileId)}${subscribeBtnHtml(S.traderProfileId)}<button class="iconbtn" id="tp-share" type="button" aria-label="${esc(t('shareTrader'))}">${ICONS.share}</button><div class="followers" id="tp-followers">${esc(folTxt)}</div>`;
+  // R115: jumlah pengikut kini di baris sub bawah username, di luar
+  // followbox, jadi membangun ulang tombol tidak menyentuhnya.
+  box.innerHTML = `${followBtnHtml(S.traderProfileId)}${subscribeBtnHtml(S.traderProfileId)}<button class="iconbtn" id="tp-share" type="button" aria-label="${esc(t('shareTrader'))}">${ICONS.share}</button>`;
   const root = document.querySelector('#trader-profile');
   if (root) bindFollowSubscribe(root);
   const tpShare = document.querySelector('#tp-share');
@@ -5269,9 +5267,9 @@ async function renderTraderProfile() {
       ${avatarImg(name, traderId, tr.trader_avatar_url, 'avatar-lg')}
       <div style="min-width:0; flex:1;">
         <h2>${esc(name)}${verifiedBadge(level)}${demoBadge(traderId)}</h2>
-        <div class="sub">Level ${level} · ${esc(levelName(level, getLang()))}</div>
+        <div class="sub">Level ${level} · ${esc(levelName(level, getLang()))} · <span class="followers" id="tp-followers">\u2014</span></div>
       </div>
-      <div class="followbox">${followBtnHtml(traderId)}${subscribeBtnHtml(traderId)}<button class="iconbtn" id="tp-share" type="button" aria-label="${esc(t('shareTrader'))}">${ICONS.share}</button><div class="followers" id="tp-followers">—</div></div>
+      <div class="followbox">${followBtnHtml(traderId)}${subscribeBtnHtml(traderId)}<button class="iconbtn" id="tp-share" type="button" aria-label="${esc(t('shareTrader'))}">${ICONS.share}</button></div>
     </div>
     ${!mine ? `<div class="risk-note">${t('riskNote')}</div>` : ''}
     <div class="subtabs" role="tablist" style="margin-top:14px;">
