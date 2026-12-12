@@ -82,7 +82,7 @@ const S = {
   prevPrices: new Map(), // R37b: harga SEBELUM gerakan terakhir per pair (sticky; pembanding panah ticker; kosong = tanpa panah)
   view: 'home',
   officeTab: 'ALL',
-  officeTraderTab: 'sinyal',
+  officeTraderTab: 'sinyal', // R114: 'posting' | 'sinyal' | 'profil' | 'statistik'
   traderProfileTab: 'sinyal',
   traderProfileFilter: 'ALL',
   traderProfileId: null,
@@ -102,7 +102,7 @@ const S = {
   profileSub: null, // R25: sub-halaman Profil: null | 'kyc' | 'detail'
   wdAdd: false, // form tambah Akun Penarikan sedang dibuka
   followFilter: 'ALL',
-  followerTab: 'signals', // R39: sub-menu Follower - 'signals' | 'auto' (R104c) | 'binance'; R102-fix2: copies pindah ke tab Sinyal
+  followerTab: 'signals', // R114: sub-menu Follower - 'signals' | 'copies' | 'auto' (R104c) | 'binance'
   followerRange: 'ALL', // filter tanggal Riwayat follower (Sinyal)
   followerCustom: { from: '', to: '' },
   dateFilterOpen: '',
@@ -2272,7 +2272,9 @@ async function refreshVisibleSignalLists() {
   if (S.view === 'home') { renderHomeList(); return; }
   if (S.view === 'trader' && S.traderProfileId) { renderTraderProfileBody(S.traderProfileId); return; }
   if (S.view === 'office-trader') { paintOfficeList(); return; }
-  if (S.view === 'office-follower' && S.followerTab === 'signals') { renderOfficeFollowerTab(); }
+  // R114: tab Salinan ikut dicat ulang dari salinan yang baru
+  // disegarkan di atas; tab Auto Salin / Hubungkan tetap dilewati.
+  if (S.view === 'office-follower' && (S.followerTab === 'signals' || S.followerTab === 'copies')) { renderOfficeFollowerTab(); }
 }
 function startPricePolling() {
   // Idempotent: handleSession bisa jalan berulang (GoTrue memancarkan
@@ -5340,12 +5342,13 @@ function renderTraderProfileBody(traderId) {
   }
   if (S.traderProfileTab === 'profil') {
     // R105: Profil kunjungan kartu Saldo publik; statistik pindah ke
-    // subtab Statistik. R113: submenu Skor di bawah Saldo publik,
-    // hanya trader Level 5+.
+    // subtab Statistik. R114: submenu Skor PUBLIK di bawah Saldo
+    // publik untuk semua pengunjung; di bawah Level 5 tampil
+    // terkunci jujur tanpa angka karangan.
     const visitLevel = levelOfProgress(progressOf(
       S.traders.find((x) => x.profile_id === traderId)));
     box.innerHTML = publicBalanceCardHtml(traderId)
-      + (visitLevel >= PAY_GATE_LEVEL ? scoreSubmenuHtml(traderId, false, visitLevel) : '');
+      + scoreSubmenuHtml(traderId, false, visitLevel);
     loadScoreSubmenu(box);
     // R102-fix13: tombol panduan di kartu Saldo publik (sama seperti workspace).
     const balGuide = $('#bal-guide-link');
@@ -5514,8 +5517,9 @@ function balanceCardHtml() {
 
 // ------------------------------------------------- R113: submenu Skor --
 // Penempatan (koreksi user 2026-12-13): submenu di Profil tepat di
-// bawah kartu Saldo (saldo acuan level), sebelum Langganan. Profil
-// kunjungan trader Level 5+ posisi yang sama di bawah Saldo publik.
+// bawah kartu Saldo (saldo acuan level), sebelum Langganan. R114:
+// tampil PUBLIK, profil kunjungan posisi yang sama di bawah Saldo
+// publik untuk semua pengunjung.
 // Tampilan patokan disetujui 2026-12-12: gauge setengah lingkaran
 // lurus, kepala navy gradasi, busur terisi sky mengikuti nilai + titik
 // penanda ujung, skor besar di tengah busur, label band, kartu kisaran
@@ -5630,9 +5634,11 @@ function scorePriceFormHtml(row) {
   </form>`;
 }
 function scoreSubmenuHtml(traderId, own, level) {
-  if (own && level < PAY_GATE_LEVEL) {
+  // R114: skor tampil publik. Di bawah Level 5 keadaan terkunci
+  // yang jujur untuk pemilik maupun pengunjung, tanpa angka skor.
+  if (level < PAY_GATE_LEVEL) {
     return `<div class="subcard score-locked"><h3>${esc(t('scoreLockedTitle'))}</h3>`
-      + `<p>${esc(t('scoreLockedNote'))}</p></div>`;
+      + `<p>${esc(t(own ? 'scoreLockedNote' : 'scoreLockedNotePublic'))}</p></div>`;
   }
   return `<div class="score-slot" data-score-for="${esc(traderId)}" data-score-own="${own ? '1' : ''}">`
     + `<div class="subcard"><p>${esc(t('scoreLoading'))}</p></div></div>`;
@@ -6188,10 +6194,12 @@ function bindSignalForm(editing) {
   refreshRiskBox();
   const cancelEdit = $('#sf-cancel-edit');
   if (cancelEdit) {
-    // "Batal ubah" tetap di menu Trader — tidak pindah halaman.
+    // R114: "Batal ubah" kembali ke subtab Sinyal (form edit ada
+    // di subtab Posting).
     cancelEdit.addEventListener('click', () => {
       S.editingId = null;
       S.editingVersion = null;
+      S.officeTraderTab = 'sinyal';
       renderTraderWork();
     });
   }
@@ -6238,6 +6246,7 @@ function bindSignalForm(editing) {
           // Data basi — muat ulang agar versi terbaru tampil.
           S.editingId = null;
           S.editingVersion = null;
+          S.officeTraderTab = 'sinyal';
           await renderTraderWork();
         }
         return;
@@ -6245,6 +6254,9 @@ function bindSignalForm(editing) {
       toast(editing ? t('toastUpdated') : t('toastPosted'));
       S.editingId = null;
       S.editingVersion = null;
+      // R114: sesudah posting/edit berhasil pindah ke subtab Sinyal
+      // supaya sinyalnya langsung terlihat.
+      S.officeTraderTab = 'sinyal';
       invalidateAllSignals();
       await refreshIdentity();
       if (editing) {
@@ -6281,8 +6293,9 @@ function startEditSignal(sig) {
   }
   S.editingId = sig.id;
   S.editingVersion = sig.version;
+  // R114: form edit ada di subtab Posting.
+  S.officeTraderTab = 'posting';
   showView('office-trader');
-  // Form edit dirender di atas daftar sinyal, tetap di menu Trader.
   setTimeout(() => {
     const form = $('#sig-form');
     if (form) form.scrollIntoView({ behavior: 'smooth', block: 'start' });
@@ -6580,9 +6593,10 @@ async function renderOfficeTrader(box) {
   const editing = S.editingId
     ? S.mySignals.find((s) => s.id === S.editingId) || null
     : null;
-  // Kartu identitas + saldo/level HANYA di sub-tab Profil (prototipe);
-  // sub-tab Sinyal langsung menampilkan form posting.
+  // Kartu identitas + saldo/level HANYA di sub-tab Profil (prototipe).
+  // R114: form posting subtab sendiri "Posting" sebelum Sinyal.
   let html = `<div class="subtabs" role="tablist">
+    <button class="subtab" role="tab" data-otab="posting" aria-selected="${S.officeTraderTab === 'posting'}">${esc(t('profTabPosting'))}</button>
     <button class="subtab" role="tab" data-otab="sinyal" aria-selected="${S.officeTraderTab === 'sinyal'}">${esc(t('profTabSignals'))}</button>
     <button class="subtab" role="tab" data-otab="profil" aria-selected="${S.officeTraderTab === 'profil'}">${esc(t('profTabProfile'))}</button>
     <button class="subtab" role="tab" data-otab="statistik" aria-selected="${S.officeTraderTab === 'statistik'}">${esc(t('profTabStats'))}</button>
@@ -6601,6 +6615,14 @@ function renderOfficeTraderTab(editing = null) {
   if (!box) return;
   // Perbarui aria-selected subtab.
   $$('[data-otab]').forEach((x) => x.setAttribute('aria-selected', String(x.dataset.otab === S.officeTraderTab)));
+  if (S.officeTraderTab === 'posting') {
+    // R114: form posting (termasuk mode edit) pindah utuh dari
+    // subtab Sinyal; perilaku form tidak berubah.
+    const ed = editing !== null ? editing : (S.editingId ? S.mySignals.find((s) => s.id === S.editingId) || null : null);
+    box.innerHTML = signalFormHtml(ed);
+    bindSignalForm(ed);
+    return;
+  }
   if (S.officeTraderTab === 'statistik') {
     const st = statsForTrader(S.user.id);
     const resetRow = (k, v) => `<div style="display:flex;justify-content:space-between;gap:8px;padding:8px 0;border-bottom:1px solid var(--line);"><span style="color:var(--muted);">${esc(k)}</span><b>${esc(v)}</b></div>`;
@@ -6726,7 +6748,6 @@ function renderOfficeTraderTab(editing = null) {
     updateBoardScrollHints(box);
     return;
   }
-  const ed = editing !== null ? editing : (S.editingId ? S.mySignals.find((s) => s.id === S.editingId) || null : null);
   const openCount = S.mySignals.filter((s) => s.status === 'PENDING' || s.status === 'AKTIF').length;
   const doneCount = S.mySignals.filter((s) => ['WIN', 'LOSS', 'CANCELLED', 'EXPIRED'].includes(s.status)).length; // B2-07: hanya WIN/LOSS (daftar Riwayat tidak menampilkan CANCELLED/EXPIRED); Ronde 84: Riwayat diperluas ke CANCELLED/EXPIRED
   const lastPost = S.mySignals.length
@@ -6738,13 +6759,13 @@ function renderOfficeTraderTab(editing = null) {
   const inactWarnHtml = daysSincePost !== null && daysSincePost >= 23
     ? ` <span class="inact-warn">${esc(t('inactWarn', { d: 30 - daysSincePost }))}</span>` : '';
   const chip = (val, label, n) => `<button class="chip" type="button" data-olist="${val}" aria-pressed="${S.officeTab === val}">${esc(label)}${n !== undefined ? ` (${n})` : ''}</button>`;
-  let html = signalFormHtml(ed);
-  html += `<h2 style="font-size:16px; margin: 18px 0 10px;">${esc(t('officeMySignalsTitle'))}</h2>`;
+  // R114: subtab Sinyal tinggal daftar sinyal trader; form posting
+  // ada di subtab Posting.
+  let html = `<h2 style="font-size:16px; margin: 6px 0 10px;">${esc(t('officeMySignalsTitle'))}</h2>`;
   html += `<p class="sub">${esc(t('lastPostLabel'))}: ${esc(lastPostTxt)}${inactWarnHtml}</p>`;
   html += `<div class="pfilters">${chip('ALL', t('pfAll', { n: openCount }))}${chip('PENDING', t('pfPending'))}${chip('AKTIF', t('pfActive'))}<button class="chip hist-tab" type="button" data-olist="HISTORY" aria-pressed="${S.officeTab === 'HISTORY'}">${esc(t('tabHistory'))} (${doneCount})</button></div>`;
   html += `<div id="office-list"><div class="feed-grid">${skelSignalCardsHtml(2)}</div></div>`;
   box.innerHTML = html;
-  bindSignalForm(ed);
   $$('#office-trader-body [data-olist]').forEach((b) => {
     b.addEventListener('click', () => {
       S.officeTab = b.dataset.olist;
@@ -6838,10 +6859,11 @@ async function renderOfficeFollower(box) {
   // Trader): Sinyal (default) + Hubungkan Akun.
   // Tab Jurnal sudah dihapus Ronde 36 - tidak kembali.
   // R102: tambah sub-menu ketiga, Binance (referral + Hubungkan).
-  // R102-fix2: sub-menu Salinan aktif dihapus - daftar salinan aktif
-  // pindah ke dalam tab Sinyal sebagai seksi; tinggal 2 sub-menu.
+  // R114: salinan aktif subtab sendiri "Salinan" sesudah Sinyal
+  // (perintah user; membalik R102-fix2 yang menempelkannya di Sinyal).
   const html = `<div class="subtabs" role="tablist">
     <button class="subtab" role="tab" data-ftab="signals" aria-selected="${S.followerTab === 'signals'}">${esc(t('profTabSignals'))}</button>
+    <button class="subtab" role="tab" data-ftab="copies" aria-selected="${S.followerTab === 'copies'}">${esc(t('profTabCopies'))}</button>
     <button class="subtab" role="tab" data-ftab="auto" aria-selected="${S.followerTab === 'auto'}">${esc(t('acTab'))}</button>
     <button class="subtab" role="tab" data-ftab="binance" aria-selected="${S.followerTab === 'binance'}">${esc(t('officeBinanceTab'))}</button>
   </div><div id="office-follower-body"></div>`;
@@ -6876,8 +6898,22 @@ function renderOfficeFollowerTab() {
     renderAutoCopyTab(box);
     return;
   }
-  // R102-fix2: branch 'copies' DIHAPUS - daftar salinan aktif pindah
-  // ke cabang Sinyal (seksi di ATAS, non-HISTORY; R102-fix3).
+  if (S.followerTab === 'copies') {
+    // R114: subtab Salinan - jurnal salinan aktif pindah utuh dari
+    // seksi di tab Sinyal. Isi sama persis: hanya PENDING/AKTIF,
+    // salinan 'revoked' hanya di Riwayat (R103b Q3), baris jurnal
+    // menerima objek copy penuh untuk status order + label dicabut.
+    const activeCopies = S.myCopies
+      .map((c) => ({ sig: one(c.signals) || c.signal_snapshot, copy: c, copyId: c.id, copyStatus: c.status, copyCreatedAt: c.created_at }))
+      .filter((x) => x.sig && x.copy.status !== 'revoked' && (x.sig.status === 'PENDING' || x.sig.status === 'AKTIF'));
+    box.innerHTML = `<h2 style="font-size:16px; margin: 6px 0 10px;">${esc(t('officeActiveCopies'))} (${activeCopies.length})</h2>`
+      + (activeCopies.length
+        ? `<div class="hist journal-scroll" tabindex="0">` + activeCopies.map((x) => journalRowHtml(x.sig, { showTrader: true, isCopy: true, copy: x.copy, copyId: x.copyId, copyStatus: x.copyStatus, copyCreatedAt: x.copyCreatedAt })).join('') + `</div>`
+        : `<div class="empty"><strong>${S.myCopies.length === 0 ? t('jrnlEmpty') : t('jrnlNoActive')}</strong></div>`);
+    bindSignalCards(box);
+    bindJournalRows(box);
+    return;
+  }
   // R39: tab Sinyal (default) — sinyal terbuka dari trader yang diikuti
   // (chip Semua/Pending/Aktif) + Riwayat salinan selesai (chip Riwayat +
   // filter tanggal). Persis bagian Sinyal lama, hanya menjadi tab sendiri.
@@ -6896,34 +6932,10 @@ function renderOfficeFollowerTab() {
   const doneSigs = doneCopies.map((x) => x.sig);
   const fchip = (val, label, n) => `<button class="chip" type="button" data-ffilter="${val}" aria-pressed="${f === val}">${esc(label)}${n !== undefined ? ` (${n})` : ''}</button>`;
   const filtersHtml = `<div class="pfilters">${fchip('ALL', t('pfAll', { n: openSigs.length }))}${fchip('PENDING', t('pfPending'))}${fchip('AKTIF', t('pfActive'))}<button class="chip hist-tab" type="button" data-ffilter="HISTORY" aria-pressed="${f === 'HISTORY'}">${esc(t('tabHistory'))} (${doneSigs.length})</button></div>`;
-  // R102-fix3: seksi Salinan aktif di ATAS (perintah user 2026-12-01
-  // 23:57 WIB) - di atas h2 "Sinyal dari trader yang kamu ikuti".
-  // Isi VERBATIM dari tab copies lama: hanya PENDING/AKTIF; Riwayat
-  // tetap tampilan chip HISTORY. H2 seksi kembali ke 6px 0 10px
-  // (elemen pertama, seperti saat masih jadi tab sendiri).
-  // Tanpa bind tambahan: bindSignalCards di bawah sudah memanggil
-  // bindFollowSubscribe (tombol Langganan baris terkunci), dan
-  // bindJournalRows mengikat tombol batal (data-uncopy) + Ubah risiko
-  // (data-cpedit) + Detail.
-  let html = '';
-  if (f !== 'HISTORY') {
-    // Ronde 103b (Q3): salinan 'revoked' TIDAK tampil di Salinan aktif
-    // (hanya Riwayat); baris jurnal menerima objek copy penuh untuk
-    // status order + label dicabut + perkiraan Q4.
-    const activeCopies = S.myCopies
-      .map((c) => ({ sig: one(c.signals) || c.signal_snapshot, copy: c, copyId: c.id, copyStatus: c.status, copyCreatedAt: c.created_at }))
-      .filter((x) => x.sig && x.copy.status !== 'revoked' && (x.sig.status === 'PENDING' || x.sig.status === 'AKTIF'));
-    html += `<h2 style="font-size:16px; margin: 6px 0 10px;">${esc(t('officeActiveCopies'))} (${activeCopies.length})</h2>`
-      + (activeCopies.length
-        ? `<div class="hist journal-scroll" tabindex="0">` + activeCopies.map((x) => journalRowHtml(x.sig, { showTrader: true, isCopy: true, copy: x.copy, copyId: x.copyId, copyStatus: x.copyStatus, copyCreatedAt: x.copyCreatedAt })).join('') + `</div>`
-        : `<div class="empty"><strong>${S.myCopies.length === 0 ? t('jrnlEmpty') : t('jrnlNoActive')}</strong></div>`);
-  }
-  // H2 Sinyal: margin atas 22px (ritme pemisah seksi) bila seksi
-  // tampil di atasnya, 6px bila HISTORY (tanpa seksi, h2 jadi elemen
-  // pertama). .hist/.empty tidak punya margin bawah, jadi tanpa 22px
-  // ini daftar salinan menempel ke h2 Sinyal.
-  const sigH2Top = f !== 'HISTORY' ? '22px' : '6px';
-  html += `<h2 style="font-size:16px; margin: ${sigH2Top} 0 10px;">${esc(t('officeFollowSignals'))}</h2>`;
+  // R114: subtab Sinyal tinggal sinyal dari trader yang diikuti
+  // (chip Riwayat tetap riwayat salinan selesai); salinan aktif
+  // ada di subtab Salinan.
+  let html = `<h2 style="font-size:16px; margin: 6px 0 10px;">${esc(t('officeFollowSignals'))}</h2>`;
   html += filtersHtml;
   if (f === 'HISTORY') {
     // B2-03: baris terpisah — chip "Semua" + Filter tanggal (seperti
