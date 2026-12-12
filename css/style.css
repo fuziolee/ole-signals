@@ -1101,8 +1101,10 @@ html[data-theme="dark"] .score-hrow b { color: #38BDF8; }
 .profile-head .avatar-lg { width: 64px; height: 64px; font-size: 22px; margin: 0; flex: none; }
 .profile-head h2 { margin: 0; font-size: 28px; font-weight: 800; }
 .profile-head .sub { color: var(--muted); font-size: 14px; }
-.profile-head .followbox { margin-left: auto; text-align: right; }
-.profile-head .followers { font-size: 13px; color: var(--muted); margin-top: 6px; }
+/* R115: baris aksi satu baris sejajar; jumlah pengikut di baris sub
+   bawah username, bukan lagi yatim di bawah tombol. */
+.profile-head .followbox { margin-left: auto; display: flex; align-items: center; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
+.profile-head .followers { white-space: nowrap; }
 .profile-head .profile-id { flex: 1; min-width: 0; }
 .profile-name { font-size: 20px; font-weight: 800; }
 
