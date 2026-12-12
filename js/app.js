@@ -102,8 +102,9 @@ const S = {
   profileSub: null, // R25: sub-halaman Profil: null | 'kyc' | 'detail'
   wdAdd: false, // form tambah Akun Penarikan sedang dibuka
   followFilter: 'ALL',
+  copyFilter: 'ACTIVE', // R116: chip subtab Salinan - 'ACTIVE' | 'HISTORY'
   followerTab: 'signals', // R114: sub-menu Follower - 'signals' | 'copies' | 'auto' (R104c) | 'binance'
-  followerRange: 'ALL', // filter tanggal Riwayat follower (Sinyal)
+  followerRange: 'ALL', // filter tanggal Riwayat salinan (subtab Salinan)
   followerCustom: { from: '', to: '' },
   dateFilterOpen: '',
   dateFilterDraft: null,
@@ -6897,63 +6898,77 @@ function renderOfficeFollowerTab() {
     return;
   }
   if (S.followerTab === 'copies') {
-    // R114: subtab Salinan - jurnal salinan aktif pindah utuh dari
-    // seksi di tab Sinyal. Isi sama persis: hanya PENDING/AKTIF,
+    // R114: subtab Salinan - jurnal salinan aktif. R116: riwayat
+    // salinan selesai pindah ke sini dari chip Riwayat tab Sinyal
+    // (keputusan user: riwayat sinyal diikuti tidak perlu, yang
+    // perlu riwayat sinyal yang disalin). Chip Salinan aktif /
+    // Riwayat; isi kedua daftar sama persis seperti sebelumnya,
     // salinan 'revoked' hanya di Riwayat (R103b Q3), baris jurnal
     // menerima objek copy penuh untuk status order + label dicabut.
     const activeCopies = S.myCopies
       .map((c) => ({ sig: one(c.signals) || c.signal_snapshot, copy: c, copyId: c.id, copyStatus: c.status, copyCreatedAt: c.created_at }))
       .filter((x) => x.sig && x.copy.status !== 'revoked' && (x.sig.status === 'PENDING' || x.sig.status === 'AKTIF'));
-    box.innerHTML = `<h2 style="font-size:16px; margin: 6px 0 10px;">${esc(t('officeActiveCopies'))} (${activeCopies.length})</h2>`
-      + (activeCopies.length
+    // B2-02: Riwayat hanya salinan yang SUDAH selesai (WIN/LOSS),
+    // Ronde 84: + CANCELLED/EXPIRED. Ronde 103b (Q3): salinan
+    // 'revoked' ikut Riwayat apa pun status sinyalnya.
+    const doneCopies = S.myCopies
+      .map((c) => ({ sig: one(c.signals) || c.signal_snapshot, copy: c }))
+      .filter((x) => x.sig && (['WIN', 'LOSS', 'CANCELLED', 'EXPIRED'].includes(x.sig.status) || x.copy.status === 'revoked'));
+    const cf = S.copyFilter;
+    const cchip = (val, label, n) => `<button class="chip${val === 'HISTORY' ? ' hist-tab' : ''}" type="button" data-cfilter="${val}" aria-pressed="${cf === val}">${esc(label)} (${n})</button>`;
+    let html = `<div class="pfilters">${cchip('ACTIVE', t('officeActiveCopies'), activeCopies.length)}${cchip('HISTORY', t('tabHistory'), doneCopies.length)}</div>`;
+    if (cf === 'HISTORY') {
+      // Filter tanggal seperti Riwayat trader; rentang memakai
+      // waktu salin (prototipe).
+      const range = S.followerRange;
+      const shown = doneCopies.filter((x) => withinHistRange(x.copy.created_at, range, S.followerCustom));
+      html += `<div class="pfilters"><button class="chip" type="button" data-frng="ALL" aria-pressed="${range === 'ALL'}">${esc(t('rangeAll'))}</button>${dateFilterBarHtml('follower')}</div>`;
+      html += shown.length
+        ? `<div class="hist journal-scroll tall" tabindex="0">` + shown.map((x) => journalRowHtml(x.sig, { showTrader: true, isCopy: true, copy: x.copy, copyId: x.copy.id, copyStatus: x.copy.status, copyCreatedAt: x.copy.created_at })).join('') + `</div>`
+        : `<div class="empty"><strong>${esc(range === 'ALL' ? t('officeCopyHistoryEmpty') : t('histEmptyRange'))}</strong></div>`;
+    } else {
+      html += activeCopies.length
         ? `<div class="hist journal-scroll" tabindex="0">` + activeCopies.map((x) => journalRowHtml(x.sig, { showTrader: true, isCopy: true, copy: x.copy, copyId: x.copyId, copyStatus: x.copyStatus, copyCreatedAt: x.copyCreatedAt })).join('') + `</div>`
-        : `<div class="empty"><strong>${S.myCopies.length === 0 ? t('jrnlEmpty') : t('jrnlNoActive')}</strong></div>`);
+        : `<div class="empty"><strong>${S.myCopies.length === 0 ? t('jrnlEmpty') : t('jrnlNoActive')}</strong></div>`;
+    }
+    box.innerHTML = html;
+    $$('[data-cfilter]', box).forEach((b) => {
+      b.addEventListener('click', () => {
+        S.copyFilter = b.dataset.cfilter;
+        renderOfficeFollowerTab();
+      });
+    });
+    $$('[data-frng]', box).forEach((b) => {
+      b.addEventListener('click', () => {
+        S.followerRange = b.dataset.frng;
+        renderOfficeFollowerTab();
+      });
+    });
+    bindDateFilter(box, 'follower', () => renderOfficeFollowerTab());
     bindSignalCards(box);
     bindJournalRows(box);
     return;
   }
-  // R39: tab Sinyal (default) — sinyal terbuka dari trader yang diikuti
-  // (chip Semua/Pending/Aktif) + Riwayat salinan selesai (chip Riwayat +
-  // filter tanggal). Persis bagian Sinyal lama, hanya menjadi tab sendiri.
-  // (Ronde 15 #2: sub-tab "Diikuti" dihapus — daftar trader yang diikuti
+  // R39: tab Sinyal (default) - sinyal terbuka dari trader yang diikuti
+  // (chip Semua/Pending/Aktif). R116: chip Riwayat dihapus atas
+  // keputusan user (riwayat sinyal diikuti tidak perlu); riwayat
+  // salinan selesai ada di subtab Salinan.
+  // (Ronde 15 #2: sub-tab "Diikuti" dihapus - daftar trader yang diikuti
   // kini di Cari lewat filter "Diikuti saja"; daftar langganan tidak
   // lagi punya tampilan sendiri, data/fungsi langganan tetap utuh.)
   const f = S.followFilter;
   const openSigs = followedSignals.filter((s) => s.status === 'PENDING' || s.status === 'AKTIF');
-  // B2-02: Riwayat pengikut hanya salinan yang SUDAH selesai (WIN/LOSS),
-  // Ronde 84: + CANCELLED/EXPIRED. Bukan semua sinyal dari trader yang
-  // diikuti (prototipe). Ronde 103b (Q3): salinan 'revoked' ikut Riwayat
-  // apa pun status sinyalnya (tetap tampil sebagai riwayat).
-  const doneCopies = S.myCopies
-    .map((c) => ({ sig: one(c.signals) || c.signal_snapshot, copy: c }))
-    .filter((x) => x.sig && (['WIN', 'LOSS', 'CANCELLED', 'EXPIRED'].includes(x.sig.status) || x.copy.status === 'revoked'));
-  const doneSigs = doneCopies.map((x) => x.sig);
   const fchip = (val, label, n) => `<button class="chip" type="button" data-ffilter="${val}" aria-pressed="${f === val}">${esc(label)}${n !== undefined ? ` (${n})` : ''}</button>`;
-  const filtersHtml = `<div class="pfilters">${fchip('ALL', t('pfAll', { n: openSigs.length }))}${fchip('PENDING', t('pfPending'))}${fchip('AKTIF', t('pfActive'))}<button class="chip hist-tab" type="button" data-ffilter="HISTORY" aria-pressed="${f === 'HISTORY'}">${esc(t('tabHistory'))} (${doneSigs.length})</button></div>`;
-  // R114: subtab Sinyal tinggal sinyal dari trader yang diikuti
-  // (chip Riwayat tetap riwayat salinan selesai); salinan aktif
-  // ada di subtab Salinan.
   let html = `<h2 style="font-size:16px; margin: 6px 0 10px;">${esc(t('officeFollowSignals'))}</h2>`;
-  html += filtersHtml;
-  if (f === 'HISTORY') {
-    // B2-03: baris terpisah — chip "Semua" + Filter tanggal (seperti
-    // Riwayat trader); rentang memakai waktu salin (prototipe).
-    const range = S.followerRange;
-    const shown = doneCopies.filter((x) => withinHistRange(x.copy.created_at, range, S.followerCustom));
-    html += `<div class="pfilters"><button class="chip" type="button" data-frng="ALL" aria-pressed="${range === 'ALL'}">${esc(t('rangeAll'))}</button>${dateFilterBarHtml('follower')}</div>`;
-    html += shown.length
-      ? `<div class="hist journal-scroll tall" tabindex="0">` + shown.map((x) => journalRowHtml(x.sig, { showTrader: true, isCopy: true, copy: x.copy, copyId: x.copy.id, copyStatus: x.copy.status, copyCreatedAt: x.copy.created_at })).join('') + `</div>`
-      : `<div class="empty"><strong>${esc(range === 'ALL' ? t('officeCopyHistoryEmpty') : t('histEmptyRange'))}</strong></div>`;
+  html += `<div class="pfilters">${fchip('ALL', t('pfAll', { n: openSigs.length }))}${fchip('PENDING', t('pfPending'))}${fchip('AKTIF', t('pfActive'))}</div>`;
+  const shown = f === 'ALL' ? openSigs : openSigs.filter((s) => s.status === f);
+  if (!S.myFollows.length) {
+    html += `<div class="empty"><strong>${t('officeFollowedEmpty')}</strong></div>`;
+  } else if (!shown.length) {
+    html += `<div class="empty"><strong>${esc(t('officeFollowSignalsEmpty'))}</strong></div>`;
   } else {
-    const shown = f === 'ALL' ? openSigs : openSigs.filter((s) => s.status === f);
-    if (!S.myFollows.length) {
-      html += `<div class="empty"><strong>${t('officeFollowedEmpty')}</strong></div>`;
-    } else if (!shown.length) {
-      html += `<div class="empty"><strong>${esc(t('officeFollowSignalsEmpty'))}</strong></div>`;
-    } else {
-      // Ronde 15 (#4): daftar sinyal diikuti sebagai grid 2 kolom di web.
-      html += `<div class="feed-grid">` + shown.map(signalCardHtml).join('') + `</div>`;
-    }
+    // Ronde 15 (#4): daftar sinyal diikuti sebagai grid 2 kolom di web.
+    html += `<div class="feed-grid">` + shown.map(signalCardHtml).join('') + `</div>`;
   }
   box.innerHTML = html;
   $$('[data-ffilter]', box).forEach((b) => {
@@ -6962,15 +6977,7 @@ function renderOfficeFollowerTab() {
       renderOfficeFollowerTab();
     });
   });
-  $$('[data-frng]', box).forEach((b) => {
-    b.addEventListener('click', () => {
-      S.followerRange = b.dataset.frng;
-      renderOfficeFollowerTab();
-    });
-  });
-  bindDateFilter(box, 'follower', () => renderOfficeFollowerTab());
   bindSignalCards(box);
-  bindJournalRows(box);
 }
 
 // R104c: label alasan sinyal dilewati (auto_copy_skips). Kode yang
