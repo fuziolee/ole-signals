@@ -858,10 +858,11 @@ table.board td.num, table.board th.num { text-align: right; }
 .score-hrow { display: flex; justify-content: space-between; padding: 10px 13px; border-radius: 13px; background: rgba(56, 189, 248, .08); margin-bottom: 6px; font-size: 14px; }
 .score-hrow b { color: #0284C7; }
 html[data-theme="dark"] .score-hrow b { color: #38BDF8; }
-.score-price { padding: 4px 16px 18px; border-top: 1px solid var(--line); margin-top: 6px; }
-.score-price-now { font-weight: 700; margin: 12px 0 10px; }
-.score-price-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; align-items: center; }
-.score-price-actions .btn.primary { order: 2; }
+.subs-price { padding: 0 0 16px; border-bottom: 1px solid var(--line); margin-bottom: 6px; }
+.subs-price-now { font-weight: 700; margin: 12px 0 10px; }
+.subs-price-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap; }
+.subs-price-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; align-items: center; }
+.subs-price-actions .btn.primary { order: 2; }
 @media (max-width: 480px) {
   .score-num { font-size: 52px; }
   .score-range b { font-size: 19px; }
@@ -1547,3 +1548,8 @@ details.more .more-body p { margin: 8px 0 0; color: var(--muted); font-size: 13.
   .pay-ticket { flex-direction: column; align-items: center; }
   .pay-ticket-rows { width: 100%; }
 }
+
+/* R134: detail transaksi dompet, label di atas nilai rata kiri. */
+.tx-detail-row { padding: 9px 0; border-bottom: 1px solid var(--line); }
+.tx-detail-label { display: block; font-size: 11px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }
+.tx-detail-value { display: block; margin-top: 2px; font-size: 14px; font-weight: 600; overflow-wrap: anywhere; }
