@@ -29,7 +29,7 @@
   <!-- R52/R61/R63/R64/R65: ?v=NN di-bump tiap ronde supaya CDN/browser tidak menyajikan
        bundle lama ≤5 menit setelah deploy (header live s-maxage=300).
        Bila lupa bump, kegagalan jinak: kembali ke jendela 5 menit. -->
-  <link rel="stylesheet" href="/css/style.css?v=192" />
+  <link rel="stylesheet" href="/css/style.css?v=193" />
 </head>
 <body>
   <div id="boot-splash" role="status" aria-live="polite">
@@ -176,7 +176,7 @@
         </div>
         <div class="field">
           <label for="auth-password" data-i18n="password"></label>
-          <input id="auth-password" type="password" required autocomplete="current-password" />
+          <div class="secret-input"><input id="auth-password" type="password" required autocomplete="current-password" /><button class="secret-eye" type="button" data-secret-eye data-show-key="pwShow" data-hide-key="pwHide" aria-pressed="false"></button></div>
           <div class="hint" id="password-hint" data-i18n="passwordHint"></div>
         </div>
         <!-- Ronde 63: lupa kata sandi, di bawah kolom kata sandi, halaman login. -->
@@ -185,7 +185,7 @@
         </div>
         <div class="field" id="auth-confirm-field" hidden>
           <label for="auth-password-confirm" data-i18n="passwordConfirm"></label>
-          <input id="auth-password-confirm" type="password" autocomplete="new-password" />
+          <div class="secret-input"><input id="auth-password-confirm" type="password" autocomplete="new-password" /><button class="secret-eye" type="button" data-secret-eye data-show-key="pwShow" data-hide-key="pwHide" aria-pressed="false"></button></div>
           <div class="hint" id="password-match-hint"></div>
         </div>
         <button class="btn primary" type="submit" id="auth-submit"></button>
@@ -224,7 +224,7 @@
         <div class="page-head"><h2 data-i18n="resetPwTitle"></h2></div>
         <div class="field">
           <label for="reset-password" data-i18n="password"></label>
-          <input id="reset-password" type="password" required autocomplete="new-password" minlength="8" />
+          <div class="secret-input"><input id="reset-password" type="password" required autocomplete="new-password" minlength="8" /><button class="secret-eye" type="button" data-secret-eye data-show-key="pwShow" data-hide-key="pwHide" aria-pressed="false"></button></div>
           <div class="hint" data-i18n="passwordHint"></div>
           <!-- Ronde 63 (amandemen): meter kekuatan kata sandi. Aturan sama
                dengan passwordValid: min 8 + angka + huruf kapital. Panjang
@@ -238,7 +238,7 @@
         </div>
         <div class="field">
           <label for="reset-confirm" data-i18n="passwordConfirm"></label>
-          <input id="reset-confirm" type="password" required autocomplete="new-password" />
+          <div class="secret-input"><input id="reset-confirm" type="password" required autocomplete="new-password" /><button class="secret-eye" type="button" data-secret-eye data-show-key="pwShow" data-hide-key="pwHide" aria-pressed="false"></button></div>
           <div class="hint" id="reset-match-hint"></div>
         </div>
         <button class="btn primary" type="submit" id="reset-submit" data-i18n="resetSubmit"></button>
@@ -269,6 +269,6 @@
   <div id="toasts" aria-live="polite"></div>
 
   <script src="/js/qrcode.js"></script>
-  <script type="module" src="/js/app.js?v=192"></script>
+  <script type="module" src="/js/app.js?v=193"></script>
 </body>
 </html>
