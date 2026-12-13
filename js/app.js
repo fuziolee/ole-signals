@@ -457,8 +457,19 @@ function subPriceOfTrader(traderId) {
   const v = tr.subscription_price_usd;
   return (v === null || v === undefined) ? 0 : Number(v);
 }
+// R130: satu sumber langganan aktif, cermin has_active_subscription
+// server: status active DAN ends_at belum lewat (status bisa basi).
+// Label langganan diturunkan dari baris ini, bukan harga trader kini:
+// harga bisa direstore kosong sesudah langganan berbayar aktif.
+function isActiveSubscription(x) {
+  return !!x && x.status === 'active' && !!x.ends_at
+    && Date.parse(x.ends_at) > Date.now();
+}
+function activeSubscription(traderId) {
+  return S.mySubs.find((x) => x.trader_id === traderId && isActiveSubscription(x)) || null;
+}
 function isSubscribedTo(traderId) {
-  return S.mySubs.some((x) => x.trader_id === traderId && x.status === 'active');
+  return !!activeSubscription(traderId);
 }
 // D02: hanya PENDING/AKTIF yang berbayar yang terkunci — WIN/LOSS selalu
 // publik, trader gratis tidak pernah terkunci, pelanggan tidak terkunci.
@@ -522,6 +533,12 @@ function followBtnHtml(traderId) {
 }
 function subscribeBtnHtml(traderId) {
   if (S.user && traderId === S.user.id) return '';
+  // R130: sudah berlangganan aktif (berbayar maupun gratis) labelnya
+  // Berlangganan, bukan Langganan Gratis/harga kini. Klik tetap jalur
+  // perpanjang yang ada untuk langganan berbayar.
+  if (activeSubscription(traderId)) {
+    return `<button class="btn active" type="button" data-subscribe="${esc(traderId)}" aria-pressed="true">${esc(t('subscribed'))}</button>`;
+  }
   const price = subPriceOfTrader(traderId);
   const label = price > 0
     ? `${esc(t('subscribe'))} · ${esc(fmtUsdtPrice(price))}${esc(t('perMonth'))}`
@@ -529,6 +546,9 @@ function subscribeBtnHtml(traderId) {
   return `<button class="btn" type="button" data-subscribe="${esc(traderId)}">${label}</button>`;
 }
 function subBadgeHtml(traderId) {
+  if (activeSubscription(traderId)) {
+    return `<span class="subbadge">${esc(t('subscribed'))}</span>`;
+  }
   const price = subPriceOfTrader(traderId);
   return price > 0
     ? `<span class="subbadge">${esc(t('subscribe'))} ${esc(fmtUsdtPrice(price))}${esc(t('perMonth'))}</span>`
@@ -694,7 +714,12 @@ function bindFollowSubscribe(root) {
       // Gratis/di bawah L5 tetap jujur menyusul seperti sebelumnya,
       // kecuali harga terpasang tapi level turun: dialog yang
       // menjelaskan penjualan berbayar ditutup.
-      if (!(subPriceOfTrader(traderId) > 0)) { toast(t('subscribeSoon')); return; }
+      const sub = activeSubscription(traderId);
+      // R130: langganan gratis aktif tidak perlu diperpanjang. Langganan
+      // berbayar aktif tetap masuk dialog perpanjang walau harga kini
+      // kosong; server yang menjelaskan keadaan penjualan saat ini.
+      if (sub && !(Number(sub.price_usd) > 0)) { toast(t('subscribed')); return; }
+      if (!sub && !(subPriceOfTrader(traderId) > 0)) { toast(t('subscribeSoon')); return; }
       if (!S.user) { toast(t('subscribeSoon')); return; }
       if (!S.profile?.username) {
         const ok = await ensureFollowerUsername();
@@ -4858,14 +4883,17 @@ function traderCardHtml(tr, rank, badge) {
   const st = statsForTrader(tr.profile_id);
   const ddUsd = (st.drawdown && st.drawdown.usd) || 0; // R16: Max DD kartu Cari
   const price = tr.subscription_price_usd;
-  // D34: lencana langganan dalam IDR (fmtIDR prototipe).
+  // R130: berlangganan aktif cukup satu pill Berlangganan menggantikan
+  // pill harga/Gratis di semua tab, tidak duplikat di tab Langganan.
+  const sub = activeSubscription(tr.profile_id);
   const subBadge = price !== null && price !== undefined && Number(price) > 0
     ? `${esc(t('subscribe'))} ${esc(fmtUsdtPrice(price))}${esc(t('perMonth'))}`
     : esc(t('profFree'));
-  // R17: lencana tab — HANYA di tab Diikuti/Langganan (kartu Traders
-  // tidak berubah, sesuai Ronde 16).
-  const badgeHtml = badge === 'followed' ? `<span class="pill">${esc(t('followed'))}</span>`
-    : badge === 'subscribed' ? `<span class="pill gold">${esc(t('subscribed'))}</span>` : '';
+  // R17: lencana tab Diikuti tetap; pill Berlangganan dari langganan
+  // aktif sendiri, bukan dari tab.
+  const badgeHtml = sub ? `<span class="pill gold">${esc(t('subscribed'))}</span>`
+    : badge === 'followed' ? `<span class="pill">${esc(t('followed'))}</span>` : '';
+  const pricePillHtml = sub ? '' : `<span class="pill">${subBadge}</span>`;
   const handle = traderHandle(tr); // publik: hanya @username (ronde 5)
   const folN = S.followerCounts[tr.profile_id];
   // R34 (audit B-1/S-3): pola "—" Ronde 26 — trader tanpa trade tertutup
@@ -4892,7 +4920,7 @@ function traderCardHtml(tr, rank, badge) {
         <div class="cell"><div class="v ${ddUsd > 0 ? 'pips-neg' : ''}">${ddUsd > 0 ? '-' + esc(fmtUsd(ddUsd)) : '—'}</div><div class="k">${esc(t('stMaxDDShort'))}</div></div>
       </div>
     </div>
-    <div class="meta">${badgeHtml}<span class="pill">${subBadge}</span><span class="fol">${folN === undefined ? '—' : esc(t('followersCount', { n: folN }))}</span></div>
+    <div class="meta">${badgeHtml}${pricePillHtml}<span class="fol">${folN === undefined ? '—' : esc(t('followersCount', { n: folN }))}</span></div>
     <div class="actions"><div class="actions-row">${followBtnHtml(tr.profile_id)}${subscribeBtnHtml(tr.profile_id)}</div><button class="btn view-full" type="button" data-act="view" data-trader="${esc(tr.profile_id)}">${esc(t('sigViewTrader'))}</button></div>
   </article>`;
 }
@@ -4925,7 +4953,7 @@ function renderSearchList() {
   const tabScope = S.searchTab === 'followed'
     ? new Set(S.myFollows.map((x) => x.trader_id))
     : S.searchTab === 'subs'
-      ? new Set(S.mySubs.filter((x) => x.status === 'active').map((x) => x.trader_id))
+      ? new Set(S.mySubs.filter(isActiveSubscription).map((x) => x.trader_id))
       : null;
   let rows = S.traders.filter((tr) => {
     if (tabScope && !tabScope.has(tr.profile_id)) return false;
@@ -4993,7 +5021,7 @@ function renderSearchList() {
     // di menu Cari...") + <br />-nya tidak cocok di konteks tab Cari.)
     let key = 'searchNoMatch';
     if (S.searchTab === 'followed' && S.myFollows.length === 0) key = 'searchFollowedEmpty';
-    if (S.searchTab === 'subs' && !S.mySubs.some((x) => x.status === 'active')) key = 'searchSubsEmpty';
+    if (S.searchTab === 'subs' && !S.mySubs.some(isActiveSubscription)) key = 'searchSubsEmpty';
     html += `<div class="empty"><strong>${esc(t(key))}</strong></div>`;
     list.innerHTML = html;
     return;
@@ -7113,8 +7141,7 @@ async function renderAutoCopyTab(box) {
     box.innerHTML = emptyNetErrHtml();
     return;
   }
-  const now = Date.now();
-  const activeSubs = (subs || []).filter((s) => s.status === 'active' && s.ends_at && Date.parse(s.ends_at) > now);
+  const activeSubs = (subs || []).filter(isActiveSubscription);
   const settingsByTrader = new Map((settings || []).map((s) => [s.trader_id, s]));
   const riskOf = (traderId) => {
     const st = settingsByTrader.get(traderId);
