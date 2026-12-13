@@ -7798,7 +7798,7 @@ function payQrSvg(ticket) {
     if (!qlib) return '';
     const micro = BigInt(Math.round(Number(ticket.amount_due_usdt) * 1000000));
     const wei = (micro * (10n ** 12n)).toString();
-    const payload = 'ethereum:0x55d398326f99059fF775485246999027B3197955@56'
+    const payload = 'ethereum:' + ticket.token_contract + '@' + ticket.chain_id
       + '/transfer?address=' + ticket.platform_address + '&uint256=' + wei;
     const qr = qlib(0, 'M');
     qr.addData(payload);
@@ -7876,6 +7876,7 @@ function paintPayDialog() {
   const st = pay.state;
   const price = Number(st.price_usd ?? subPriceOfTrader(pay.traderId)) || 0;
   let html = `<p class="lead-sm"><strong>${esc(t('paySummary', { name, price: fmtUsdtAmount(price) }))}</strong></p>`;
+  if (st.mode === 'testnet') html += `<div class="notice err">${esc(t('payTestnet'))}</div>`;
   if (pay.successEndsAt) {
     html += `<div class="notice">${esc(t('paySuccess', { time: fmtDate(pay.successEndsAt) }))}</div>`
       + `<div class="detail-actions"><button type="button" class="btn primary" id="pay-close">${esc(t('close'))}</button></div>`;
@@ -7905,7 +7906,7 @@ function paintPayDialog() {
       + payRowHtml(t('payAmountDue'), esc(fmtUsdtAmount(ticket.amount_due_usdt)))
       + (Number(ticket.dompet_applied_usdt) > 0
         ? payRowHtml(t('payDompetApplied'), esc(fmtUsdtAmount(ticket.dompet_applied_usdt))) : '')
-      + payRowHtml(t('payNetwork'), esc(ticket.network))
+      + payRowHtml(t('payNetwork'), esc(ticket.mode === 'testnet' ? 'BSC Testnet (97)' : ticket.network))
       + payRowHtml(t('payPlatformAddress'), esc(ticket.platform_address))
       + payRowHtml(t('paySender'), esc(shortAddress(ticket.sender_address)))
       + `</div></div>`
