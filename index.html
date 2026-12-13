@@ -29,14 +29,14 @@
   <!-- R52/R61/R63/R64/R65: ?v=NN di-bump tiap ronde supaya CDN/browser tidak menyajikan
        bundle lama ≤5 menit setelah deploy (header live s-maxage=300).
        Bila lupa bump, kegagalan jinak: kembali ke jendela 5 menit. -->
-  <link rel="stylesheet" href="/css/style.css?v=163" />
+  <link rel="stylesheet" href="/css/style.css?v=168" />
 </head>
 <body>
   <div id="boot-splash" role="status" aria-live="polite">
     <div class="boot-box">
       <div class="logo">OLE <em>Signals</em></div>
       <p class="boot-err" id="boot-error" hidden>Gagal memuat aplikasi &mdash; koneksi ke server mungkin bermasalah. Periksa koneksimu lalu coba lagi.</p>
-      <button class="btn primary" id="boot-retry" type="button" hidden>Muat ulang</button>
+      <button class="iconbtn primary" id="boot-retry" type="button" hidden aria-label="Muat ulang" title="Muat ulang"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg></button>
     </div>
   </div>
   <script>
@@ -139,7 +139,7 @@
       <!-- Bantuan & Panduan (sub-halaman Profil; Ronde 15 #3: gabungan) -->
       <section class="view" id="view-helpguide" aria-label="Bantuan dan Panduan">
         <div class="row">
-          <button class="btn ghost" id="btn-helpguide-back" type="button"><span data-i18n="backProfile"></span></button>
+          <button class="iconbtn backbtn" id="btn-helpguide-back" type="button" aria-label="Kembali ke Profil" title="Kembali ke Profil"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m15 18-6-6 6-6"/></svg></button>
         </div>
         <h1 data-i18n="helpGuideTitle"></h1>
         <p class="sub" data-i18n="helpGuideSub"></p>
@@ -269,6 +269,6 @@
   <div id="toasts" aria-live="polite"></div>
 
   <script src="/js/qrcode.js"></script>
-  <script type="module" src="/js/app.js?v=163"></script>
+  <script type="module" src="/js/app.js?v=168"></script>
 </body>
 </html>
