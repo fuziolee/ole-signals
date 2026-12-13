@@ -8625,8 +8625,8 @@ function renderWallet() {
     + `<div class="wal-hero"><span class="demo-badge">${esc(t('walletHeroBadge'))}</span>`
     + `<div class="wal-bal-label">${esc(t('walletBalLabel'))}</div><div class="wal-bal-value mono">${esc(fmtUsdtAmount(st ? st.balance_usdt : 0))}</div>`
     + `<div class="wal-actions"><button type="button" class="btn" disabled>${esc(t('walletWithdraw'))}</button></div>`
-    // R132: wallet utama + aturan/status penarikan ringkas di dalam
-    // kartu saldo yang sama, baris label-nilai, alamat dipotong tengah.
+    // R133: wallet utama + aturan/status penarikan di dalam kartu saldo
+    // yang sama, tiap baris bertumpuk rata kiri label di atas nilai.
     + `<div class="wal-info">`
     + (mainWallet
       ? `<div class="wal-info-row"><span class="wal-info-label">${esc(t('walletMain'))}</span>`
@@ -8638,8 +8638,8 @@ function renderWallet() {
     + `<div class="wal-info-row"><span class="wal-info-label">${esc(t('walletWithdrawLabel'))}</span>`
     + `<span class="wal-info-value">${esc(t('walletLead'))}</span></div>`
     + `<div class="wal-info-row"><span class="wal-info-label">${esc(t('walletStatus'))}</span>`
-    + `<span class="wal-info-value wal-status-value">${esc(t('walletSoon'))}`
-    + (kycVerified ? '' : ` <span class="kyc-note">${esc(t('walletKycLock'))}</span>`)
+    + `<span class="wal-info-value wal-status-value"><span class="wal-status-line">${esc(t('walletSoon'))}</span>`
+    + (kycVerified ? '' : `<span class="wal-status-line kyc-note">${esc(t('walletKycLock'))}</span>`)
     + `</span></div></div></div>`
     + `</div><div class="card">`
     + `<div class="subtabs" role="tablist" aria-label="${esc(t('walletTitle'))}">`
