@@ -1612,21 +1612,31 @@ function refreshLoginLock() {
   }
 }
 
-// Meter kekuatan kata sandi (amandemen pratinjau): aturan SAMA dengan
-// passwordValid (min 8 + angka + huruf kapital); panjang >= 12 hanya
-// bonus skor, tidak pernah menggagalkan submit.
-function refreshPwMeter() {
-  const pw = $('#reset-password').value || '';
+// Meter kekuatan kata sandi (amandemen pratinjau, R148 dipakai reset +
+// Ubah Kata Sandi): aturan SAMA dengan passwordValid (min 8 + angka +
+// huruf kapital); panjang >= 12 hanya bonus skor, tidak pernah
+// menggagalkan submit. Markup reset statis di index.html memakai id
+// reset-meter-fill/reset-rules yang sama polanya.
+function pwMeterHtml(prefix) {
+  return `<div class="pw-meter"><div class="pw-meter-fill" id="${prefix}-meter-fill"></div></div>
+          <ul class="pw-rules" id="${prefix}-rules">
+            <li data-rule="len"><span class="rule-dot"></span><span>${esc(t('ruleLen'))}</span></li>
+            <li data-rule="num"><span class="rule-dot"></span><span>${esc(t('ruleNum'))}</span></li>
+            <li data-rule="upper"><span class="rule-dot"></span><span>${esc(t('ruleUpper'))}</span></li>
+          </ul>`;
+}
+function refreshPwMeter(prefix, value) {
+  const pw = value || '';
   const lenOk = pw.length >= 8;
   const numOk = /[0-9]/.test(pw);
   const upOk = /[A-Z]/.test(pw);
   const score = (lenOk ? 1 : 0) + (numOk ? 1 : 0) + (upOk ? 1 : 0) + (pw.length >= 12 ? 1 : 0);
-  const fill = $('#reset-meter-fill');
+  const fill = $('#' + prefix + '-meter-fill');
   if (fill) {
     fill.style.width = (score * 25) + '%';
     fill.className = 'pw-meter-fill' + (score <= 1 ? ' weak' : score === 2 ? ' mid' : ' strong');
   }
-  document.querySelectorAll('#reset-rules li').forEach((li) => {
+  document.querySelectorAll('#' + prefix + '-rules li').forEach((li) => {
     const rule = li.dataset.rule;
     li.classList.toggle('ok', rule === 'len' ? lenOk : rule === 'num' ? numOk : upOk);
   });
@@ -1669,7 +1679,7 @@ function showAuthScreen(name) {
     $('#reset-submit').disabled = !ok;
     if (!ok) { errBox.textContent = t('resetLinkInvalid'); errBox.hidden = false; }
     refreshResetHint();
-    refreshPwMeter();
+    refreshPwMeter('reset', $('#reset-password').value);
   }
 }
 
@@ -1851,7 +1861,7 @@ function refreshResetHint() {
 $('#reset-password').addEventListener('input', refreshResetHint);
 $('#reset-confirm').addEventListener('input', refreshResetHint);
 // Ronde 63 (amandemen): meter kekuatan mengikuti aturan passwordValid.
-$('#reset-password').addEventListener('input', refreshPwMeter);
+$('#reset-password').addEventListener('input', () => refreshPwMeter('reset', $('#reset-password').value));
 
 // Masuk ke layar atur ulang dari link email. Sesi recovery dibuat boot
 // secara eksplisit (setSession / exchangeCodeForSession), bukan oleh klien.
@@ -8527,12 +8537,13 @@ function renderSettingsPwForm(body) {
         <div class="field">
           <label for="pw-new">${esc(t('secPwNew'))}</label>
           ${secretInputHtml('<input id="pw-new" type="password" autocomplete="new-password" />')}
+          ${pwMeterHtml('pw')}
         </div>
         <div class="field">
           <label for="pw-confirm">${esc(t('secPwRepeat'))}</label>
           ${secretInputHtml('<input id="pw-confirm" type="password" autocomplete="new-password" />')}
+          <div class="hint match-hint" id="pw-match-hint"></div>
         </div>
-        <div class="hint" id="pw-match-hint"></div>
         ${codeInputHtml('pw-code', 'pw-get-code', t('secVerifyCode'), 'password',
           codeDestinationHint(S.user?.email))}
         <div class="notice err" id="pw-err" hidden></div>
@@ -8561,7 +8572,10 @@ function renderSettingsPwForm(body) {
       pwMatchHint.classList.add('bad');
     }
   };
-  pwNew.addEventListener('input', refreshPwHint);
+  pwNew.addEventListener('input', () => {
+    refreshPwHint();
+    refreshPwMeter('pw', pwNew.value);
+  });
   pwCf.addEventListener('input', refreshPwHint);
   const readPwForm = () => {
     $('#pw-err').hidden = true;
