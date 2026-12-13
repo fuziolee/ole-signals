@@ -870,7 +870,8 @@ html[data-theme="dark"] .score-hrow b { color: #38BDF8; }
 .subcard h3 { font-size: 15.5px; margin: 10px 0 6px; }
 .subcard p { color: var(--muted); font-size: 13.5px; margin: 0 0 10px; }
 /* R102: sub-tab Binance - kartu referral + Hubungkan Binance. */
-.bin-reg .btn.primary { text-decoration: none; margin-bottom: 4px; }
+/* R124: Daftar di Binance ringkas rata kiri, tidak membentang. */
+.bin-reg .btn.primary { text-decoration: none; margin: 0 auto 4px 0; }
 .bin-reg .note { margin-bottom: 10px; }
 .dir-toggle button span { display: block; font-size: 11px; font-weight: 400; margin-top: 2px; }
 .dir-toggle button:disabled { opacity: .55; cursor: not-allowed; }
@@ -1124,6 +1125,8 @@ html[data-theme="dark"] .score-hrow b { color: #38BDF8; }
 /* Tombol ikon bulat (bagikan, kamera) */
 .iconbtn { appearance: none; background: var(--panel); border: 1px solid var(--line); color: var(--ink); border-radius: 50%; width: 40px; height: 40px; display: inline-grid; place-items: center; cursor: pointer; font-size: 16px; flex: none; }
 .iconbtn svg { width: 18px; height: 18px; }
+/* R124: ikon pensil ubah lebih kecil, tombol tetap 40px. */
+.iconbtn.edit svg { width: 14px; height: 14px; }
 /* R119: varian primary tombol ikon (Cari, Tambah wallet, Muat ulang). */
 .iconbtn.primary { background: var(--teal); border-color: var(--teal); color: var(--teal-ink); }
 .iconbtn.primary:hover { background: var(--teal-hover); border-color: var(--teal-hover); }
