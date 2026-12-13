@@ -410,6 +410,14 @@ h2, h3 { font-family: "Archivo", "Source Sans 3", system-ui, sans-serif; }
 .code-input-btn:hover { color: var(--teal-hover); }
 .code-input-btn:disabled { color: var(--muted); cursor: default; }
 .code-input-btn:focus-visible { outline: 2px solid var(--teal); outline-offset: -2px; border-radius: var(--radius-sm); }
+/* R147: ikon mata di dalam kolom kanan kata sandi + secret API.
+   Target sentuh 44px, ruang kanan input dicadangkan. */
+.secret-input { position: relative; }
+.secret-input input { padding-right: 48px; min-height: 44px; }
+.secret-eye { position: absolute; top: 0; right: 0; width: 44px; height: 100%; min-height: 44px; display: grid; place-items: center; background: none; border: 0; color: var(--muted); cursor: pointer; }
+.secret-eye svg { width: 18px; height: 18px; }
+.secret-eye:hover { color: var(--ink); }
+.secret-eye:focus-visible { outline: 2px solid var(--teal); outline-offset: -2px; border-radius: var(--radius-sm); }
 .card {
   background: var(--panel); border: 1px solid var(--line);
   border-radius: var(--radius); box-shadow: var(--shadow); padding: 20px; margin-bottom: 12px;
@@ -896,8 +904,6 @@ html[data-theme="dark"] .score-hrow b { color: #38BDF8; }
 .dir-toggle button span { display: block; font-size: 11px; font-weight: 400; margin-top: 2px; }
 .dir-toggle button:disabled { opacity: .55; cursor: not-allowed; }
 .bin-soon { display: inline-block; font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 999px; background: var(--panel-2); margin-top: 6px; }
-.bin-secret-row { display: flex; gap: 8px; align-items: stretch; }
-.bin-secret-row input { flex: 1; min-width: 0; }
 .bin-perm { margin: 14px 0; }
 .bin-perm-title { font-size: 13px; font-weight: 700; margin-bottom: 4px; }
 .bin-perm-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 0; border-top: 1px solid var(--line); }
