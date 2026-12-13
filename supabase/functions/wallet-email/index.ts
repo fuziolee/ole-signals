@@ -1,7 +1,9 @@
-// OLE Signals - Edge Function wallet-email (R117 + R141).
+// OLE Signals - Edge Function wallet-email (R117 + R141 + R146).
 // Konfirmasi email tambah/hapus wallet + buka beku, email notifikasi
-// tambah/hapus berisi tautan "Ini bukan saya", dan ubah email akun
-// (kode ke email baru + kata sandi saat ini, R141). Satu fungsi supaya
+// tambah/hapus berisi tautan "Ini bukan saya", ubah email akun
+// (kode ke email baru + kata sandi saat ini, R141), dan ubah kata
+// sandi (kode ke email akun, tanpa kata sandi saat ini, R146).
+// Satu fungsi supaya
 // pengirim Gmail SMTP dan secretnya tidak diduplikasi.
 //
 // KEAMANAN: identitas SELALU dari JWT (auth.getUser). Kode konfirmasi
@@ -223,22 +225,24 @@ Deno.serve(async (req) => {
     return json({ ...data, email_notification: emailNotification });
   }
 
-  // --- R141: ambil kode ubah email (kode ke email BARU) ---
-  if (body.action === "email_request" || body.action === "email_confirm") {
+  // --- R141/R146: ubah email / ubah kata sandi ---
+  // Preamble sama: SMTP siap + batas laju dihitung dulu. Ubah email
+  // (R141) wajib kata sandi saat ini diverifikasi server; ubah kata
+  // sandi (R146) tanpa kata sandi saat ini atas perintah user,
+  // penjaganya kode email + batas laju + kunci penarikan 24 jam.
+  // Kata sandi tidak disimpan/dicatat.
+  if (["email_request", "email_confirm", "password_request", "password_confirm"]
+    .includes(String(body.action))) {
     if (!smtpPassword) {
       return json({
         ok: false, code: "email_not_configured",
         message: "Pengiriman email belum dikonfigurasi di server. Hubungi admin.",
       }, 503);
     }
-    const password = typeof body.password === "string" ? body.password : "";
-    if (!password || password.length > 256) {
-      return json({ ok: false, code: "password_wrong",
-        message: "Kata sandi saat ini salah." }, 400);
-    }
-    const rateAction = body.action === "email_request" ? "request" : "confirm";
+    const isPassword = String(body.action).startsWith("password_");
+    const rateAction = String(body.action).endsWith("_request") ? "request" : "confirm";
     const { data: rate, error: rateError } = await serviceClient.rpc(
-      "consume_email_change_attempt",
+      isPassword ? "consume_password_change_attempt" : "consume_email_change_attempt",
       { p_user_id: user.id, p_action: rateAction },
     );
     if (rateError || !rate) {
@@ -246,11 +250,15 @@ Deno.serve(async (req) => {
         message: "Server tidak bisa memproses. Coba lagi nanti." }, 502);
     }
     if (!rate.ok) return json(rate, 429);
-    const passwordOk = await verifyCurrentPassword(
-      supabaseUrl, anonKey, user.id, user.email, password);
-    if (!passwordOk) {
-      return json({ ok: false, code: "password_wrong",
-        message: "Kata sandi saat ini salah." }, 400);
+    const newPassword = typeof body.new_password === "string" ? body.new_password : "";
+    if (!isPassword) {
+      const password = typeof body.password === "string" ? body.password : "";
+      if (!password || password.length > 256
+        || !await verifyCurrentPassword(
+          supabaseUrl, anonKey, user.id, user.email, password)) {
+        return json({ ok: false, code: "password_wrong",
+          message: "Kata sandi saat ini salah." }, 400);
+      }
     }
 
     if (body.action === "email_request") {
@@ -284,15 +292,118 @@ Deno.serve(async (req) => {
         expires_at: data.expires_at });
     }
 
-    // --- R141: kirim (klaim kode, ubah email Auth, finalisasi) ---
+    if (body.action === "email_confirm") {
+      // --- R141: kirim (klaim kode, ubah email Auth, finalisasi) ---
+      const requestId = typeof body.request_id === "string" ? body.request_id : "";
+      const code = typeof body.code === "string" ? body.code : "";
+      if (!/^[0-9a-f-]{36}$/i.test(requestId) || !/^\d{6}$/.test(code)) {
+        return json({ ok: false, code: "codewrong",
+          message: "Kode salah. Periksa email baru Anda dan coba lagi." }, 400);
+      }
+      const { data: claim, error: claimError } = await serviceClient.rpc(
+        "claim_email_change_request",
+        { p_user_id: user.id, p_request_id: requestId, p_code: code },
+      );
+      if (claimError || !claim) {
+        return json({ ok: false, code: "network",
+          message: "Server tidak bisa memproses. Coba lagi nanti." }, 502);
+      }
+      if (!claim.ok) return json(claim, 400);
+
+      if (!claim.already_applied) {
+        const { error: updateError } = await serviceClient.auth.admin.updateUserById(
+          user.id, { email: String(claim.new_email), email_confirm: true });
+        if (updateError) {
+          await serviceClient.rpc("release_email_change_claim", {
+            p_user_id: user.id, p_request_id: requestId,
+          });
+          return json({ ok: false, code: "email_change_failed",
+            message: "Email belum berubah. Coba lagi nanti." }, 502);
+        }
+      }
+      if (!claim.already_completed) {
+        const accessToken = authHeader.replace(/^Bearer\s+/i, "");
+        const { error: signOutError } = await serviceClient.auth.admin.signOut(
+          accessToken, "others");
+        if (signOutError) {
+          return json({ ok: false, code: "network",
+            message: "Email berubah tetapi sesi lain belum bisa dikeluarkan. Tekan Kirim lagi sebentar lagi." }, 502);
+        }
+      }
+      const { data: fin, error: finError } = await serviceClient.rpc(
+        "finalize_email_change_request",
+        { p_user_id: user.id, p_request_id: requestId },
+      );
+      if (finError || !fin) {
+        return json({ ok: false, code: "network",
+          message: "Server tidak bisa menyelesaikan perubahan. Tekan Kirim lagi." }, 502);
+      }
+      if (!fin.ok) return json(fin, 400);
+
+      // Notifikasi ke email LAMA + tautan Ini bukan saya pola wallet.
+      // Gagal kirim tidak membatalkan perubahan yang sudah sah.
+      const { data: tok } = await serviceClient.rpc("create_wallet_notme_token", {
+        p_user_id: user.id,
+        p_wallet_id: null,
+      });
+      const link = tok?.ok
+        ? `${SITE_URL}/#wallet-notme/${tok.request_id}.${tok.confirm_code}`
+        : SITE_URL;
+      const emailNotification = await sendEmail(
+        smtpPassword, String(fin.old_email),
+        "Email akun OLE Signals berubah",
+        `<p>Email akun OLE Signals Anda berubah dari ${esc(String(fin.old_email))} ` +
+          `ke ${esc(String(fin.new_email))}. Penarikan terkunci 24 jam.</p>` +
+          `<p>Bila ini bukan Anda, tekan tautan ini untuk membekukan penarikan: ` +
+          `<a href="${esc(link)}">Ini bukan saya</a></p>`,
+      );
+      return json({ ok: true, code: "ok", new_email: fin.new_email,
+        withdraw_locked_until: fin.withdraw_locked_until,
+        email_notification: emailNotification });
+    }
+
+    // --- R146: ambil kode ubah kata sandi (kode ke email AKUN) ---
+    if (body.action === "password_request") {
+      const { data, error } = await serviceClient.rpc("create_password_change_request", {
+        p_user_id: user.id,
+      });
+      if (error || !data) {
+        return json({ ok: false, code: "network",
+          message: "Server tidak bisa membuat permintaan." }, 502);
+      }
+      if (!data.ok) return json(data, 400);
+      const sent = await sendEmail(
+        smtpPassword, user.email,
+        "Kode verifikasi ubah kata sandi OLE Signals",
+        `<p>Anda meminta mengubah kata sandi akun OLE Signals.</p>` +
+          `<p>Kode verifikasi Anda: <b style="font-size:22px;letter-spacing:3px">${esc(String(data.confirm_code))}</b></p>` +
+          `<p>Kode berlaku 15 menit dan hanya bisa dipakai sekali. ` +
+          `Bila ini bukan Anda, abaikan email ini dan segera periksa akun Anda.</p>`,
+      );
+      if (!sent) {
+        await serviceClient.rpc("cancel_password_change_request", {
+          p_request_id: data.request_id,
+        });
+        return json({ ok: false, code: "email_failed",
+          message: "Email kode gagal terkirim. Coba lagi nanti." }, 502);
+      }
+      return json({ ok: true, code: "ok", request_id: data.request_id,
+        expires_at: data.expires_at });
+    }
+
+    // --- R146: kirim (klaim kode, ubah kata sandi Auth, finalisasi) ---
+    if (newPassword.length < 8 || newPassword.length > 256) {
+      return json({ ok: false, code: "password_weak",
+        message: "Kata sandi baru minimal 8 karakter." }, 400);
+    }
     const requestId = typeof body.request_id === "string" ? body.request_id : "";
     const code = typeof body.code === "string" ? body.code : "";
     if (!/^[0-9a-f-]{36}$/i.test(requestId) || !/^\d{6}$/.test(code)) {
       return json({ ok: false, code: "codewrong",
-        message: "Kode salah. Periksa email baru Anda dan coba lagi." }, 400);
+        message: "Kode salah. Periksa email Anda dan coba lagi." }, 400);
     }
     const { data: claim, error: claimError } = await serviceClient.rpc(
-      "claim_email_change_request",
+      "claim_password_change_request",
       { p_user_id: user.id, p_request_id: requestId, p_code: code },
     );
     if (claimError || !claim) {
@@ -302,14 +413,27 @@ Deno.serve(async (req) => {
     if (!claim.ok) return json(claim, 400);
 
     if (!claim.already_applied) {
-      const { error: updateError } = await serviceClient.auth.admin.updateUserById(
-        user.id, { email: String(claim.new_email), email_confirm: true });
-      if (updateError) {
-        await serviceClient.rpc("release_email_change_claim", {
+      // Kata sandi baru yang sama dengan kata sandi akun sekarang
+      // ditolak. Dicek sesudah klaim supaya pengulangan
+      // already_applied (kata sandi Auth telanjur berubah ke kata
+      // sandi baru) tidak ikut tertolak; klaim dilepas supaya kode
+      // yang sama bisa dipakai lagi dengan kata sandi yang beda.
+      if (await verifyCurrentPassword(
+        supabaseUrl, anonKey, user.id, user.email, newPassword)) {
+        await serviceClient.rpc("release_password_change_claim", {
           p_user_id: user.id, p_request_id: requestId,
         });
-        return json({ ok: false, code: "email_change_failed",
-          message: "Email belum berubah. Coba lagi nanti." }, 502);
+        return json({ ok: false, code: "password_same",
+          message: "Kata sandi baru sama dengan kata sandi saat ini." }, 400);
+      }
+      const { error: updateError } = await serviceClient.auth.admin.updateUserById(
+        user.id, { password: newPassword });
+      if (updateError) {
+        await serviceClient.rpc("release_password_change_claim", {
+          p_user_id: user.id, p_request_id: requestId,
+        });
+        return json({ ok: false, code: "password_change_failed",
+          message: "Kata sandi belum berubah. Coba lagi nanti." }, 502);
       }
     }
     if (!claim.already_completed) {
@@ -318,11 +442,11 @@ Deno.serve(async (req) => {
         accessToken, "others");
       if (signOutError) {
         return json({ ok: false, code: "network",
-          message: "Email berubah tetapi sesi lain belum bisa dikeluarkan. Tekan Kirim lagi sebentar lagi." }, 502);
+          message: "Kata sandi berubah tetapi sesi lain belum bisa dikeluarkan. Tekan Kirim lagi sebentar lagi." }, 502);
       }
     }
     const { data: fin, error: finError } = await serviceClient.rpc(
-      "finalize_email_change_request",
+      "finalize_password_change_request",
       { p_user_id: user.id, p_request_id: requestId },
     );
     if (finError || !fin) {
@@ -331,7 +455,7 @@ Deno.serve(async (req) => {
     }
     if (!fin.ok) return json(fin, 400);
 
-    // Notifikasi ke email LAMA + tautan Ini bukan saya pola wallet.
+    // Notifikasi ke email akun + tautan Ini bukan saya pola wallet.
     // Gagal kirim tidak membatalkan perubahan yang sudah sah.
     const { data: tok } = await serviceClient.rpc("create_wallet_notme_token", {
       p_user_id: user.id,
@@ -341,14 +465,13 @@ Deno.serve(async (req) => {
       ? `${SITE_URL}/#wallet-notme/${tok.request_id}.${tok.confirm_code}`
       : SITE_URL;
     const emailNotification = await sendEmail(
-      smtpPassword, String(fin.old_email),
-      "Email akun OLE Signals berubah",
-      `<p>Email akun OLE Signals Anda berubah dari ${esc(String(fin.old_email))} ` +
-        `ke ${esc(String(fin.new_email))}. Penarikan terkunci 24 jam.</p>` +
+      smtpPassword, user.email,
+      "Kata sandi akun OLE Signals berubah",
+      `<p>Kata sandi akun OLE Signals Anda berubah. Penarikan terkunci 24 jam.</p>` +
         `<p>Bila ini bukan Anda, tekan tautan ini untuk membekukan penarikan: ` +
         `<a href="${esc(link)}">Ini bukan saya</a></p>`,
     );
-    return json({ ok: true, code: "ok", new_email: fin.new_email,
+    return json({ ok: true, code: "ok",
       withdraw_locked_until: fin.withdraw_locked_until,
       email_notification: emailNotification });
   }
