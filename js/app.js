@@ -5378,8 +5378,8 @@ async function renderTraderProfile() {
     <div class="profile-head">
       ${avatarImg(name, traderId, tr.trader_avatar_url, 'avatar-lg')}
       <div style="min-width:0; flex:1;">
-        <h2>${esc(name)}${verifiedBadge(level)}${demoBadge(traderId)}</h2>
-        <div class="sub">Level ${level} · ${esc(levelName(level, getLang()))} · <span class="followers" id="tp-followers">\u2014</span></div>
+        <h2>${esc(name)}${verifiedBadge(level)}</h2>
+        <div class="sub"><span>Level ${level} · ${esc(levelName(level, getLang()))} · <span class="followers" id="tp-followers">\u2014</span></span>${demoBadge(traderId)}</div>
       </div>
       <div class="followbox">${followBtnHtml(traderId)}${subscribeBtnHtml(traderId)}</div><button class="iconbtn" id="tp-share" type="button" aria-label="${esc(t('shareTrader'))}">${ICONS.share}</button>
     </div>
