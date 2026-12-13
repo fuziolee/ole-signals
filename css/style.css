@@ -836,6 +836,11 @@ table.board td.num, table.board th.num { text-align: right; }
 }
 .hist-row .p { font-weight: 800; }
 .hist-row .res { margin-left: auto; font-weight: 700; }
+.hist-head { display: flex; gap: 8px; align-items: center; flex-basis: 100%; min-width: 0; }
+.hist-status { margin-left: auto; flex: none; }
+.hist-meta { flex-basis: 100%; min-width: 0; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hist-result-row { display: flex; gap: 8px; align-items: center; flex-basis: 100%; min-width: 0; }
+.hist-row .cp-status, .hist-row .dup-flag { flex-basis: 100%; }
 
 /* Subcard + baris menu (Profil / Pengaturan) */
 .subcard { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); padding: 8px 20px; margin-bottom: 12px; }
@@ -1181,10 +1186,6 @@ html[data-theme="dark"] .score-hrow b { color: #38BDF8; }
 /* Pengantar Peringkat (lebar seperti prototipe) */
 .board-intro { margin: 18px 0 12px; }
 .board-intro .lead-sm { margin-top: 0; max-width: 620px; }
-
-/* Baris kedua jurnal (timeline Diposting / Entry / TP-SL) */
-.hist-row .hist-detail { flex-basis: 100%; font-size: 12px; color: var(--muted); line-height: 1.5; }
-.hist-row .hist-detail b { color: var(--ink); font-weight: 600; }
 
 /* Tombol Cari (bar teal full-width) + Reset */
 /* R120: Reset pencarian ringkas tinggi normal. */
