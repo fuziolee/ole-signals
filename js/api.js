@@ -484,7 +484,7 @@ export async function listMyNotifications(userId, limit = 20) {
   const cutoff = new Date(Date.now() - NOTIF_WINDOW_DAYS * 24 * 60 * 60 * 1000).toISOString();
   const { data, error } = await supabase
     .from('notifications')
-    .select('id, type, title, message, signal_id, is_read, created_at')
+    .select('id, type, title, message, signal_id, payload, is_read, created_at')
     .eq('user_id', userId)
     .gte('created_at', cutoff)
     .order('created_at', { ascending: false })
@@ -792,4 +792,57 @@ export async function getBinanceAccountBalance() {
   } catch {
     return null;
   }
+}
+
+// R117: wallet terdaftar. Mutasi tambah/hapus/buka beku lewat Edge
+// Function wallet-email (kode konfirmasi hanya dikirim ke email akun,
+// klien tidak pernah menerimanya). Ganti utama + ini-bukan-saya +
+// batal buka beku langsung RPC. Jawaban {ok, code, message, ...}.
+async function invokeWalletEmail(body) {
+  const { data, error, response } = await supabase.functions.invoke('wallet-email', { body });
+  if (error) {
+    const res = (error && error.context) || response;
+    if (res && typeof res.json === 'function') {
+      try {
+        const parsed = await res.json();
+        if (parsed && typeof parsed.code === 'string') return parsed;
+      } catch {
+        // Body bukan JSON: jatuh ke jawaban jaringan jujur di bawah.
+      }
+    }
+    return { ok: false, code: 'network', message: '' };
+  }
+  return data;
+}
+
+export async function getMyWalletState() {
+  const { data, error } = await supabase.rpc('get_my_wallet_state');
+  if (error) throw error;
+  return data;
+}
+
+export async function requestWalletChange(kind, { address = null, walletId = null } = {}) {
+  return invokeWalletEmail({ action: 'request', kind, address, wallet_id: walletId });
+}
+
+export async function confirmWalletChange(requestId, code) {
+  return invokeWalletEmail({ action: 'confirm', request_id: requestId, code });
+}
+
+export async function setMainWallet(walletId) {
+  const { data, error } = await supabase.rpc('set_main_wallet', { p_wallet_id: walletId });
+  if (error) throw error;
+  return data;
+}
+
+export async function reportWalletNotMe(walletId) {
+  const { data, error } = await supabase.rpc('report_wallet_not_me', { p_wallet_id: walletId });
+  if (error) throw error;
+  return data;
+}
+
+export async function cancelUnfreezeWallet() {
+  const { data, error } = await supabase.rpc('cancel_unfreeze_wallet');
+  if (error) throw error;
+  return data;
 }

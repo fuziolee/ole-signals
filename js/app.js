@@ -10,6 +10,7 @@ import { levelName, levelRef, nextLevelRef, downLevelRef, PAY_GATE_LEVEL, START_
 import { CRYPTO_PAIRS, calcRr, calcCryptoRisk, calcCryptoMargin, calcRoundTripFee, calcNetOutcome, calcCrossLiquidationEstimate, calcCryptoLeverageGuard, cryptoPendingDistancePoints, validateCryptoSignal, validateCopySignal, COPY_REF_MIN, COPY_REF_MAX, COPY_REF_DEFAULT, validateAutoCopyRisk, decimalsForPair, decimalsOf, CRYPTO_MIN_NOTIONAL, MIN_PENDING_POINTS, isBracketsFresh, maxLeverageForNotional } from './risk.js';
 import { computeStats, rankedTraders, pointSize, pointsPnl } from './stats.js';
 import * as api from './api.js';
+import { validateWalletAddress, shortAddress } from './wallet-address.js';
 
 // Pendaftaran DITUTUP (keputusan user 24 Nov 2026): jangan terima
 // pendaftaran baru sampai web benar-benar jadi. Penegakan server-side
@@ -100,7 +101,10 @@ const S = {
   secPage: null, // sub-halaman Kata sandi: null | 'pw' | 'email'
   acctPage: null, // R41: sub-halaman Akun: null | 'name' | 'follower' | 'trader'
   profileSub: null, // R25: sub-halaman Profil: null | 'kyc' | 'detail'
-  wdAdd: false, // form tambah Akun Penarikan sedang dibuka
+  walletState: null, // R117: keadaan wallet terdaftar dari server (null = belum dimuat)
+  walletLoading: false,
+  walletError: false,
+  walletAddOpen: false,
   followFilter: 'ALL',
   copyFilter: 'ACTIVE', // R116: chip subtab Salinan - 'ACTIVE' | 'HISTORY'
   followerTab: 'signals', // R114: sub-menu Follower - 'signals' | 'copies' | 'auto' (R104c) | 'binance'
@@ -831,6 +835,11 @@ function notifTypeLabel(type) {
     order_sl: 'notifTypeOrderSl',
     // R103b-fix29: label tag notifikasi salinan macet.
     order_replace_stuck: 'notifTypeOrderReplaceStuck',
+    // R117: notifikasi wallet terdaftar + beku.
+    wallet_added: 'notifTypeWallet', wallet_removed: 'notifTypeWallet',
+    wallet_frozen: 'notifTypeWallet', wallet_unfrozen: 'notifTypeWallet',
+    wallet_unfreeze_scheduled: 'notifTypeWallet',
+    wallet_unfreeze_cancelled: 'notifTypeWallet',
   };
   return t(map[type] || 'notifGeneric');
 }
@@ -840,9 +849,34 @@ function notifItemHtml(n) {
     + (n.is_read ? '' : '<span class="ndot" aria-hidden="true"></span>')
     + `<div class="nt"><span class="tag">${esc(notifTypeLabel(n.type))}</span>${esc(n.title)}</div>`
     + `<div class="nm">${esc(n.message)}</div>`
+    // R117: tombol "Ini bukan saya" pada notifikasi tambah/hapus wallet.
+    + ((n.type === 'wallet_added' || n.type === 'wallet_removed')
+      ? `<div class="notif-actions"><button type="button" class="btn danger compact" data-wallet-notme="${esc(n.payload?.wallet_id || '')}">${esc(t('walNotMe'))}</button></div>`
+      : '')
     + `<div class="ntime">${esc(fmtRel(n.created_at))}</div></div>`;
 }
 function bindNotifItems(container) {
+  $$('[data-wallet-notme]', container).forEach((btn) => {
+    btn.addEventListener('click', async (e) => {
+      e.stopPropagation();
+      const yes = await confirmDialog(t('walNotMe'), t('walNotMeConfirm'), t('walNotMe'));
+      if (!yes) return;
+      try {
+        const res = await api.reportWalletNotMe(btn.dataset.walletNotme || null);
+        if (res && res.ok) {
+          toast(t('walNotMeDone'));
+          S.walletState = null;
+          setNotifPanel(false);
+          S.profileSub = 'wallet';
+          showView('profile');
+        } else {
+          toast((res && res.message) || t('errNetwork'), true);
+        }
+      } catch (err) {
+        toast(t('errNetwork'), true);
+      }
+    });
+  });
   $$('[data-notif]', container).forEach((el) => {
     const open = async () => {
       // B4-05: klik notifikasi menandainya sebagai dibaca (seperti prototipe).
@@ -2125,6 +2159,7 @@ async function handleSession(session, event = 'INITIAL_SESSION') {
     showView('home');
     // B-01/B4-02: tautan bagikan profil (#trader/<id>) dibuka setelah masuk.
     openTraderFromHash();
+    openWalletNotMeFromHash();
   }
   loadBootData();
 }
@@ -5232,7 +5267,7 @@ function openTraderFromHash() {
 window.addEventListener('hashchange', () => {
   // Hanya saat sudah masuk; bila belum masuk, handleSession yang membuka
   // tautan itu setelah login (hash masih ada).
-  if (S.user) openTraderFromHash();
+  if (S.user) { openTraderFromHash(); openWalletNotMeFromHash(); }
 });
 function openTraderProfile(traderId) {
   S.traderProfileId = traderId;
@@ -7411,6 +7446,10 @@ async function renderProfile() {
   // pakai ulang renderer Pengaturan yang sama; kembali ke Profil (bukan
   // Pengaturan). State Pengaturan dibersihkan supaya tombol kembali tidak
   // salah lompat ke sub-halaman Pengaturan yang sudah ditinggalkan.
+  if (S.profileSub === 'wallet') {
+    renderWalletProfile(body);
+    return;
+  }
   if (S.profileSub === 'appearance' || S.profileSub === 'notifications' || S.profileSub === 'language') {
     S.settingsOrigin = 'profile';
     S.settingsSub = null; S.acctPage = null; S.secPage = null;
@@ -7438,6 +7477,7 @@ async function renderProfile() {
     ${S.photoUploadDraft.profile || S.photoDraft.profile ? `<div class="avatar-edit" style="margin-top:10px;">${S.photoDraft.profile ? `<span class="note">${esc(t('photoRemoveDraft'))}</span>` : ''}<button class="btn primary compact" id="profile-photo-done" type="button">${esc(t('doneBtn'))}</button><button class="btn compact" id="profile-photo-cancel" type="button">${esc(t('cancel'))}</button></div>` : ''}
     <button type="button" class="prow" id="prow-kyc"><span class="ic">${ICONS.lock}</span><span class="lbl">${esc(t('kycTitle'))}</span><span class="val">${esc(kycSub)}</span><span class="ch">${ICONS.chevR}</span></button>
     <button type="button" class="prow" id="prow-detail"><span class="ic">${ICONS.user}</span><span class="lbl">${esc(t('accountDetail'))}</span><span class="ch">${ICONS.chevR}</span></button>
+    <button type="button" class="prow" id="prow-wallet"><span class="ic">${ICONS.wallet}</span><span class="lbl">${esc(t('walTitle'))}</span><span class="val">${esc(walletMenuValue())}</span><span class="ch">${ICONS.chevR}</span></button>
     <button type="button" class="prow" id="prow-appearance"><span class="ic">${ICONS.sun}</span><span class="lbl">${esc(t('theme'))}</span><span class="ch">${ICONS.chevR}</span></button>
     <button type="button" class="prow" id="prow-notifications"><span class="ic">${ICONS.bell}</span><span class="lbl">${esc(t('setNotif'))}</span><span class="ch">${ICONS.chevR}</span></button>
     <button type="button" class="prow" id="prow-language"><span class="ic">${ICONS.globe}</span><span class="lbl">${esc(t('language'))}</span><span class="ch">${ICONS.chevR}</span></button>
@@ -7494,12 +7534,222 @@ async function renderProfile() {
   if (prowKyc) prowKyc.addEventListener('click', () => { S.profileSub = 'kyc'; renderProfile(); });
   const prowDetail = $('#prow-detail');
   if (prowDetail) prowDetail.addEventListener('click', () => { S.profileSub = 'detail'; renderProfile(); });
+  const prowWallet = $('#prow-wallet');
+  if (prowWallet) prowWallet.addEventListener('click', () => { S.profileSub = 'wallet'; renderProfile(); });
   const prowAppearance = $('#prow-appearance');
   if (prowAppearance) prowAppearance.addEventListener('click', () => { S.profileSub = 'appearance'; renderProfile(); });
   const prowNotifications = $('#prow-notifications');
   if (prowNotifications) prowNotifications.addEventListener('click', () => { S.profileSub = 'notifications'; renderProfile(); });
   const prowLanguage = $('#prow-language');
   if (prowLanguage) prowLanguage.addEventListener('click', () => { S.profileSub = 'language'; renderProfile(); });
+}
+
+
+// ------------------------------------------------- R117 Wallet terdaftar --
+// Satu daftar wallet per orang di Profil (dua peran). Tambah/hapus/
+// buka beku wajib kode email (Edge Function wallet-email); ganti
+// utama bebas. Keadaan dari get_my_wallet_state, satu sumber server.
+function walletMenuValue() {
+  const st = S.walletState;
+  if (!st || !st.wallets || !st.wallets.length) return t('walNone');
+  const main = st.wallets.find((w) => w.is_main) || st.wallets[0];
+  return shortAddress(main.address_display);
+}
+async function loadWalletState() {
+  S.walletLoading = true;
+  S.walletError = false;
+  try {
+    const st = await api.getMyWalletState();
+    if (!st || !st.ok) throw new Error('wallet-state');
+    S.walletState = st;
+  } catch (e) {
+    S.walletError = true;
+  }
+  S.walletLoading = false;
+  if (S.view === 'profile') renderProfile();
+}
+function walletErrText(res) {
+  if (res && res.code === 'email_not_configured') return t('walEmailNotConfigured');
+  return (res && res.message) || t('errNetwork');
+}
+function renderWalletProfile(body) {
+  const st = S.walletState;
+  let inner = '';
+  if (S.walletLoading && !st) {
+    inner = `<div class="empty">${esc(t('walLoading'))}</div>`;
+  } else if (S.walletError && !st) {
+    inner = `<div class="empty">${esc(t('walLoadError'))}</div>`
+      + `<div class="detail-actions"><button type="button" class="btn" id="wal-retry">${esc(t('walRetry'))}</button></div>`;
+  } else if (st) {
+    const frozen = !!st.frozen;
+    const pending = st.pending || null;
+    if (frozen) {
+      inner += `<div class="notice err"><strong>${esc(t('walFrozen'))}</strong><br>${esc(t('walFrozenDesc'))}</div>`;
+      if (st.unfreeze_scheduled_at) {
+        inner += `<p class="lead-sm">${esc(t('walUnfreezeScheduled', { time: fmtDate(st.unfreeze_scheduled_at) }))}</p>`
+          + `<div class="detail-actions"><button type="button" class="btn" id="wal-cancel-unfreeze">${esc(t('walCancelUnfreeze'))}</button></div>`;
+      } else if (st.password_change_required) {
+        inner += `<p class="lead-sm">${esc(t('walPwRequired'))}</p>`
+          + `<form id="wal-pw-form"><div class="field"><label for="wal-pw">${esc(t('walNewPassword'))}</label>`
+          + `<input id="wal-pw" type="password" required autocomplete="new-password" minlength="8" /></div>`
+          + `<div class="detail-actions"><button type="submit" class="btn primary">${esc(t('walChangePw'))}</button></div></form>`;
+      } else if (!pending) {
+        inner += `<div class="detail-actions"><button type="button" class="btn primary" id="wal-request-unfreeze">${esc(t('walRequestUnfreeze'))}</button></div>`;
+      }
+    } else if (st.withdrawal && st.withdrawal.blocked && st.withdrawal.reason === 'cooldown') {
+      inner += `<div class="notice">${esc(t('walLockCooldown', { time: fmtDate(st.withdrawal.until) }))}</div>`;
+    }
+    if (pending) {
+      const label = pending.action === 'add'
+        ? t('walPendingAdd', { address: shortAddress(pending.address_display) })
+        : pending.action === 'remove'
+          ? t('walPendingRemove', { address: shortAddress(pending.address_display) })
+          : t('walPendingUnfreeze');
+      inner += `<p class="lead-sm">${esc(label)} ${esc(t('walCodeSent'))}</p>`
+        + `<form id="wal-code-form"><div class="field"><label for="wal-code">${esc(t('walCode'))}</label>`
+        + `<input id="wal-code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" required /></div>`
+        + `<div class="detail-actions"><button type="submit" class="btn primary">${esc(t('walConfirm'))}</button>`
+        + `<button type="button" class="btn" id="wal-cancel-request">${esc(t('walCancelRequest'))}</button></div></form>`;
+    }
+    if (!st.wallets.length) {
+      inner += `<div class="empty">${esc(t('walEmpty'))}</div>`;
+    } else {
+      inner += st.wallets.map((w) => `<div class="menurow wal-row" style="cursor:default;">`
+        + `<span class="grow"><span class="t mono wal-addr">${esc(w.address_display)}</span>`
+        + `<span class="d">${w.is_main ? esc(t('walMain')) : ''}</span></span>`
+        + (w.is_main || frozen ? '' : `<button type="button" class="btn compact" data-wal-main="${esc(w.id)}">${esc(t('walMakeMain'))}</button>`)
+        + (frozen ? '' : `<button type="button" class="btn compact danger" data-wal-remove="${esc(w.id)}">${esc(t('walRemove'))}</button>`)
+        + `</div>`).join('');
+    }
+    if (!frozen && !pending && st.wallets.length < (st.max_wallets || 3)) {
+      if (!S.walletAddOpen) {
+        inner += `<div class="detail-actions"><button type="button" class="btn primary" id="wal-add-open">${esc(t('walAdd'))}</button></div>`;
+      } else {
+        inner += `<form id="wal-add-form" novalidate><div class="field">`
+          + `<label for="wal-address">${esc(t('walAddress'))}</label>`
+          + `<input id="wal-address" type="text" autocomplete="off" spellcheck="false" placeholder="${esc(t('walAddressPh'))}" />`
+          + `<span class="hint">${esc(t('walAddHint'))}</span></div>`
+          + `<div class="notice err" id="wal-add-err" hidden></div>`
+          + `<div class="detail-actions"><button type="submit" class="btn primary">${esc(t('walSendCode'))}</button>`
+          + `<button type="button" class="btn" id="wal-add-cancel">${esc(t('cancel'))}</button></div></form>`;
+      }
+    }
+  }
+  body.innerHTML = `<button class="btn backbtn" id="profile-sub-back" type="button">${esc(t('backProfile'))}</button>`
+    + `<div class="page-head"><h2>${esc(t('walTitle'))}</h2></div>`
+    + `<div class="subcard"><p>${esc(t('walDesc'))}</p>${inner}</div>`;
+  $('#profile-sub-back').addEventListener('click', () => { S.profileSub = null; renderProfile(); });
+  if (!st && !S.walletLoading) loadWalletState();
+  const retry = $('#wal-retry');
+  if (retry) retry.addEventListener('click', () => { loadWalletState(); renderProfile(); });
+  const addOpen = $('#wal-add-open');
+  if (addOpen) addOpen.addEventListener('click', () => { S.walletAddOpen = true; renderProfile(); });
+  const addCancel = $('#wal-add-cancel');
+  if (addCancel) addCancel.addEventListener('click', () => { S.walletAddOpen = false; renderProfile(); });
+  const addForm = $('#wal-add-form');
+  if (addForm) addForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const errBox = $('#wal-add-err');
+    const v = validateWalletAddress($('#wal-address').value);
+    if (!v.ok) {
+      errBox.textContent = t(v.code === 'checksum' ? 'walBadChecksum' : 'walBadFormat');
+      errBox.hidden = false;
+      return;
+    }
+    const res = await api.requestWalletChange('add', { address: v.display });
+    if (res && res.ok) {
+      S.walletAddOpen = false;
+      toast(t('walCodeSent'));
+      await loadWalletState();
+    } else {
+      errBox.textContent = walletErrText(res);
+      errBox.hidden = false;
+    }
+  });
+  $$('[data-wal-main]', body).forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const res = await api.setMainWallet(btn.dataset.walMain);
+      if (res && res.ok) { toast(t('walMainChanged')); await loadWalletState(); }
+      else toast(walletErrText(res), true);
+    });
+  });
+  $$('[data-wal-remove]', body).forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      const res = await api.requestWalletChange('remove', { walletId: btn.dataset.walRemove });
+      if (res && res.ok) { toast(t('walCodeSent')); await loadWalletState(); }
+      else toast(walletErrText(res), true);
+    });
+  });
+  const codeForm = $('#wal-code-form');
+  if (codeForm) codeForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const pending = S.walletState && S.walletState.pending;
+    if (!pending) return;
+    const res = await api.confirmWalletChange(pending.id, $('#wal-code').value.trim());
+    if (res && res.ok) {
+      toast(res.action === 'add' ? t('walAdded') : res.action === 'remove' ? t('walRemoved') : t('walUnfreezeScheduled', { time: fmtDate(res.unfreeze_scheduled_at) }));
+      await loadWalletState();
+      loadNotifications();
+    } else {
+      toast(walletErrText(res), true);
+      await loadWalletState();
+    }
+  });
+  const cancelReq = $('#wal-cancel-request');
+  if (cancelReq) cancelReq.addEventListener('click', () => {
+    // Permintaan tertunda kedaluwarsa sendiri 15 menit; permintaan baru
+    // membatalkannya di server. Di sini cukup tutup langkah kode.
+    if (S.walletState) S.walletState.pending = null;
+    renderProfile();
+  });
+  const pwForm = $('#wal-pw-form');
+  if (pwForm) pwForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const pw = $('#wal-pw').value;
+    if (!passwordValid(pw)) { toast(t('authErrWeak'), true); return; }
+    try {
+      await api.updatePassword(pw);
+      toast(t('walPwChanged'));
+      await loadWalletState();
+    } catch (err) {
+      toast(t('errNetwork'), true);
+    }
+  });
+  const reqUnfreeze = $('#wal-request-unfreeze');
+  if (reqUnfreeze) reqUnfreeze.addEventListener('click', async () => {
+    const res = await api.requestWalletChange('unfreeze');
+    if (res && res.ok) { toast(t('walCodeSent')); await loadWalletState(); }
+    else toast(walletErrText(res), true);
+  });
+  const cancelUnfreeze = $('#wal-cancel-unfreeze');
+  if (cancelUnfreeze) cancelUnfreeze.addEventListener('click', async () => {
+    const res = await api.cancelUnfreezeWallet();
+    if (res && res.ok) { toast(t('walUnfreezeCancelled')); await loadWalletState(); }
+    else toast(walletErrText(res), true);
+  });
+}
+// Tautan email "Ini bukan saya": #wallet-notme/<request_id>.<kode>.
+// Hanya jalan sesudah login (RPC menuntut pemilik), hash dibersihkan
+// supaya kode tidak tertinggal di riwayat alamat.
+let __walletNotMeDone = '';
+async function openWalletNotMeFromHash() {
+  const m = String(window.location.hash || '')
+    .match(/^#wallet-notme\/([0-9a-f-]{36})\.([0-9a-f]{32})$/i);
+  if (!m || __walletNotMeDone === m[1]) return false;
+  __walletNotMeDone = m[1];
+  history.replaceState(null, '', window.location.pathname + window.location.search);
+  const yes = await confirmDialog(t('walNotMe'), t('walNotMeConfirm'), t('walNotMe'));
+  if (!yes) return true;
+  const res = await api.confirmWalletChange(m[1], m[2]);
+  if (res && res.ok) {
+    toast(t('walNotMeDone'));
+    S.walletState = null;
+    S.profileSub = 'wallet';
+    showView('profile');
+  } else {
+    toast(walletErrText(res), true);
+  }
+  return true;
 }
 
 // ----------------------------------------------------------- Pengaturan ---
@@ -7515,7 +7765,7 @@ function renderSettings() {
   if (S.settingsSub === 'appearance') { renderSettingsAppearance(body); return; }
   if (S.settingsSub === 'notifications') { renderSettingsNotifications(body); return; }
   if (S.settingsSub === 'language') { renderSettingsLanguage(body); return; }
-  if (S.settingsSub === 'withdraw') { renderSettingsWithdraw(body); return; }
+  if (S.settingsSub === 'withdraw') { S.settingsSub = null; S.profileSub = 'wallet'; showView('profile'); return; }
   const rows = [
     ['account', t('setAccount')],
     ['withdraw', t('setWithdraw')],
@@ -7530,7 +7780,7 @@ function renderSettings() {
   ).join('');
   $('#set-back-profile').addEventListener('click', () => showView('profile'));
   $$('[data-setsub]', body).forEach((b) => {
-    b.addEventListener('click', () => { S.settingsSub = b.dataset.setsub; S.settingsOrigin = 'settings'; S.secPage = null; S.acctPage = null; S.wdAdd = false; renderSettings(); });
+    b.addEventListener('click', () => { S.settingsSub = b.dataset.setsub; S.settingsOrigin = 'settings'; S.secPage = null; S.acctPage = null; renderSettings(); });
   });
 }
 function settingsBackButton() {
@@ -7978,39 +8228,6 @@ function renderSettingsLanguage(body) {
     });
   });
 }
-function renderSettingsWithdraw(body) {
-  const p = S.profile || {};
-  const holder = p.display_name || p.username || S.user?.email || '';
-  let html = settingsBackButton()
-    + `<div class="page-head"><h2>${esc(t('setWithdraw'))}</h2></div>`
-    + `<div class="subcard"><p>${esc(t('setWithdrawDesc'))}</p>`
-    + `<div class="empty" style="margin-top:10px">${esc(t('setWithdrawEmpty'))}</div>`;
-  if (!S.wdAdd) {
-    html += `<button type="button" class="menurow" id="wd-add"><span class="grow"><span class="t">${esc(t('setWithdrawAdd'))}</span></span><span class="marrow" aria-hidden="true">${ICONS.arrow}</span></button>`;
-  } else {
-    html += `<form id="wd-form" novalidate>
-      <div class="wal-grid">
-        <div class="field"><label for="wd-bank">${esc(t('wdBank'))}</label><input id="wd-bank" maxlength="30" autocomplete="off" placeholder="${esc(t('wdBankPh'))}" /></div>
-        <div class="field"><label for="wd-no">${esc(t('wdAccNo'))}</label><input id="wd-no" inputmode="numeric" maxlength="24" autocomplete="off" /></div>
-      </div>
-      <div class="field"><label for="wd-name">${esc(t('wdHolder'))} <span class="stchip ok">${esc(t('locked'))}</span></label><input id="wd-name" maxlength="60" autocomplete="off" disabled value="${esc(holder)}" /><span class="hint">${esc(t('wdLockedHint'))}</span></div>
-      <p class="note">${esc(t('wdSaveSoon'))}</p>
-      <div class="detail-actions"><button type="submit" class="btn primary" disabled>${esc(t('save'))}</button><button type="button" class="btn" id="wd-cancel">${esc(t('cancel'))}</button></div>
-    </form>`;
-  }
-  html += `</div>`;
-  body.innerHTML = html;
-  bindSettingsBack();
-  const addBtn = $('#wd-add');
-  if (addBtn) addBtn.addEventListener('click', () => { S.wdAdd = true; renderSettings(); });
-  const form = $('#wd-form');
-  if (form) {
-    // Tombol Simpan nonaktif — cegah submit implisit (Enter di input).
-    form.addEventListener('submit', (e) => e.preventDefault());
-    $('#wd-cancel').addEventListener('click', () => { S.wdAdd = false; renderSettings(); });
-  }
-}
-
 // ------------------------------------------------------------- Dompet ---
 // Struktur mengikuti prototipe: hero saldo, strip akun penarikan, lead,
 // teks kunci KYC, tab riwayat penarikan/langganan. Semua aksi pembayaran
@@ -8047,7 +8264,7 @@ function renderWallet() {
     + `<p class="lead-sm">${esc(t('walletLead'))}</p>`
     + (kycVerified ? '' : `<p class="lead-sm kyc-note">${esc(t('walletKycLock'))}</p>`)
     + `</div></div>`;
-  $('#wallet-add-acc').addEventListener('click', () => { S.settingsSub = 'withdraw'; S.secPage = null; S.wdAdd = false; showView('settings'); });
+  $('#wallet-add-acc').addEventListener('click', () => { S.profileSub = 'wallet'; showView('profile'); });
   const waltxAll = $('[data-waltx="all"]', body);
   if (waltxAll) waltxAll.addEventListener('click', () => { S.walletRange = 'ALL'; renderWallet(); });
   $$('[data-waltab]', body).forEach((b) => {
