@@ -8582,12 +8582,12 @@ function renderSettingsEmailForm(body) {
       <form id="email-form" novalidate>
         <div class="notice">${esc(t('secEmailWithdrawWarn'))}</div>
         <div class="field">
-          <label for="em-new">${esc(t('secEmailNew'))}</label>
-          <input id="em-new" type="email" maxlength="80" autocomplete="email" />
-        </div>
-        <div class="field">
           <label for="em-password">${esc(t('secEmailCurrentPassword'))}</label>
           <input id="em-password" type="password" autocomplete="current-password" />
+        </div>
+        <div class="field">
+          <label for="em-new">${esc(t('secEmailNew'))}</label>
+          <input id="em-new" type="email" maxlength="80" autocomplete="email" />
         </div>
         ${codeInputHtml('em-code', 'em-get-code', t('secEmailCode'), 'email')}
         <div class="notice err" id="em-err" hidden></div>
