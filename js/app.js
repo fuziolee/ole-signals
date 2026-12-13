@@ -26,7 +26,6 @@ const ICONS = {
   chart: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 17l6-6 4 4 8-8"/><path d="M14 7h7v7"/></svg>',
   search: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m21 21-4.3-4.3"/></svg>',
   grid: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1"/><rect x="14" y="3" width="7" height="7" rx="1"/><rect x="3" y="14" width="7" height="7" rx="1"/><rect x="14" y="14" width="7" height="7" rx="1"/></svg>',
-  wallet: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 12V8H6a2 2 0 0 1-2-2c0-1.1.9-2 2-2h12v4"/><path d="M4 6v12a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-4a2 2 0 0 0-2-2H6"/></svg>',
   user: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M19 21v-2a4 4 0 0 0-4-4H9a4 4 0 0 0-4 4v2"/><circle cx="12" cy="7" r="4"/></svg>',
   bell: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8a6 6 0 0 1 12 0c0 7 3 9 3 9H3s3-2 3-9"/><path d="M10.3 21a1.94 1.94 0 0 0 3.4 0"/></svg>',
   check: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 6 9 17l-5-5"/></svg>',
@@ -867,8 +866,7 @@ function bindNotifItems(container) {
           toast(t('walNotMeDone'));
           S.walletState = null;
           setNotifPanel(false);
-          S.profileSub = 'wallet';
-          showView('profile');
+          openWithdrawSettings();
         } else {
           toast((res && res.message) || t('errNetwork'), true);
         }
@@ -7446,10 +7444,6 @@ async function renderProfile() {
   // pakai ulang renderer Pengaturan yang sama; kembali ke Profil (bukan
   // Pengaturan). State Pengaturan dibersihkan supaya tombol kembali tidak
   // salah lompat ke sub-halaman Pengaturan yang sudah ditinggalkan.
-  if (S.profileSub === 'wallet') {
-    renderWalletProfile(body);
-    return;
-  }
   if (S.profileSub === 'appearance' || S.profileSub === 'notifications' || S.profileSub === 'language') {
     S.settingsOrigin = 'profile';
     S.settingsSub = null; S.acctPage = null; S.secPage = null;
@@ -7477,7 +7471,6 @@ async function renderProfile() {
     ${S.photoUploadDraft.profile || S.photoDraft.profile ? `<div class="avatar-edit" style="margin-top:10px;">${S.photoDraft.profile ? `<span class="note">${esc(t('photoRemoveDraft'))}</span>` : ''}<button class="btn primary compact" id="profile-photo-done" type="button">${esc(t('doneBtn'))}</button><button class="btn compact" id="profile-photo-cancel" type="button">${esc(t('cancel'))}</button></div>` : ''}
     <button type="button" class="prow" id="prow-kyc"><span class="ic">${ICONS.lock}</span><span class="lbl">${esc(t('kycTitle'))}</span><span class="val">${esc(kycSub)}</span><span class="ch">${ICONS.chevR}</span></button>
     <button type="button" class="prow" id="prow-detail"><span class="ic">${ICONS.user}</span><span class="lbl">${esc(t('accountDetail'))}</span><span class="ch">${ICONS.chevR}</span></button>
-    <button type="button" class="prow" id="prow-wallet"><span class="ic">${ICONS.wallet}</span><span class="lbl">${esc(t('walTitle'))}</span><span class="val">${esc(walletMenuValue())}</span><span class="ch">${ICONS.chevR}</span></button>
     <button type="button" class="prow" id="prow-appearance"><span class="ic">${ICONS.sun}</span><span class="lbl">${esc(t('theme'))}</span><span class="ch">${ICONS.chevR}</span></button>
     <button type="button" class="prow" id="prow-notifications"><span class="ic">${ICONS.bell}</span><span class="lbl">${esc(t('setNotif'))}</span><span class="ch">${ICONS.chevR}</span></button>
     <button type="button" class="prow" id="prow-language"><span class="ic">${ICONS.globe}</span><span class="lbl">${esc(t('language'))}</span><span class="ch">${ICONS.chevR}</span></button>
@@ -7534,8 +7527,6 @@ async function renderProfile() {
   if (prowKyc) prowKyc.addEventListener('click', () => { S.profileSub = 'kyc'; renderProfile(); });
   const prowDetail = $('#prow-detail');
   if (prowDetail) prowDetail.addEventListener('click', () => { S.profileSub = 'detail'; renderProfile(); });
-  const prowWallet = $('#prow-wallet');
-  if (prowWallet) prowWallet.addEventListener('click', () => { S.profileSub = 'wallet'; renderProfile(); });
   const prowAppearance = $('#prow-appearance');
   if (prowAppearance) prowAppearance.addEventListener('click', () => { S.profileSub = 'appearance'; renderProfile(); });
   const prowNotifications = $('#prow-notifications');
@@ -7546,14 +7537,19 @@ async function renderProfile() {
 
 
 // ------------------------------------------------- R117 Wallet terdaftar --
-// Satu daftar wallet per orang di Profil (dua peran). Tambah/hapus/
+// Satu daftar wallet per orang (dua peran), tempatnya di Pengaturan >
+// Akun Penarikan (R118, keputusan user 2026-12-13). Tambah/hapus/
 // buka beku wajib kode email (Edge Function wallet-email); ganti
 // utama bebas. Keadaan dari get_my_wallet_state, satu sumber server.
-function walletMenuValue() {
-  const st = S.walletState;
-  if (!st || !st.wallets || !st.wallets.length) return t('walNone');
-  const main = st.wallets.find((w) => w.is_main) || st.wallets[0];
-  return shortAddress(main.address_display);
+// Satu jalan masuk untuk semua pemanggil (Dompet, notifikasi,
+// tautan email): jangan menyetel profileSub, showView('profile')
+// mengosongkannya sebelum render.
+function openWithdrawSettings() {
+  S.settingsSub = 'withdraw';
+  S.settingsOrigin = 'settings';
+  S.secPage = null;
+  S.acctPage = null;
+  showView('settings');
 }
 async function loadWalletState() {
   S.walletLoading = true;
@@ -7566,13 +7562,13 @@ async function loadWalletState() {
     S.walletError = true;
   }
   S.walletLoading = false;
-  if (S.view === 'profile') renderProfile();
+  if (S.view === 'settings' && S.settingsSub === 'withdraw') renderSettings();
 }
 function walletErrText(res) {
   if (res && res.code === 'email_not_configured') return t('walEmailNotConfigured');
   return (res && res.message) || t('errNetwork');
 }
-function renderWalletProfile(body) {
+function renderSettingsWithdraw(body) {
   const st = S.walletState;
   let inner = '';
   if (S.walletLoading && !st) {
@@ -7635,17 +7631,17 @@ function renderWalletProfile(body) {
       }
     }
   }
-  body.innerHTML = `<button class="btn backbtn" id="profile-sub-back" type="button">${esc(t('backProfile'))}</button>`
-    + `<div class="page-head"><h2>${esc(t('walTitle'))}</h2></div>`
+  body.innerHTML = settingsBackButton()
+    + `<div class="page-head"><h2>${esc(t('setWithdraw'))}</h2></div>`
     + `<div class="subcard"><p>${esc(t('walDesc'))}</p>${inner}</div>`;
-  $('#profile-sub-back').addEventListener('click', () => { S.profileSub = null; renderProfile(); });
+  bindSettingsBack();
   if (!st && !S.walletLoading) loadWalletState();
   const retry = $('#wal-retry');
-  if (retry) retry.addEventListener('click', () => { loadWalletState(); renderProfile(); });
+  if (retry) retry.addEventListener('click', () => { loadWalletState(); renderSettings(); });
   const addOpen = $('#wal-add-open');
-  if (addOpen) addOpen.addEventListener('click', () => { S.walletAddOpen = true; renderProfile(); });
+  if (addOpen) addOpen.addEventListener('click', () => { S.walletAddOpen = true; renderSettings(); });
   const addCancel = $('#wal-add-cancel');
-  if (addCancel) addCancel.addEventListener('click', () => { S.walletAddOpen = false; renderProfile(); });
+  if (addCancel) addCancel.addEventListener('click', () => { S.walletAddOpen = false; renderSettings(); });
   const addForm = $('#wal-add-form');
   if (addForm) addForm.addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -7700,7 +7696,7 @@ function renderWalletProfile(body) {
     // Permintaan tertunda kedaluwarsa sendiri 15 menit; permintaan baru
     // membatalkannya di server. Di sini cukup tutup langkah kode.
     if (S.walletState) S.walletState.pending = null;
-    renderProfile();
+    renderSettings();
   });
   const pwForm = $('#wal-pw-form');
   if (pwForm) pwForm.addEventListener('submit', async (e) => {
@@ -7744,8 +7740,7 @@ async function openWalletNotMeFromHash() {
   if (res && res.ok) {
     toast(t('walNotMeDone'));
     S.walletState = null;
-    S.profileSub = 'wallet';
-    showView('profile');
+    openWithdrawSettings();
   } else {
     toast(walletErrText(res), true);
   }
@@ -7765,7 +7760,7 @@ function renderSettings() {
   if (S.settingsSub === 'appearance') { renderSettingsAppearance(body); return; }
   if (S.settingsSub === 'notifications') { renderSettingsNotifications(body); return; }
   if (S.settingsSub === 'language') { renderSettingsLanguage(body); return; }
-  if (S.settingsSub === 'withdraw') { S.settingsSub = null; S.profileSub = 'wallet'; showView('profile'); return; }
+  if (S.settingsSub === 'withdraw') { renderSettingsWithdraw(body); return; }
   const rows = [
     ['account', t('setAccount')],
     ['withdraw', t('setWithdraw')],
@@ -8264,7 +8259,7 @@ function renderWallet() {
     + `<p class="lead-sm">${esc(t('walletLead'))}</p>`
     + (kycVerified ? '' : `<p class="lead-sm kyc-note">${esc(t('walletKycLock'))}</p>`)
     + `</div></div>`;
-  $('#wallet-add-acc').addEventListener('click', () => { S.profileSub = 'wallet'; showView('profile'); });
+  $('#wallet-add-acc').addEventListener('click', () => openWithdrawSettings());
   const waltxAll = $('[data-waltx="all"]', body);
   if (waltxAll) waltxAll.addEventListener('click', () => { S.walletRange = 'ALL'; renderWallet(); });
   $$('[data-waltab]', body).forEach((b) => {
