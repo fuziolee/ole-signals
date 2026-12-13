@@ -847,6 +847,20 @@ export async function confirmEmailChange(requestId, code, password) {
   return invokeWalletEmail({ action: 'email_confirm', request_id: requestId, code, password });
 }
 
+// R146: ubah kata sandi lewat Edge Function yang sama, tanpa kata
+// sandi saat ini. Kata sandi baru hanya diteruskan ke server untuk
+// diganti, tidak disimpan di klien.
+export async function requestPasswordChange() {
+  return invokeWalletEmail({ action: 'password_request' });
+}
+
+export async function confirmPasswordChange(requestId, code, newPassword) {
+  return invokeWalletEmail({
+    action: 'password_confirm', request_id: requestId, code,
+    new_password: newPassword,
+  });
+}
+
 export async function setMainWallet(walletId) {
   const { data, error } = await supabase.rpc('set_main_wallet', { p_wallet_id: walletId });
   if (error) throw error;

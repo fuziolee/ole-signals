@@ -178,7 +178,6 @@ const S = {
   photoUploadDraft: { profile: null, trader: null }, // File foto yang di-stage (belum diunggah)
   photoUploadPreview: { profile: '', trader: '' }, // object URL pratinjau foto staged
   kycFlow: { step: 1, name: '', ktpAttached: false },
-  secFlow: { email: '', code: '' },
   reports: loadReports(),
 };
 
@@ -8474,13 +8473,10 @@ function bindAcctUsernameEdit(root, kind, inCooldown) {
   }
 }
 function renderSettingsSecurity(body) {
-  // Sub-halaman "Ubah Kata Sandi" / "Ubah Email" — judul halaman berubah.
-  // D21: struktur OTP 2 langkah prototipe. Pengiriman kode (email OTP)
-  // adalah backend yang belum ada — tombol verifikasi menampilkan pesan
-  // "menyusul" yang jujur. Tombol "Simpan tanpa kode" DIHAPUS (keputusan
-  // user 24 Nov 2026: opsi teraman) — ganti kata sandi menunggu OTP.
+  // Sub-halaman "Ubah Kata Sandi" / "Ubah Email", satu layar pola
+  // Binance + kode email (R141/R146); ubah email memakai kata sandi
+  // saat ini, ubah kata sandi tidak.
   if (S.secPage === 'pw') { renderSettingsPwForm(body); return; }
-  if (S.secPage === 'pw2') { renderSettingsPwVerify(body); return; }
   if (S.secPage === 'email') { renderSettingsEmailForm(body); return; }
   body.innerHTML = settingsBackButton()
     + `<div class="page-head"><h2>${esc(t('securityTitle'))}</h2></div>`
@@ -8493,25 +8489,39 @@ function renderSettingsSecurity(body) {
   $('#sec-open-email').addEventListener('click', () => { S.secPage = 'email'; renderSettings(); });
 }
 function renderSettingsPwForm(body) {
+  // Satu layar pola Ubah Email R141 (R146), tanpa kolom kata sandi
+  // saat ini atas perintah user. Ambil kode meminta server mengirim
+  // kode ke email akun; Kirim memverifikasi kode di server dan
+  // menolak kata sandi baru yang sama dengan kata sandi akun.
+  // Kata sandi tidak disimpan ke state.
   body.innerHTML = settingsBackButton()
     + `<div class="page-head"><h2>${esc(t('secChangePw'))}</h2></div>`
     + `<div class="subcard">
-      <form id="pw-form">
-        <div class="wal-grid">
-          <div class="field">
-            <label for="pw-new">${esc(t('newPassword'))}</label>
-            <input id="pw-new" type="password" required autocomplete="new-password" minlength="8" />
-          </div>
-          <div class="field">
-            <label for="pw-confirm">${esc(t('passwordConfirm'))}</label>
-            <input id="pw-confirm" type="password" required autocomplete="new-password" />
-          </div>
+      <form id="pw-form" novalidate>
+        <div class="notice">${esc(t('secPwWithdrawWarn'))}</div>
+        <div class="field">
+          <label for="pw-new">${esc(t('secPwNew'))}</label>
+          <input id="pw-new" type="password" autocomplete="new-password" />
+        </div>
+        <div class="field">
+          <label for="pw-confirm">${esc(t('secPwRepeat'))}</label>
+          <input id="pw-confirm" type="password" autocomplete="new-password" />
         </div>
         <div class="hint" id="pw-match-hint"></div>
+        ${codeInputHtml('pw-code', 'pw-get-code', t('secVerifyCode'), 'password',
+          codeDestinationHint(S.user?.email))}
         <div class="notice err" id="pw-err" hidden></div>
-        <div class="detail-actions"><button class="btn primary" type="submit" id="pw-submit">${esc(t('secContinueVerify'))}</button><button class="btn ghost" type="button" id="pw-cancel">${esc(t('cancel'))}</button></div>
+        <div class="detail-actions"><button class="btn primary" type="submit" id="pw-send">${esc(t('secEmailSubmit'))}</button></div>
       </form></div>`;
   bindSettingsBack();
+  refreshCodeCooldowns();
+  let requestId = '';
+  let busy = false;
+  const showErr = (msg) => {
+    const errBox = $('#pw-err');
+    errBox.textContent = msg;
+    errBox.hidden = false;
+  };
   const pwNew = $('#pw-new');
   const pwCf = $('#pw-confirm');
   const pwMatchHint = $('#pw-match-hint');
@@ -8528,36 +8538,72 @@ function renderSettingsPwForm(body) {
   };
   pwNew.addEventListener('input', refreshPwHint);
   pwCf.addEventListener('input', refreshPwHint);
-  $('#pw-cancel').addEventListener('click', () => { S.secPage = null; renderSettings(); });
+  const readPwForm = () => {
+    $('#pw-err').hidden = true;
+    if (!passwordValid(pwNew.value)) {
+      showErr(t('authErrWeak'));
+      return false;
+    }
+    if (pwNew.value !== pwCf.value) {
+      showErr(t('passwordMismatch'));
+      return false;
+    }
+    return true;
+  };
+  const setBusy = (v) => {
+    busy = v;
+    $('#pw-get-code').disabled = v;
+    $('#pw-send').disabled = v;
+    if (!v) refreshCodeCooldowns();
+  };
+  $('#pw-get-code').addEventListener('click', async () => {
+    if (busy || !readPwForm()) return;
+    setBusy(true);
+    try {
+      const res = await api.requestPasswordChange();
+      if (res && res.ok) {
+        requestId = res.request_id;
+        startCodeCooldown('password');
+        toast(t('secPwCodeSent'));
+        $('#pw-code').focus();
+      } else {
+        showErr((res && res.message) || t('errNetwork'));
+      }
+    } catch (err) {
+      showErr(t('errNetwork'));
+    } finally {
+      setBusy(false);
+    }
+  });
   $('#pw-form').addEventListener('submit', async (e) => {
     e.preventDefault();
-    const errBox = $('#pw-err');
-    errBox.hidden = true;
-    const pw = pwNew.value;
-    if (!passwordValid(pw)) { errBox.textContent = t('authErrWeak'); errBox.hidden = false; return; }
-    if (pw !== pwCf.value) { errBox.textContent = t('passwordMismatch'); errBox.hidden = false; return; }
-    S.secFlow.password = pw;
-    S.secPage = 'pw2';
-    renderSettings();
+    if (busy || !readPwForm()) return;
+    if (!/^\d{6}$/.test($('#pw-code').value.trim())) {
+      showErr(t('secEmailCodeInvalid'));
+      return;
+    }
+    if (!requestId) {
+      showErr(t('secEmailGetCodeFirst'));
+      return;
+    }
+    setBusy(true);
+    try {
+      const res = await api.confirmPasswordChange(
+        requestId, $('#pw-code').value.trim(), pwNew.value);
+      if (res && res.ok) {
+        S.walletState = null;
+        S.secPage = null;
+        toast(t('secPwChanged'));
+        renderSettings();
+        return;
+      }
+      showErr((res && res.message) || t('errNetwork'));
+    } catch (err) {
+      showErr(t('errNetwork'));
+    } finally {
+      if ($('#pw-send')) setBusy(false);
+    }
   });
-}
-function renderSettingsPwVerify(body) {
-  // Langkah 2 kata sandi: kode verifikasi belum bisa dikirim (backend
-  // OTP belum ada). "Verifikasi & simpan" menampilkan pesan menyusul.
-  // Tombol "Simpan tanpa kode" dihapus (24 Nov 2026) — tidak ada jalan
-  // simpan langsung; ganti kata sandi menunggu backend OTP.
-  body.innerHTML = settingsBackButton()
-    + `<div class="page-head"><h2>${esc(t('secChangePw'))}</h2></div>`
-    + `<div class="subcard">
-      ${codeInputHtml('pw-code', 'pw-get-code', t('secVerifyCode'), 'password',
-        [codeDestinationHint(S.user?.email), t('secOtpSoon')])}
-      <div class="notice err" id="pw2-err" hidden></div>
-      <div class="detail-actions"><button class="btn primary" type="button" id="pw2-verify">${esc(t('secVerifySavePw'))}</button><button class="btn ghost" type="button" id="pw2-cancel">${esc(t('cancel'))}</button></div>
-    </div>`;
-  bindSettingsBack();
-  $('#pw2-verify').addEventListener('click', () => toast(t('secOtpSoon')));
-  $('#pw-get-code').addEventListener('click', () => toast(t('secOtpSoon')));
-  $('#pw2-cancel').addEventListener('click', () => { S.secPage = null; S.secFlow.password = ''; renderSettings(); });
 }
 function renderSettingsEmailForm(body) {
   // Satu layar model Binance + kata sandi saat ini (R141). Ambil kode
