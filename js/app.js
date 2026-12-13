@@ -3059,7 +3059,7 @@ async function openCopySummary(signalId) {
     + `</dl>`
     + (revoked ? `<div class="cp-note">${esc(t('cpRevokedNote'))}</div>` : (copyIsFilled(copy) ? '' : `<div class="cp-note">${esc(t('cpEditHint'))}</div>`))
     + (copyHasPendingLegs(copy) ? `<div class="cp-note">${esc(t('cpOrderAutoLegs'))}</div>` : '')
-    + `<div class="detail-actions">${sig.status === 'PENDING' && copy.status === 'copied' && !copyIsFilled(copy) ? iconBtnHtml('id="cp-edit"', ICONS.edit, t('cpEditBtn')) : ''}${canRetry ? `<button class="btn primary" id="cp-retry" type="button">${esc(t('cpRetrySend'))}</button>` : ''}<button class="btn ${canRetry ? '' : 'primary'}" id="cp-view" type="button">${esc(t('cpViewCopies'))}</button>${revoked || copyIsFilled(copy) ? '' : `<button class="btn" id="cp-uncopy" type="button">${esc(t('uncopyBtn'))}</button>`}</div>`);
+    + `<div class="detail-actions">${sig.status === 'PENDING' && copy.status === 'copied' && !copyIsFilled(copy) ? iconBtnHtml('id="cp-edit"', ICONS.edit, t('cpEditBtn'), 'edit') : ''}${canRetry ? `<button class="btn primary" id="cp-retry" type="button">${esc(t('cpRetrySend'))}</button>` : ''}<button class="btn ${canRetry ? '' : 'primary'}" id="cp-view" type="button">${esc(t('cpViewCopies'))}</button>${revoked || copyIsFilled(copy) ? '' : `<button class="btn" id="cp-uncopy" type="button">${esc(t('uncopyBtn'))}</button>`}</div>`);
   $('#ov-close2').onclick = closeOverlay;
   // Ronde 103a-fix1: tombol Ubah risiko di ringkasan salinan PENDING.
   // Ronde 103b-fix52: salinan terisi tidak punya tombol Ubah dan
@@ -4527,7 +4527,7 @@ function journalRowHtml(sig, opts = {}) {
       // Ronde 103b-fix52: salinan terisi tidak punya tombol Ubah
       // (server tolak order_filled); cermin penjaga tombol Batal.
       if (opts.copyStatus === 'copied' && !copyIsFilled(opts.copy)) {
-        extraBtns += iconBtnHtml(`data-cpedit="${esc(opts.copyId)}"`, ICONS.edit, t('cpEditBtn'));
+        extraBtns += iconBtnHtml(`data-cpedit="${esc(opts.copyId)}"`, ICONS.edit, t('cpEditBtn'), 'edit');
       }
       if (opts.copyStatus !== 'revoked' && !copyIsFilled(opts.copy)) {
         extraBtns += `<button class="iconbtn trashbtn" type="button" data-uncopy="${esc(opts.copyId)}" aria-label="${esc(t('uncopyBtn'))}" style="width:34px;height:34px;font-size:14px;">${ICONS.trash}</button>`;
@@ -7115,7 +7115,7 @@ async function renderAutoCopyTab(box) {
     return `<div class="bin-perm-row" data-ac-row="${esc(traderId)}">
       <div><b>@${esc(username)}</b><span>${esc(badge)} · ${esc(acPctText(r.pct))} · ${esc(fmtUsd(r.usd))}</span></div>
       <div style="display:flex;align-items:center;gap:10px;">
-        ${iconBtnHtml(`data-ac-edit="${esc(traderId)}" data-ac-name="${esc(username)}"`, ICONS.edit, t('acEditRisk'))}
+        ${iconBtnHtml(`data-ac-edit="${esc(traderId)}" data-ac-name="${esc(username)}"`, ICONS.edit, t('acEditRisk'), 'edit')}
         <label class="switch"><input type="checkbox" data-ac-toggle="${esc(traderId)}"${st?.enabled ? ' checked' : ''} aria-label="${esc(t('acTab'))} @${esc(username)}"><span class="track"></span></label>
       </div>
     </div>`;
@@ -7245,7 +7245,7 @@ async function renderBinanceTab(box) {
   const referralHtml = `<div class="subcard bin-reg">
     <h3>${esc(t('binReferralTitle'))}</h3>
     <p>${esc(t('binReferralText'))}</p>
-    <a class="btn primary" href="https://www.bmwweb.biz/register?ref=99723974" target="_blank" rel="noopener">${esc(t('binReferralBtn'))}</a>
+    <a class="btn primary compact" href="https://www.bmwweb.biz/register?ref=99723974" target="_blank" rel="noopener">${esc(t('binReferralBtn'))}</a>
     <div class="note">${esc(t('binReferralNote'))}</div>
   </div>`;
   // Baris checklist izin: nilai 'unknown' | 'on' | 'off' | 'ip-ok'.
@@ -7849,7 +7849,7 @@ function renderSettingsAccount(body) {
     + `<div class="page-head"><h2>${esc(t('setAccount'))}</h2></div>`
     + `<div class="subcard">`
     + rows.map(([kind, label, value]) =>
-      `<div class="menurow" style="cursor:default;"><span class="grow"><span class="t">${esc(label)}</span><span class="d">${esc(value)}</span></span><button type="button" class="iconbtn" id="acct-open-${kind}" aria-label="${esc(t(acctTitleKey(kind)))}">${ICONS.edit}</button></div>`
+      `<div class="menurow" style="cursor:default;"><span class="grow"><span class="t">${esc(label)}</span><span class="d">${esc(value)}</span></span><button type="button" class="iconbtn edit" id="acct-open-${kind}" aria-label="${esc(t(acctTitleKey(kind)))}">${ICONS.edit}</button></div>`
     ).join('')
     + `</div>`;
   bindSettingsBack();
@@ -8039,8 +8039,8 @@ function renderSettingsSecurity(body) {
   body.innerHTML = settingsBackButton()
     + `<div class="page-head"><h2>${esc(t('securityTitle'))}</h2></div>`
     + `<div class="subcard">
-      <div class="menurow" style="cursor:default;"><span class="grow"><span class="t">${esc(t('email'))}</span><span class="d">${esc(S.user?.email || '—')}</span></span><button type="button" class="iconbtn" id="sec-open-email" aria-label="${esc(t('secChangeEmail'))}">${ICONS.edit}</button></div>
-      <div class="menurow" style="cursor:default;"><span class="grow"><span class="t">${esc(t('password'))}</span><span class="d">••••••••</span></span><button type="button" class="iconbtn" id="sec-open-pw" aria-label="${esc(t('secChangePw'))}">${ICONS.edit}</button></div>
+      <div class="menurow" style="cursor:default;"><span class="grow"><span class="t">${esc(t('email'))}</span><span class="d">${esc(S.user?.email || '—')}</span></span><button type="button" class="iconbtn edit" id="sec-open-email" aria-label="${esc(t('secChangeEmail'))}">${ICONS.edit}</button></div>
+      <div class="menurow" style="cursor:default;"><span class="grow"><span class="t">${esc(t('password'))}</span><span class="d">••••••••</span></span><button type="button" class="iconbtn edit" id="sec-open-pw" aria-label="${esc(t('secChangePw'))}">${ICONS.edit}</button></div>
     </div>`;
   bindSettingsBack();
   $('#sec-open-pw').addEventListener('click', () => { S.secPage = 'pw'; renderSettings(); });
