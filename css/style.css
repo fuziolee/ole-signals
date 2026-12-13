@@ -1524,3 +1524,14 @@ details.more .more-body p { margin: 8px 0 0; color: var(--muted); font-size: 13.
 .wal-row { gap: 8px; flex-wrap: wrap; }
 .wal-addr { word-break: break-all; font-size: 13.5px; }
 .notif-actions { margin-top: 8px; }
+
+/* R128: dialog tiket pembayaran. QR putih selalu supaya bisa dipindai
+   di tema gelap juga. */
+.pay-ticket { display: flex; gap: 16px; align-items: flex-start; margin-bottom: 12px; }
+.pay-qr { width: 168px; height: 168px; flex: none; border-radius: 12px; border: 1px solid var(--line); }
+.pay-ticket-rows { flex: 1; min-width: 0; }
+.pay-break { overflow-wrap: anywhere; }
+@media (max-width: 560px) {
+  .pay-ticket { flex-direction: column; align-items: center; }
+  .pay-ticket-rows { width: 100%; }
+}
