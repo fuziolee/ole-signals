@@ -8624,13 +8624,23 @@ function renderWallet() {
   body.innerHTML = `<div class="cols cols-wallet"><div>`
     + `<div class="wal-hero"><span class="demo-badge">${esc(t('walletHeroBadge'))}</span>`
     + `<div class="wal-bal-label">${esc(t('walletBalLabel'))}</div><div class="wal-bal-value mono">${esc(fmtUsdtAmount(st ? st.balance_usdt : 0))}</div>`
-    + `<div class="wal-actions"><button type="button" class="btn" disabled>${esc(t('walletWithdraw'))}</button></div></div>`
+    + `<div class="wal-actions"><button type="button" class="btn" disabled>${esc(t('walletWithdraw'))}</button></div>`
+    // R132: wallet utama + aturan/status penarikan ringkas di dalam
+    // kartu saldo yang sama, baris label-nilai, alamat dipotong tengah.
+    + `<div class="wal-info">`
     + (mainWallet
-      ? `<p class="lead-sm">${esc(t('payMainWallet'))}: <span class="mono pay-break">${esc(mainWallet)}</span></p>`
-      : `<div class="risk-note"><span><b>${esc(t('walletNoAcc'))}</b> <button type="button" class="linkbtn" id="wallet-add-acc">${esc(t('walletAddAcc'))}</button> ${esc(t('walletNoAccSuffix'))}</span></div>`)
-    + `<p class="lead-sm">${esc(t('walletSoon'))}</p>`
-    + `<p class="lead-sm">${esc(t('walletLead'))}</p>`
-    + (kycVerified ? '' : `<p class="lead-sm kyc-note">${esc(t('walletKycLock'))}</p>`)
+      ? `<div class="wal-info-row"><span class="wal-info-label">${esc(t('walletMain'))}</span>`
+        + `<span class="wal-info-value wal-addr-value"><span class="mono" title="${esc(mainWallet)}">${esc(shortAddress(mainWallet))}</span>`
+        + iconBtnHtml('id="wallet-copy-main"', ICONS.copy, t('payCopyAddress'), 'wal-copy-btn')
+        + `</span></div>`
+      : `<div class="wal-info-row"><span class="wal-info-label">${esc(t('walletMain'))}</span>`
+        + `<span class="wal-info-value"><b>${esc(t('walletNoAcc'))}</b> <button type="button" class="linkbtn" id="wallet-add-acc">${esc(t('walletAddAcc'))}</button> ${esc(t('walletNoAccSuffix'))}</span></div>`)
+    + `<div class="wal-info-row"><span class="wal-info-label">${esc(t('walletWithdrawLabel'))}</span>`
+    + `<span class="wal-info-value">${esc(t('walletLead'))}</span></div>`
+    + `<div class="wal-info-row"><span class="wal-info-label">${esc(t('walletStatus'))}</span>`
+    + `<span class="wal-info-value wal-status-value">${esc(t('walletSoon'))}`
+    + (kycVerified ? '' : ` <span class="kyc-note">${esc(t('walletKycLock'))}</span>`)
+    + `</span></div></div></div>`
     + `</div><div class="card">`
     + `<div class="subtabs" role="tablist" aria-label="${esc(t('walletTitle'))}">`
     + `<button type="button" class="subtab" role="tab" data-waltab="tx" aria-selected="${tab === 'tx'}">${esc(t('walletHistTx'))}</button>`
@@ -8641,6 +8651,11 @@ function renderWallet() {
     + `</div></div>`;
   const addAcc = $('#wallet-add-acc');
   if (addAcc) addAcc.addEventListener('click', () => openWithdrawSettings());
+  const copyMain = $('#wallet-copy-main');
+  if (copyMain) copyMain.addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText(mainWallet); toast(t('payCopied')); }
+    catch (e) { toast(mainWallet); }
+  });
   const retry = $('#dompet-retry');
   if (retry) retry.addEventListener('click', () => { loadDompetState(); renderWallet(); });
   const waltxAll = $('[data-waltx="all"]', body);
