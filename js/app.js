@@ -5373,7 +5373,6 @@ async function renderTraderProfile() {
   const p = progressOf(tr);
   const level = levelOfProgress(p);
   const name = traderHandle(tr); // publik: hanya @username (ronde 5)
-  const mine = S.user && traderId === S.user.id;
   box.innerHTML = `
     ${iconBtnHtml('id="tp-back"', ICONS.chevL, t('back'), 'backbtn')}
     <div class="profile-head">
@@ -5384,7 +5383,6 @@ async function renderTraderProfile() {
       </div>
       <div class="followbox">${followBtnHtml(traderId)}${subscribeBtnHtml(traderId)}<button class="iconbtn" id="tp-share" type="button" aria-label="${esc(t('shareTrader'))}">${ICONS.share}</button></div>
     </div>
-    ${!mine ? `<div class="risk-note">${t('riskNote')}</div>` : ''}
     <div class="subtabs" role="tablist" style="margin-top:14px;">
       <button class="subtab" role="tab" data-ptab="sinyal" aria-selected="${S.traderProfileTab === 'sinyal'}">${esc(t('profTabSignals'))}</button>
       <button class="subtab" role="tab" data-ptab="profil" aria-selected="${S.traderProfileTab === 'profil'}">${esc(t('profTabProfile'))}</button>
@@ -5472,9 +5470,7 @@ function renderTraderProfileBody(traderId) {
   const done = sigs.filter((s) => ['WIN', 'LOSS'].includes(s.status));
   const f = S.traderProfileFilter;
   const chip = (val, label, n) => `<button class="chip" type="button" data-pfilter="${val}" aria-pressed="${f === val}">${esc(label)}${n !== undefined ? ` (${n})` : ''}</button>`;
-  const traderName = traderHandle(S.traders.find((x) => x.profile_id === traderId) || {}); // publik: hanya @username (ronde 5)
   let html = `<h3 class="section">${esc(t('profSignalsAll'))}</h3>`
-    + `<p class="sub">${esc(t('profSignalsAllSub', { name: traderName }))}</p>`
     + `<div class="pfilters">${chip('ALL', t('pfAll', { n: open.length }))}${chip('PENDING', t('pfPending'))}${chip('AKTIF', t('pfActive'))}<button class="chip hist-tab" type="button" data-pfilter="HISTORY" aria-pressed="${f === 'HISTORY'}">${esc(t('tabHistory'))} (${done.length})</button></div>`;
   if (f === 'HISTORY') {
     const range = S.traderProfileRange;
