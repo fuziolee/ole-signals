@@ -452,7 +452,10 @@ h2, h3 { font-family: "Archivo", "Source Sans 3", system-ui, sans-serif; }
    biru muda; arah tetap terlihat dari pil BUY/SELL di samping pair. */
 /* Ronde 92: ruang 12px antara lencana level dan nama pair, sama seperti
    ritme 12px blok lain di kartu (.sig-levels, .sig-pills, .locked-body). */
-.sig-head { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 12px; }
+/* R135: pair baris sendiri, pil arah + tipe order di bawah pair. */
+.sig-head { display: flex; flex-direction: column; gap: 6px; margin-top: 12px; }
+.sig-pair-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.sig-dir-row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
 .sig-pair { font-family: "Archivo", "Source Sans 3", system-ui, sans-serif; font-weight: 800; font-size: 15px; }
 .sig-pair-lg { font-size: 23px; }
 .dir { font-size: 12px; font-weight: 800; padding: 3px 9px; border-radius: 5px; }
