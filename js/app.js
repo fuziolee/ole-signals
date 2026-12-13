@@ -5277,7 +5277,7 @@ function renderBoardList() {
       ['ALL', t('rangeAll')], ['1M', t('boardPeriod1M')], ['3M', t('boardPeriod3M')],
       ['6M', t('boardPeriod6M')], ['1Y', t('boardPeriod1Y')],
     ], S.boardPeriod)}</div></div>`
-    + `<p class="note">${esc(t('boardValidityNote'))}</p></div>`;
+    + `</div>`;
   // D55: prototipe tidak menampilkan pesan apa pun bila daftar kosong.
   const perPage = 10;
   const pages = Math.max(1, Math.ceil(ranked.length / perPage));
