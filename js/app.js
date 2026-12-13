@@ -2473,11 +2473,15 @@ function signalCardHtml(sig) {
     <div class="sig-top"><button class="avatar-btn" data-profile="${esc(sig.trader_id)}" aria-label="${esc(name)}">${avatarImg(name, sig.trader_id, tr.trader_avatar_url, 'avatar-sm')}</button><div class="who"><button class="name" data-profile="${esc(sig.trader_id)}">${esc(name)}${verifiedBadge(level)}${demoBadge(sig.trader_id)}</button><div class="who-lvl"><span class="lvlbadge">${esc(levelName(level, getLang()))}</span></div></div><div class="right">${subBadgeHtml(sig.trader_id)}</div></div>
     ${dupHtml}
     <div class="sig-head">
-      <span class="sig-pair sig-pair-lg">${pairHtml(sig.pair)}</span>
-      <span class="dir ${dirCls}">${esc(sig.direction)}</span>
-      <span class="pill">${esc(t(sig.entry_type === 'stop' ? 'entryStop' : 'entryLimit'))}</span>
-      <span class="spacer"></span>
-      ${resultHtml}
+      <div class="sig-pair-row">
+        <span class="sig-pair sig-pair-lg">${pairHtml(sig.pair)}</span>
+        <span class="spacer"></span>
+        ${resultHtml}
+      </div>
+      <div class="sig-dir-row">
+        <span class="dir ${dirCls}">${esc(sig.direction)}</span>
+        <span class="pill">${esc(t(sig.entry_type === 'stop' ? 'entryStop' : 'entryLimit'))}</span>
+      </div>
     </div>
     ${levelsHtml}
     <div class="sig-pills">${statusPill(sig.status)}${editedBadge}</div>
