@@ -157,6 +157,7 @@ const S = {
   myCopies: [],
   mySubs: [],
   boardPage: 1,
+  boardPeriod: 'ALL', // R136 filter periode Peringkat
   settingsSub: null,
   // R41: wadah pemilik sub-halaman Pengaturan yang sedang terbuka:
   // 'settings' (daftar Pengaturan) atau 'profile' (menu Profil, tempat
@@ -4881,10 +4882,14 @@ async function renderHome(force = false) {
 }
 
 // ------------------------------------------------------------------ Cari ---
-function traderCardHtml(tr, rank, badge) {
+// R136 revisi: kartu Peringkat memakai susunan kartu Cari yang sama
+// persis (identitas atas, statistik tengah, meta, Ikuti + Langganan,
+// Lihat profil trader di bawah). boardStats hanya mengganti statistik
+// tengah jadi enam metrik peringkat periode terpilih.
+function traderCardHtml(tr, rank, badge, boardStats) {
   const p = progressOf(tr);
   const level = levelOfProgress(p);
-  const st = statsForTrader(tr.profile_id);
+  const st = boardStats || statsForTrader(tr.profile_id);
   const ddUsd = (st.drawdown && st.drawdown.usd) || 0; // R16: Max DD kartu Cari
   const price = tr.subscription_price_usd;
   // R130: berlangganan aktif cukup satu pill Berlangganan menggantikan
@@ -4904,16 +4909,14 @@ function traderCardHtml(tr, rank, badge) {
   // tidak menampilkan "$0.00" / "0R" mentah di kartu (WR + Max DD sudah
   // "—" sejak dulu; Total Profit + Total R disamakan di sini).
   const has = st.closed > 0;
-  return `<article class="tcard" data-trader="${esc(tr.profile_id)}" tabindex="0" role="button">
-    <div class="head">
-      <span class="rank-num${rank <= 3 ? ' top' : ''}">${rank}</span>
-      ${avatarImg(handle, tr.profile_id, tr.trader_avatar_url, 'avatar')}
-      <div style="min-width:0; flex:1;">
-        <div class="n">${esc(handle)}${verifiedBadge(level)}${demoBadge(tr.profile_id)}</div>
-      </div>
-      <span class="lvlbadge">Level ${level} · ${esc(levelName(level, getLang()))}</span>
-    </div>
-    <div class="mini">
+  const statsHtml = boardStats ? `<div class="board-stats">
+      <div class="bs"><b class="${has ? (st.totalUSD >= 0 ? 'pips-pos' : 'pips-neg') : ''}">${has ? esc(fmtUsd(st.totalUSD, true)) : '—'}</b><small>${esc(t('thProfit'))}</small></div>
+      <div class="bs"><b>${has ? esc(fmtR(st.totalR)) : '—'}</b><small>${esc(t('stTotalRNet'))}</small></div>
+      <div class="bs"><b class="${st.drawdown.usd > 0 ? 'pips-neg' : ''}">${st.drawdown.usd > 0 ? '-' + esc(fmtUsd(st.drawdown.usd)) + ` (${ds(st.drawdown.pct.toFixed(1))}%)` : '—'}</b><small>${esc(t('thMaxDD'))}</small></div>
+      <div class="bs"><b>${fmtPf(st.pf)}</b><small>${esc(t('thPF'))}</small></div>
+      <div class="bs"><b>${fmtRf(st.recovery)}</b><small>${esc(t('thRecovery'))}</small></div>
+      <div class="bs"><b>${st.totalSignals}</b><small>${esc(t('thSignals'))}</small></div>
+    </div>` : `<div class="mini">
       <div class="mini-row r1">
         <div class="cell hero"><div class="v">${has ? esc(fmtUsd(st.totalUSD)) : '—'}</div><div class="k">${esc(t('stTotalProfitUSD'))}</div></div>
         <div class="cell"><div class="v">${st.totalSignals}</div><div class="k">${esc(t('stSignals'))}</div></div>
@@ -4923,9 +4926,19 @@ function traderCardHtml(tr, rank, badge) {
         <div class="cell"><div class="v ${has && st.totalR > 0 ? 'pips-pos' : has && st.totalR < 0 ? 'pips-neg' : ''}">${has ? esc(fmtR(st.totalR)) : '—'}</div><div class="k">${esc(t('stTotalRNet'))}</div></div>
         <div class="cell"><div class="v ${ddUsd > 0 ? 'pips-neg' : ''}">${ddUsd > 0 ? '-' + esc(fmtUsd(ddUsd)) : '—'}</div><div class="k">${esc(t('stMaxDDShort'))}</div></div>
       </div>
+    </div>`;
+  return `<article class="tcard" data-trader="${esc(tr.profile_id)}" tabindex="0" role="button">
+    <div class="head">
+      <span class="rank-num${rank <= 3 ? ' top' : ''}">${rank}</span>
+      ${avatarImg(handle, tr.profile_id, tr.trader_avatar_url, 'avatar')}
+      <div style="min-width:0; flex:1;">
+        <div class="n"><span class="handle">${esc(handle)}</span>${verifiedBadge(level)}</div>
+        <div class="n-sub"><span class="lvlbadge">Level ${level} · ${esc(levelName(level, getLang()))}</span>${demoBadge(tr.profile_id)}</div>
+      </div>
     </div>
+    ${statsHtml}
     <div class="meta">${badgeHtml}${pricePillHtml}<span class="fol">${folN === undefined ? '—' : esc(t('followersCount', { n: folN }))}</span></div>
-    <div class="actions"><div class="actions-row">${followBtnHtml(tr.profile_id)}${subscribeBtnHtml(tr.profile_id)}</div><button class="btn view-full" type="button" data-act="view" data-trader="${esc(tr.profile_id)}">${esc(t('sigViewTrader'))}</button></div>
+    <div class="actions"><div class="actions-row">${followBtnHtml(tr.profile_id)}<button class="btn view-full" type="button" data-act="view" data-trader="${esc(tr.profile_id)}">${esc(t('sigViewTrader'))}</button>${subscribeBtnHtml(tr.profile_id)}</div></div>
   </article>`;
 }
 
@@ -5216,34 +5229,9 @@ async function renderSearch() {
 
 // --------------------------------------------------------------- Peringkat ---
 function boardCardHtml(row, rank) {
-  const tr = row.tr;
-  const st = row.stats;
-  const p = progressOf(tr);
-  const level = levelOfProgress(p);
-  const name = traderHandle(tr); // publik: hanya @username (ronde 5)
-  // R34 (audit B-1/S-3): pola "—" Ronde 26 — trader tanpa trade tertutup
-  // tidak menampilkan "$0.00" hijau / "0R" mentah (Max DD, PF, RF sudah
-  // "—" lewat guard/fmt null; Total Profit + Total R disamakan di sini).
-  const has = st.closed > 0;
-  return `<article class="board-card" data-trader="${esc(tr.profile_id)}" tabindex="0" role="button">
-    <div class="board-top">
-      <span class="board-rank${rank <= 3 ? ' top' : ''}">${rank}</span>
-      <button class="avatar-btn" data-profile="${esc(tr.profile_id)}" aria-label="${esc(name)}">${avatarImg(name, tr.profile_id, tr.trader_avatar_url, 'avatar-md')}</button>
-      <div style="min-width:0; flex:1;">
-        <div style="font-weight:800; font-size:15.5px;">${esc(name)}${verifiedBadge(level)}${demoBadge(tr.profile_id)}</div>
-      </div>
-      <span class="lvlbadge">Level ${level} · ${esc(levelName(level, getLang()))}</span>
-      ${followBtnHtml(tr.profile_id)}
-    </div>
-    <div class="board-stats">
-      <div class="bs"><b class="${has ? (st.totalUSD >= 0 ? 'pips-pos' : 'pips-neg') : ''}">${has ? esc(fmtUsd(st.totalUSD, true)) : '—'}</b><small>${esc(t('thProfit'))}</small></div>
-      <div class="bs"><b>${has ? esc(fmtR(st.totalR)) : '—'}</b><small>${esc(t('stTotalRNet'))}</small></div>
-      <div class="bs"><b class="${st.drawdown.usd > 0 ? 'pips-neg' : ''}">${st.drawdown.usd > 0 ? '-' + esc(fmtUsd(st.drawdown.usd)) + ` (${ds(st.drawdown.pct.toFixed(1))}%)` : '—'}</b><small>${esc(t('thMaxDD'))}</small></div>
-      <div class="bs"><b>${fmtPf(st.pf)}</b><small>${esc(t('thPF'))}</small></div>
-      <div class="bs"><b>${fmtRf(st.recovery)}</b><small>${esc(t('thRecovery'))}</small></div>
-      <div class="bs"><b>${st.totalSignals}</b><small>${esc(t('thSignals'))}</small></div>
-    </div>
-  </article>`;
+  // R136 revisi: susunan kartu Cari persis, statistik peringkat periode
+  // terpilih sebagai override. Peringkat tampil sebagai rank-num kartu.
+  return traderCardHtml(row.tr, rank, null, row.stats);
 }
 // R100: binding kartu Peringkat, dipakai daftar Cari dan rel Beranda.
 function bindBoardCards(container) {
@@ -5260,14 +5248,36 @@ function bindBoardCards(container) {
     onEnterKey(el, open);
   });
 }
+// R136: statistik Peringkat per periode dari sinyal tertutup yang
+// closed_at-nya di dalam periode (jatuh ke created_at). ALL = seumur akun.
+function boardStatsMap(period) {
+  const months = { '1M': 1, '3M': 3, '6M': 6, '1Y': 12 }[period];
+  if (!months) return traderStatsMap();
+  const cutoff = new Date();
+  cutoff.setMonth(cutoff.getMonth() - months);
+  const map = {};
+  for (const tr of S.traders) {
+    map[tr.profile_id] = computeStats(signalsOfTrader(tr.profile_id).filter((sig) =>
+      (sig.status === 'WIN' || sig.status === 'LOSS')
+      && new Date(sig.closed_at || sig.created_at) >= cutoff));
+  }
+  return map;
+}
 function renderBoardList() {
   const list = $('#search-list');
   if (!list) return;
-  const stats = traderStatsMap();
+  const stats = boardStatsMap(S.boardPeriod);
   const ranked = rankedTraders(S.traders, stats);
-  const hasClosed = ranked.some((r) => r.stats.closed > 0);
+  // R136 revisi: filter periode pola filter Cari persis, panel
+  // .search-grid berisi .field label + dropdownHtml, bukan chip.
   let html = `<div class="board-intro">`
-    + `<button class="guidelink" id="board-guide-link" type="button">${esc(t('guideCta'))}<span aria-hidden="true"> ${ICONS.arrow}</span></button></div>`;
+    + `<button class="guidelink" id="board-guide-link" type="button">${esc(t('guideCta'))}<span aria-hidden="true"> ${ICONS.arrow}</span></button></div>`
+    + `<div class="board-controls"><div class="search-grid">`
+    + `<div class="field"><label>${esc(t('boardPeriodLbl'))}</label>${dropdownHtml('board-period', [
+      ['ALL', t('rangeAll')], ['1M', t('boardPeriod1M')], ['3M', t('boardPeriod3M')],
+      ['6M', t('boardPeriod6M')], ['1Y', t('boardPeriod1Y')],
+    ], S.boardPeriod)}</div></div>`
+    + `<p class="note">${esc(t('boardValidityNote'))}</p></div>`;
   // D55: prototipe tidak menampilkan pesan apa pun bila daftar kosong.
   const perPage = 10;
   const pages = Math.max(1, Math.ceil(ranked.length / perPage));
@@ -5293,6 +5303,12 @@ function renderBoardList() {
   }
   list.innerHTML = html;
   $('#board-guide-link').addEventListener('click', () => openGuideSection('board'));
+  bindDropdown('board-period');
+  $('#board-period').addEventListener('change', (e) => {
+    S.boardPeriod = e.target.value;
+    S.boardPage = 1;
+    renderBoardList();
+  });
   const prev = $('#board-prev');
   if (prev) prev.addEventListener('click', () => { S.boardPage--; renderBoardList(); });
   const next = $('#board-next');

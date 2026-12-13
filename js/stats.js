@@ -195,9 +195,21 @@ export function computeStats(allSignals) {
   };
 }
 
+// R136 faktor validitas peringkat: metrik dari sinyal sedikit belum
+// terbukti, jadi jumlah peringkat 5 metrik dibagi validitas
+// n/(n+20), n = sinyal tertutup pada periode peringkat. n=1 -> 0,05,
+// n=9 -> 0,31, n=50 -> 0,71, n=100 -> 0,83. Skor akhir terkecil = #1,
+// sehingga metrik sempurna dari 1 sinyal tidak mengalahkan metrik kuat
+// dari puluhan sinyal.
+export function boardValidity(closed) {
+  const n = Math.max(0, Number(closed) || 0);
+  return n / (n + 20);
+}
+
 // Peringkat KOMPOSIT 5 metrik (aturan §5, tanpa WR): tiap trader diranking
 // 1..N pada profit, total R, drawdown terendah, profit factor, recovery
-// factor; kelima peringkat dijumlahkan, total terkecil = #1; seri dipecah
+// factor; kelima peringkat dijumlahkan lalu dibagi faktor validitas
+// jumlah sinyal tertutup (R136), total terkecil = #1; seri dipecah
 // total profit lalu total R. Trader tanpa sinyal selesai dinilai terburuk.
 export function rankedTraders(traders, statsByTrader) {
   const rows = traders.map((tr) => {
@@ -211,6 +223,7 @@ export function rankedTraders(traders, statsByTrader) {
       dd: has ? s.drawdown.usd : Infinity,
       pf: has && s.pf !== null && s.pf !== undefined ? s.pf : -Infinity,
       rf: has && s.recovery !== null && s.recovery !== undefined ? s.recovery : -Infinity,
+      closed: has ? s.closed : 0,
       score: 0,
     };
   });
@@ -228,6 +241,11 @@ export function rankedTraders(traders, statsByTrader) {
   addRanks('dd', true);
   addRanks('pf', false);
   addRanks('rf', false);
+  for (const r of rows) {
+    r.validity = boardValidity(r.closed);
+    r.rawScore = r.score;
+    r.score = r.validity > 0 ? r.rawScore / r.validity : Infinity;
+  }
   rows.sort((a, b) => {
     if (a.score !== b.score) return a.score - b.score;
     if (b.profit !== a.profit) return b.profit - a.profit;
