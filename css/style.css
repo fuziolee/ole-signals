@@ -291,11 +291,19 @@ h2, h3 { font-family: "Archivo", "Source Sans 3", system-ui, sans-serif; }
 /* Tombol dalam keadaan aktif (mis. "Diikuti") — isi sky blue muda. */
 .btn.active { background: color-mix(in srgb, var(--teal) 16%, var(--panel)); border-color: var(--teal); color: var(--teal); }
 .btn:disabled, .btn.primary:disabled { background: var(--panel-2); color: var(--muted); border-color: var(--line); opacity: 1; cursor: not-allowed; }
-.btn.ghost { background: transparent; }
+/* R120: Batal/Tutup/Kembali ghost tanpa kotak (pratinjau tombol-penuh). */
+.btn.ghost { background: transparent; border-color: transparent; color: var(--muted); }
+.btn.ghost:hover { color: var(--ink); }
 /* R25: varian tombol ringkas — Posting/Simpan/Batal ubah/Reset (dulu
    .btn.primary 48px selebar penuh). */
 .btn.compact { min-height: 36px; padding: 8px 20px; font-size: 13.5px; line-height: 1.2; width: auto; }
 .btn.primary.compact { min-height: 36px; font-size: 13.5px; box-shadow: 0 4px 12px -6px color-mix(in srgb, var(--teal) 70%, transparent); }
+/* R120: tombol utama tunggal penuh di HP (width 100% di atas), ringkas
+   rata kanan di desktop (900px, breakpoint sidebar). Pasangan aksi
+   (.detail-actions/.df-foot) punya aturan sendiri di bawah. */
+@media (min-width: 900px) {
+  .btn.primary:not(.compact) { display: flex; width: fit-content; min-width: 160px; margin-left: auto; padding: 8px 24px; justify-content: center; }
+}
 .field { margin-bottom: 12px; }
 .field label { display: block; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); margin-bottom: 5px; }
 /* R102-fix14: form posting dua kolom seperti preview Gemini: kolom kiri
@@ -361,7 +369,8 @@ h2, h3 { font-family: "Archivo", "Source Sans 3", system-ui, sans-serif; }
   .cp-grid { grid-template-columns: 1fr; }
 }
 .sf-oknote { font-size: 12.5px; color: var(--buy); background: var(--buy-bg); border-radius: 8px; padding: 8px; margin-bottom: 10px; }
-.sf-foot { display: grid; gap: 8px; }
+.sf-foot { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; justify-content: flex-end; }
+.sf-foot .btn.primary { order: 2; margin-left: 0; }
 .sf-foot .btn.primary { min-height: 44px; }
 .sf-rules { margin-top: 12px; font-size: 12.5px; color: var(--muted); }
 .sf-rules strong { color: var(--ink); font-size: 13px; }
@@ -850,7 +859,8 @@ table.board td.num, table.board th.num { text-align: right; }
 html[data-theme="dark"] .score-hrow b { color: #38BDF8; }
 .score-price { padding: 4px 16px 18px; border-top: 1px solid var(--line); margin-top: 6px; }
 .score-price-now { font-weight: 700; margin: 12px 0 10px; }
-.score-price-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+.score-price-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; justify-content: flex-end; align-items: center; }
+.score-price-actions .btn.primary { order: 2; }
 @media (max-width: 480px) {
   .score-num { font-size: 52px; }
   .score-range b { font-size: 19px; }
@@ -867,7 +877,6 @@ html[data-theme="dark"] .score-hrow b { color: #38BDF8; }
 .bin-soon { display: inline-block; font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 999px; background: var(--panel-2); margin-top: 6px; }
 .bin-secret-row { display: flex; gap: 8px; align-items: stretch; }
 .bin-secret-row input { flex: 1; min-width: 0; }
-.bin-secret-row .btn { flex: none; }
 .bin-perm { margin: 14px 0; }
 .bin-perm-title { font-size: 13px; font-weight: 700; margin-bottom: 4px; }
 .bin-perm-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 0; border-top: 1px solid var(--line); }
@@ -949,7 +958,8 @@ html[data-theme="dark"] .score-hrow b { color: #38BDF8; }
 .search-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin: 4px 0 12px; }
 .search-grid .field { margin-bottom: 0; }
 .search-actions { display: flex; gap: 8px; margin: 4px 0 0; flex-wrap: wrap; }
-.search-actions .btn.primary { width: auto; min-width: 140px; }
+/* R122: Cari ikon + teks ringkas seukuran isi (.btn.compact),
+   Reset filter tetap teks ringkas. */
 
 /* Kartu bagikan (detail sinyal) */
 .share-id { font-family: "IBM Plex Mono", ui-monospace, monospace; font-size: 13px; font-weight: 700; }
@@ -965,7 +975,8 @@ html[data-theme="dark"] .score-hrow b { color: #38BDF8; }
 /* R58: tombol Selesai/Batal hapus & stage foto dibuat ringkas (.btn.compact, 38px)
    dan berdampingan, dulu .btn.primary 48px selebar penuh (keluhan user 27 Nov).
    Note menempati baris sendiri supaya teks panjang tidak menghimpit tombol. */
-.avatar-edit { margin-top: 8px; display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.avatar-edit { margin-top: 8px; display: flex; gap: 8px; flex-wrap: wrap; align-items: center; justify-content: flex-end; }
+.avatar-edit .btn.primary { order: 2; }
 .avatar-edit .note { flex: 1 1 100%; }
 
 /* Petunjuk scroll tabel statistik (board-wrap): bayangan tepi kanan hanya bila tabel lebih lebar dari wadah. */
@@ -1019,8 +1030,12 @@ html[data-theme="dark"] .score-hrow b { color: #38BDF8; }
 .tcard .mini .k { font-size: 10.5px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
 .tcard .meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .tcard .meta .fol { font-size: 12.5px; color: var(--muted); margin-left: auto; white-space: nowrap; }
-.tcard .actions { display: flex; gap: 8px; margin-top: auto; flex-wrap: wrap; }
-.tcard .actions .btn { flex: 1 1 110px; min-width: 0; overflow-wrap: anywhere; justify-content: center; }
+/* R121: kartu trader dua baris. Atas Ikuti + Langganan bentuk lama
+   membagi lebar, bawah Lihat profil trader membentang penuh. */
+.tcard .actions { display: flex; flex-direction: column; gap: 8px; margin-top: auto; }
+.tcard .actions-row { display: flex; gap: 8px; flex-wrap: wrap; }
+.tcard .actions-row .btn { flex: 1 1 110px; min-width: 0; overflow-wrap: anywhere; justify-content: center; }
+.tcard .actions .view-full { width: 100%; justify-content: center; }
 
 /* ---- ronde 6: media query HP HARUS setelah aturan dasar grid (sebelumnya
    aturan dasar ditulis setelah blok ini sehingga menang di semua lebar) ---- */
@@ -1089,12 +1104,35 @@ html[data-theme="dark"] .score-hrow b { color: #38BDF8; }
 .det-lock-note { font-size: 12.5px; color: var(--muted); }
 .page-head h2 { font-size: 26px; font-weight: 800; letter-spacing: -.02em; margin: 2px 0 4px; }
 .page-head .sub { margin: 0 0 14px; }
-.detail-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 16px; }
-.detail-actions .btn { flex: 1 1 140px; justify-content: center; white-space: nowrap; }
+/* R123: kepala kartu Akun Penarikan, teks Wallet kiri, ikon tambah
+   kanan sejajar dan lebih kecil (36px, ikon 16px). */
+.wal-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin: 6px 0 10px; }
+.wal-head-title { font-size: 15.5px; font-weight: 800; }
+.wal-head .iconbtn { width: 36px; height: 36px; min-height: 36px; }
+.wal-head .iconbtn svg { width: 16px; height: 16px; }
+/* R120: pasangan aksi dialog/form seukuran isi rata kanan, primary
+   paling kanan, Batal ghost. Ikon di baris ini tetap di kiri. Tombol
+   utama tunggal penuh di HP, ringkas kanan di desktop. */
+.detail-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 16px; justify-content: flex-end; align-items: center; }
+.detail-actions .btn { flex: 0 1 auto; min-width: 96px; padding: 8px 20px; justify-content: center; white-space: nowrap; }
+.detail-actions .btn.primary, .detail-actions .btn.danger { order: 2; width: auto; margin-left: 0; }
+.detail-actions .iconbtn { margin-right: auto; }
+@media (max-width: 899px) {
+  .detail-actions .btn.primary:only-child { flex: 1 1 100%; width: 100%; }
+}
 
 /* Tombol ikon bulat (bagikan, kamera) */
 .iconbtn { appearance: none; background: var(--panel); border: 1px solid var(--line); color: var(--ink); border-radius: 50%; width: 40px; height: 40px; display: inline-grid; place-items: center; cursor: pointer; font-size: 16px; flex: none; }
 .iconbtn svg { width: 18px; height: 18px; }
+/* R119: varian primary tombol ikon (Cari, Tambah wallet, Muat ulang). */
+.iconbtn.primary { background: var(--teal); border-color: var(--teal); color: var(--teal-ink); }
+.iconbtn.primary:hover { background: var(--teal-hover); border-color: var(--teal-hover); }
+/* R120: ikon Hapus wallet, merah tetap jelas. */
+.iconbtn.danger { border-color: var(--sell-text); color: var(--sell-text); }
+.iconbtn:disabled { opacity: .45; cursor: default; }
+/* R119: opsi tema ikon saja, target sentuh tetap 40px. */
+.seg button[data-theme-opt] { min-width: 44px; min-height: 40px; display: inline-grid; place-items: center; }
+.seg button[data-theme-opt] svg { width: 18px; height: 18px; }
 
 /* Kepala profil (akun + trader): avatar kiri, nama kanan, aksi di kanan */
 .profile-head { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; margin: 10px 0 12px; text-align: left; }
@@ -1117,8 +1155,8 @@ html[data-theme="dark"] .score-hrow b { color: #38BDF8; }
 .hist-row .hist-detail b { color: var(--ink); font-weight: 600; }
 
 /* Tombol Cari (bar teal full-width) + Reset */
-.search-actions .btn-go { flex: 1 1 220px; justify-content: center; min-height: 48px; font-size: 15.5px; }
-.search-actions .btn-reset { justify-content: center; min-height: 48px; }
+/* R120: Reset pencarian ringkas tinggi normal. */
+.search-actions .btn-reset { justify-content: center; min-height: 36px; }
 
 /* Filter tanggal (Riwayat): tombol + popup preset + rentang */
 .df-wrap { position: relative; }
@@ -1127,8 +1165,10 @@ html[data-theme="dark"] .score-hrow b { color: #38BDF8; }
 .df-presets { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
 .df-preset { appearance: none; border: 1px solid var(--line); background: var(--panel); color: var(--ink); border-radius: 8px; padding: 6px 12px; font-weight: 600; font-size: 12.5px; cursor: pointer; min-height: 34px; }
 .df-preset.on { background: var(--teal); color: var(--teal-ink); border-color: var(--teal); }
-.df-foot { display: flex; gap: 8px; }
-.df-foot .btn { flex: 1; justify-content: center; min-height: 36px; }
+/* R120: kaki filter tanggal ringkas rata kanan, Batal ghost. */
+.df-foot { display: flex; gap: 8px; justify-content: flex-end; align-items: center; }
+.df-foot .btn { flex: 0 1 auto; min-width: 96px; padding: 8px 20px; justify-content: center; min-height: 36px; }
+.df-foot .btn.primary { order: 2; width: auto; margin-left: 0; }
 
 /* ---- Ronde 4: Dompet, Bantuan, Pengaturan (tanpa ubah :root) ---- */
 .wal-hero {
@@ -1223,6 +1263,7 @@ details.more .more-body p { margin: 8px 0 0; color: var(--muted); font-size: 13.
 .boot-box .logo { font-size: 24px; font-weight: 800; }
 .boot-box .logo em { font-style: normal; color: var(--teal); }
 .boot-err { color: var(--sell-text); font-size: 14px; margin: 10px 0; }
+.boot-box .iconbtn { margin-top: 6px; }
 /* --- Ronde 91: animasi login V2 (spinner + fade) + memuat halaman V2 (skeleton).
    Ikuti preview pratinjau-animasi-login-dan-memuat V2 (durasi dan gerakan sama). --- */
 .r91-spinner { width: 16px; height: 16px; border-radius: 50%; flex: none; border: 2px solid color-mix(in srgb, currentColor 30%, transparent); border-top-color: currentColor; animation: r91-spin .7s linear infinite; }
