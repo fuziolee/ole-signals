@@ -953,6 +953,7 @@ html[data-theme="dark"] .score-hrow b { color: #38BDF8; }
 .board-top { display: flex; gap: 10px; align-items: center; }
 .board-rank { font-family: "Archivo", "Source Sans 3", system-ui, sans-serif; font-size: 22px; font-weight: 800; color: var(--muted); min-width: 34px; text-align: center; }
 .board-rank.top { color: var(--gold); }
+.tcard .board-stats { margin-top: 0; }
 .board-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 12px; }
 .board-stats .bs { background: var(--panel-2); border-radius: var(--radius-sm); padding: 8px 10px; }
 .board-stats .bs b { display: block; font-family: "IBM Plex Mono", ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 14px; }
@@ -960,7 +961,7 @@ html[data-theme="dark"] .score-hrow b { color: #38BDF8; }
 
 /* Grid filter Cari */
 /* R101: panel filter Cari ala Gemini (.filters). */
-#search-controls { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px; margin-bottom: 18px; }
+#search-controls, .board-controls { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 16px 18px; margin-bottom: 18px; }
 .search-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 12px; margin: 4px 0 12px; }
 .search-grid .field { margin-bottom: 0; }
 .search-actions { display: flex; gap: 8px; margin: 4px 0 0; flex-wrap: wrap; }
@@ -1021,7 +1022,10 @@ html[data-theme="dark"] .score-hrow b { color: #38BDF8; }
 .tcard { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); padding: 18px; display: flex; flex-direction: column; gap: 8px; cursor: pointer; }
 .tcard .head { display: flex; gap: 10px; align-items: center; }
 .tcard .avatar { width: 40px; height: 40px; font-size: 14px; }
-.tcard .n { font-family: "Archivo", "Source Sans 3", system-ui, sans-serif; font-weight: 700; font-size: 15px; }
+.tcard .n { font-family: "Archivo", "Source Sans 3", system-ui, sans-serif; font-weight: 700; font-size: 15px; display: flex; align-items: center; flex-wrap: wrap; gap: 4px 6px; }
+.tcard .n .handle { min-width: 0; overflow-wrap: anywhere; }
+.tcard .n-sub { display: flex; align-items: center; flex-wrap: wrap; gap: 4px 6px; margin-top: 4px; }
+.tcard .n-sub .lvlbadge { flex: none; }
 .tcard .rank-num { font-size: 18px; font-weight: 800; color: var(--muted); min-width: 22px; text-align: center; flex: none; }
 .tcard .rank-num.top { color: var(--teal); }
 /* R16: kartu Cari Varian B v3 — 2 baris (atas 3 sel, bawah 2 sel). */
@@ -1036,12 +1040,18 @@ html[data-theme="dark"] .score-hrow b { color: #38BDF8; }
 .tcard .mini .k { font-size: 10.5px; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); }
 .tcard .meta { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .tcard .meta .fol { font-size: 12.5px; color: var(--muted); margin-left: auto; white-space: nowrap; }
-/* R121: kartu trader dua baris. Atas Ikuti + Langganan bentuk lama
-   membagi lebar, bawah Lihat profil trader membentang penuh. */
+/* R121 + R136: HP dua baris, Ikuti + Langganan membagi lebar, Lihat
+   profil trader membentang penuh di bawah. Web satu baris tiga tombol,
+   Lihat profil trader di tengah. Urutan DOM Ikuti, Lihat, Langganan;
+   di HP Lihat turun lewat order. */
 .tcard .actions { display: flex; flex-direction: column; gap: 8px; margin-top: auto; }
 .tcard .actions-row { display: flex; gap: 8px; flex-wrap: wrap; }
 .tcard .actions-row .btn { flex: 1 1 110px; min-width: 0; overflow-wrap: anywhere; justify-content: center; }
-.tcard .actions .view-full { width: 100%; justify-content: center; }
+.tcard .actions .view-full { order: 3; flex: 1 1 100%; justify-content: center; }
+@media (min-width: 761px) {
+  .tcard .actions-row { flex-wrap: nowrap; }
+  .tcard .actions .view-full { order: 0; flex: 1 1 110px; }
+}
 
 /* ---- ronde 6: media query HP HARUS setelah aturan dasar grid (sebelumnya
    aturan dasar ditulis setelah blok ini sehingga menang di semua lebar) ---- */
