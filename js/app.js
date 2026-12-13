@@ -4533,18 +4533,6 @@ function journalRowHtml(sig, opts = {}) {
       + `${sig.r_value !== null && sig.r_value !== undefined ? ` · ${fmtRShort(sig.r_value)}` : ''}`;
   }
   const traderName = opts.showTrader ? (() => { const tr = traderOf(sig); return esc(traderHandle(tr)) + ' · '; })() : '';
-  // D13: timeline tanggal + jam (bukan tanggal saja).
-  // Ronde 84: closed_at CANCELLED/EXPIRED memakai label baru, bukan dtTP/dtSL.
-  // Ronde phantom (V8): salinan gagal tidak punya hasil tutup, jadi label
-  // "TP/SL tersentuh" dihilangkan (tanggal posting/aktivasi tetap).
-  const closedLbl = copyOutcome ? copyOutcome.closedLbl
-    : sig.status === 'WIN' ? t('dtTP')
-    : sig.status === 'LOSS' ? t('dtSL')
-    : sig.status === 'CANCELLED' ? t('detCancelledAt')
-    : sig.status === 'EXPIRED' ? t('detExpiredAt') : null;
-  const timeline = `${esc(t('detPosted'))} ${esc(fmtDate(sig.created_at))}`
-    + (sig.activated_at ? ` · ${esc(t('dtEntry'))} ${esc(fmtDate(sig.activated_at))}` : '')
-    + (sig.closed_at && closedLbl ? ` · ${esc(closedLbl)} ${esc(fmtDate(sig.closed_at))}` : '');
   // Ronde 8b (c): waktu "disalin" memakai created_at baris copies (waktu
   // salin), bukan created_at sinyal — seperti prototipe journalRow
   // (myCopies[s.id].ago).
@@ -4623,14 +4611,14 @@ function journalRowHtml(sig, opts = {}) {
   if (opts.isCopy && cp && cp.order_error) {
     cpStatusHtml += `<div class="cp-status">${esc(orderErrorMessage(cp.order_error))}</div>`;
   }
-  return `<div class="hist-row"><span class="p mono">${esc(sig.pair)}</span>`
+  // R144: kepala tetap pair + arah, status kanan; meta di bawah pair.
+  return `<div class="hist-row"><div class="hist-head"><span class="p mono">${esc(sig.pair)}</span>`
     + `<span class="dir ${dirCls}" style="font-size:11px;padding:3px 9px">${esc(sig.direction)}</span>`
-    + `<span style="color:var(--muted)">${traderName}${esc(postedTxt)}</span>`
-    + statusPill(sig.status) // Ronde 84: label terjemahan DIBATALKAN/KEDALUWARSA, bukan teks mentah
-    + `<span class="res mono ${resCls}">${res}</span>`
+    + `<span class="hist-status">${statusPill(sig.status)}</span></div>`
+    + `<div class="hist-meta">${traderName}${esc(postedTxt)}</div>`
+    + `<div class="hist-result-row"><span class="res mono ${resCls}">${res}</span>`
     + `<button class="btn" type="button" data-jdetail="${esc(sig.id)}" style="min-height:34px;padding:6px 12px;font-size:12.5px;">${esc(t('sigDetail'))}</button>`
-    + extraBtns
-    + `<div class="hist-detail">${timeline}</div>`
+    + extraBtns + `</div>`
     + cpStatusHtml
     + dupHtml
     + `</div>`;
