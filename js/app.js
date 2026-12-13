@@ -7719,7 +7719,19 @@ function renderSettingsWithdraw(body) {
   } else if (st) {
     const frozen = !!st.frozen;
     const pending = st.pending || null;
-    if (frozen) {
+    // R140: form tambah wallet fokus sendiri, daftar wallet yang ada
+    // tidak ikut tampil sampai Batal atau kode terkirim.
+    const adding = !frozen && !pending && S.walletAddOpen
+      && st.wallets.length < (st.max_wallets || 3);
+    if (adding) {
+      inner += `<form id="wal-add-form" novalidate><div class="field">`
+        + `<label for="wal-address">${esc(t('walAddress'))}</label>`
+        + `<input id="wal-address" type="text" autocomplete="off" spellcheck="false" placeholder="${esc(t('walAddressPh'))}" />`
+        + `<span class="hint">${esc(t('walAddHint'))}</span></div>`
+        + `<div class="notice err" id="wal-add-err" hidden></div>`
+        + `<div class="detail-actions"><button type="submit" class="btn primary">${esc(t('walSendCode'))}</button>`
+        + `<button type="button" class="btn ghost" id="wal-add-cancel">${esc(t('cancel'))}</button></div></form>`;
+    } else if (frozen) {
       inner += `<div class="notice err"><strong>${esc(t('walFrozen'))}</strong><br>${esc(t('walFrozenDesc'))}</div>`;
       if (st.unfreeze_scheduled_at) {
         inner += `<p class="lead-sm">${esc(t('walUnfreezeScheduled', { time: fmtDate(st.unfreeze_scheduled_at) }))}</p>`
@@ -7747,7 +7759,9 @@ function renderSettingsWithdraw(body) {
         + `<div class="detail-actions"><button type="submit" class="btn primary">${esc(t('walConfirm'))}</button>`
         + `<button type="button" class="btn ghost" id="wal-cancel-request">${esc(t('walCancelRequest'))}</button></div></form>`;
     }
-    if (!st.wallets.length) {
+    if (adding) {
+      // Daftar disembunyikan selama form tambah terbuka.
+    } else if (!st.wallets.length) {
       inner += `<div class="empty">${esc(t('walEmpty'))}</div>`;
     } else {
       inner += st.wallets.map((w) => `<div class="menurow wal-row" style="cursor:default;">`
@@ -7757,18 +7771,8 @@ function renderSettingsWithdraw(body) {
         + (frozen ? '' : iconBtnHtml(`data-wal-remove="${esc(w.id)}"`, ICONS.trash, t('walRemove'), 'danger'))
         + `</div>`).join('');
     }
-    if (!frozen && !pending && st.wallets.length < (st.max_wallets || 3)) {
-      if (!S.walletAddOpen) {
-        addBtn = iconBtnHtml('id="wal-add-open"', ICONS.plus, t('walAdd'), 'primary');
-      } else {
-        inner += `<form id="wal-add-form" novalidate><div class="field">`
-          + `<label for="wal-address">${esc(t('walAddress'))}</label>`
-          + `<input id="wal-address" type="text" autocomplete="off" spellcheck="false" placeholder="${esc(t('walAddressPh'))}" />`
-          + `<span class="hint">${esc(t('walAddHint'))}</span></div>`
-          + `<div class="notice err" id="wal-add-err" hidden></div>`
-          + `<div class="detail-actions"><button type="submit" class="btn primary">${esc(t('walSendCode'))}</button>`
-          + `<button type="button" class="btn ghost" id="wal-add-cancel">${esc(t('cancel'))}</button></div></form>`;
-      }
+    if (!adding && !frozen && !pending && st.wallets.length < (st.max_wallets || 3)) {
+      addBtn = iconBtnHtml('id="wal-add-open"', ICONS.plus, t('walAdd'), 'primary');
     }
   }
   body.innerHTML = settingsBackButton()
