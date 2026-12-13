@@ -29,7 +29,7 @@
   <!-- R52/R61/R63/R64/R65: ?v=NN di-bump tiap ronde supaya CDN/browser tidak menyajikan
        bundle lama ≤5 menit setelah deploy (header live s-maxage=300).
        Bila lupa bump, kegagalan jinak: kembali ke jendela 5 menit. -->
-  <link rel="stylesheet" href="/css/style.css?v=193" />
+  <link rel="stylesheet" href="/css/style.css?v=194" />
 </head>
 <body>
   <div id="boot-splash" role="status" aria-live="polite">
@@ -186,7 +186,7 @@
         <div class="field" id="auth-confirm-field" hidden>
           <label for="auth-password-confirm" data-i18n="passwordConfirm"></label>
           <div class="secret-input"><input id="auth-password-confirm" type="password" autocomplete="new-password" /><button class="secret-eye" type="button" data-secret-eye data-show-key="pwShow" data-hide-key="pwHide" aria-pressed="false"></button></div>
-          <div class="hint" id="password-match-hint"></div>
+          <div class="hint match-hint" id="password-match-hint"></div>
         </div>
         <button class="btn primary" type="submit" id="auth-submit"></button>
       </form>
@@ -239,7 +239,7 @@
         <div class="field">
           <label for="reset-confirm" data-i18n="passwordConfirm"></label>
           <div class="secret-input"><input id="reset-confirm" type="password" required autocomplete="new-password" /><button class="secret-eye" type="button" data-secret-eye data-show-key="pwShow" data-hide-key="pwHide" aria-pressed="false"></button></div>
-          <div class="hint" id="reset-match-hint"></div>
+          <div class="hint match-hint" id="reset-match-hint"></div>
         </div>
         <button class="btn primary" type="submit" id="reset-submit" data-i18n="resetSubmit"></button>
         <div class="row" style="justify-content:center; margin-top: 12px;">
@@ -269,6 +269,6 @@
   <div id="toasts" aria-live="polite"></div>
 
   <script src="/js/qrcode.js"></script>
-  <script type="module" src="/js/app.js?v=193"></script>
+  <script type="module" src="/js/app.js?v=194"></script>
 </body>
 </html>
