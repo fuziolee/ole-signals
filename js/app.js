@@ -5647,7 +5647,7 @@ function scoreFactorText(v) {
   if (n >= 999) return '99+';
   return ds(n.toFixed(2));
 }
-function scoreCardHtml(rows, own) {
+function scoreCardHtml(rows) {
   const row = rows[0];
   const score = Number(row.score) || 0;
   const comps = [
@@ -5691,10 +5691,12 @@ function scoreCardHtml(rows, own) {
     <div class="score-hist"><h4>${esc(t('scoreHistory'))}</h4>`
     + rows.map((h) => `<div class="score-hrow"><span>${esc(monthLabel(h.period_month))}</span><b>${esc(h.score)}</b></div>`).join('')
     + '</div>';
-  if (own) html += scorePriceFormHtml(row);
   return html + '</div>';
 }
-function scorePriceFormHtml(row) {
+// R134 revisi user: keadaan harga + tombol Ubah; klik Ubah membuka
+// kolom isi + Simpan + Batal. Isi 0 = gratis, harga di dalam kisaran
+// skor = berbayar. Tidak ada tombol Jadikan gratis.
+function subscriptionPriceState(row) {
   const price = S.trader?.subscription_price_usd;
   const hasPrice = price !== null && price !== undefined && Number(price) > 0;
   const changedAt = S.trader?.subscription_price_changed_at
@@ -5702,25 +5704,41 @@ function scorePriceFormHtml(row) {
   const nextChange = changedAt && !S.trader?.is_demo
     ? new Date(changedAt.getTime()) : null;
   if (nextChange) nextChange.setMonth(nextChange.getMonth() + 1);
-  const inCooldown = !!(nextChange && nextChange.getTime() > Date.now());
-  const outside = hasPrice
-    && (Number(price) < Number(row.price_min_usd) || Number(price) > Number(row.price_max_usd));
-  return `<form class="score-price" id="score-price-form">
-    <div class="score-price-now">${esc(t('scorePriceNow', {
-      price: hasPrice ? fmtUsdtPrice(price) + t('perMonth') : t('scorePriceFree'),
-    }))}</div>
-    ${outside ? `<p class="note">${esc(t('scorePriceOutside'))}</p>` : ''}
+  return {
+    price, hasPrice, nextChange,
+    inCooldown: !!(nextChange && nextChange.getTime() > Date.now()),
+    outside: hasPrice
+      && (Number(price) < Number(row.price_min_usd)
+        || Number(price) > Number(row.price_max_usd)),
+  };
+}
+function subscriptionPriceViewHtml(row) {
+  const st = subscriptionPriceState(row);
+  return `<div class="subs-price">
+    <div class="subs-price-row">
+      <div class="subs-price-now">${esc(t('scorePriceNow', {
+        price: st.hasPrice ? fmtUsdtPrice(st.price) + t('perMonth') : t('scorePriceFree'),
+      }))}</div>
+      <button class="btn compact" type="button" id="subs-price-edit">${esc(t('scorePriceEdit'))}</button>
+    </div>
+    ${st.outside ? `<p class="note">${esc(t('scorePriceOutside'))}</p>` : ''}
+    ${st.inCooldown ? `<p class="note">${esc(t('scorePriceCooldown', { date: fmtDate(st.nextChange.toISOString()) }))}</p>` : ''}
+  </div>`;
+}
+function subscriptionPriceFormHtml(row) {
+  const st = subscriptionPriceState(row);
+  return `<form class="subs-price" id="subs-price-form">
     <div class="field">
-      <label for="score-price-input">${esc(t('scorePriceLbl'))}</label>
-      <input id="score-price-input" type="number" step="0.01"
-        min="${esc(row.price_min_usd)}" max="${esc(row.price_max_usd)}"
-        value="${hasPrice ? esc(price) : esc(row.price_min_usd)}" required />
+      <label for="subs-price-input">${esc(t('scorePriceLbl'))}</label>
+      <input id="subs-price-input" type="number" step="0.01" min="0"
+        max="${esc(row.price_max_usd)}"
+        value="${st.hasPrice ? esc(st.price) : '0'}" required />
     </div>
     <p class="note">${esc(t('scorePriceHint', { min: row.price_min_usd, max: row.price_max_usd }))}</p>
-    ${inCooldown ? `<p class="note">${esc(t('scorePriceCooldown', { date: fmtDate(nextChange.toISOString()) }))}</p>` : ''}
-    <div class="score-price-actions">
-      <button class="btn primary compact" type="submit" id="score-price-save">${esc(t('scorePriceSave'))}</button>
-      ${hasPrice ? `<button class="btn compact" type="button" id="score-price-free">${esc(t('scorePriceMakeFree'))}</button>` : ''}
+    ${st.inCooldown ? `<p class="note">${esc(t('scorePriceCooldown', { date: fmtDate(st.nextChange.toISOString()) }))}</p>` : ''}
+    <div class="subs-price-actions">
+      <button class="btn compact" type="button" id="subs-price-cancel">${esc(t('cancel'))}</button>
+      <button class="btn primary compact" type="submit" id="subs-price-save">${esc(t('scorePriceSave'))}</button>
     </div>
   </form>`;
 }
@@ -5738,23 +5756,77 @@ async function loadScoreSubmenu(root) {
   const slot = root ? root.querySelector('[data-score-for]') : null;
   if (!slot) return;
   const traderId = slot.dataset.scoreFor;
-  const own = slot.dataset.scoreOwn === '1';
   try {
     const rows = await api.listTraderScores(traderId);
     if (!slot.isConnected) return;
     slot.innerHTML = rows.length
-      ? scoreCardHtml(rows, own)
+      ? scoreCardHtml(rows)
       : `<div class="subcard"><h3>${esc(t('scoreTitle'))}</h3><p>${esc(t('scoreEmpty'))}</p></div>`;
-    if (own && rows.length) bindScorePriceForm(slot, rows[0]);
   } catch (e) {
     if (slot.isConnected) slot.innerHTML = emptyNetErrHtml();
   }
 }
-function bindScorePriceForm(slot, row) {
-  const form = slot.querySelector('#score-price-form');
+// R134 revisi: form harga di kartu Pelanggan, Skor hanya menentukan
+// kisaran. Aturan sama: L5+, kisaran skor, ubah 1x sebulan, RPC sama.
+async function loadSubscriptionPriceForm(root, level) {
+  const slot = root ? root.querySelector('#subs-price-slot') : null;
+  if (!slot) return;
+  if (level < PAY_GATE_LEVEL) {
+    slot.innerHTML = `<p class="note">${esc(t('officeSubsNote'))}</p>`;
+    return;
+  }
+  try {
+    const rows = await api.listTraderScores(S.user.id);
+    if (!slot.isConnected) return;
+    if (!rows.length) {
+      slot.innerHTML = `<p class="note">${esc(t('scoreEmpty'))}</p>`;
+      return;
+    }
+    renderSubscriptionPriceSlot(slot, rows[0], false);
+  } catch (e) {
+    if (slot.isConnected) slot.innerHTML = emptyNetErrHtml();
+  }
+}
+function renderSubscriptionPriceSlot(slot, row, editing) {
+  slot.innerHTML = editing
+    ? subscriptionPriceFormHtml(row) : subscriptionPriceViewHtml(row);
+  bindSubscriptionPriceForm(slot, row, editing);
+}
+function bindSubscriptionPriceForm(slot, row, editing) {
+  if (!editing) {
+    const editBtn = slot.querySelector('#subs-price-edit');
+    if (editBtn) editBtn.addEventListener('click', () => {
+      renderSubscriptionPriceSlot(slot, row, true);
+      slot.querySelector('#subs-price-input')?.focus();
+    });
+    return;
+  }
+  const form = slot.querySelector('#subs-price-form');
   if (!form) return;
-  const submitPrice = async (price) => {
-    const saveBtn = slot.querySelector('#score-price-save');
+  const cancelBtn = slot.querySelector('#subs-price-cancel');
+  if (cancelBtn) cancelBtn.addEventListener('click', () => {
+    renderSubscriptionPriceSlot(slot, row, false);
+  });
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const input = slot.querySelector('#subs-price-input');
+    const price = Number(input?.value);
+    const st = subscriptionPriceState(row);
+    const inRange = price >= Number(row.price_min_usd)
+      && price <= Number(row.price_max_usd);
+    if (price !== 0 && !inRange) {
+      toast(t('errPriceRange'), true);
+      return;
+    }
+    // Aturan lama server: harga berbayar hanya bisa diubah 1x/bulan,
+    // menggratiskan (0) bebas kapan saja. Cerminkan di sini, server
+    // tetap penentu akhir.
+    if (price > 0 && st.inCooldown
+        && price !== Number(st.hasPrice ? st.price : 0)) {
+      toast(t('errPriceCooldown'), true);
+      return;
+    }
+    const saveBtn = slot.querySelector('#subs-price-save');
     if (saveBtn) saveBtn.disabled = true;
     try {
       const res = await api.setSubscriptionPrice(price);
@@ -5768,19 +5840,7 @@ function bindScorePriceForm(slot, row) {
     } finally {
       if (saveBtn) saveBtn.disabled = false;
     }
-  };
-  form.addEventListener('submit', (e) => {
-    e.preventDefault();
-    const input = slot.querySelector('#score-price-input');
-    const price = Number(input?.value);
-    if (!(price >= Number(row.price_min_usd) && price <= Number(row.price_max_usd))) {
-      toast(t('errPriceRange'), true);
-      return;
-    }
-    submitPrice(price);
   });
-  const freeBtn = slot.querySelector('#score-price-free');
-  if (freeBtn) freeBtn.addEventListener('click', () => submitPrice(null));
 }
 
 // ------------------------------------------------------------- form sinyal ---
@@ -6783,9 +6843,12 @@ function renderOfficeTraderTab(editing = null) {
       // R113: submenu Skor tepat di bawah kartu Saldo, sebelum Langganan.
       + scoreSubmenuHtml(S.user.id, true, levelOfProgress(progressOf(tr)))
       + `<div class="subcard"><h3>${esc(t('officeTraderTabSubs'))}</h3>`
-      + `<div class="empty"><strong>${esc(t('officeSubsEmpty'))}</strong>${esc(t('officeSubsNote'))}</div></div>`
+      + `<div id="subs-price-slot"><p class="note">${esc(t('scoreLoading'))}</p></div>`
+      + `<div id="subs-list"><div class="empty">${esc(t('dompetLoading'))}</div></div></div>`
       + `</div>`;
     loadScoreSubmenu(box);
+    loadSubscriptionPriceForm(box, levelOfProgress(progressOf(tr)));
+    loadSubscribers(box);
     bindPhotoInput('trader-photo-input', 'trader');
     const trShare = $('#trader-share-btn');
     if (trShare) {
@@ -8582,6 +8645,7 @@ function dompetRowsHtml(tab, range, custom) {
     }).join('');
   }
   const ledger = (st.ledger || []).map((l) => ({
+    detailKind: 'ledger', detail: l,
     at: l.created_at,
     label: dompetKindLabel(l.kind)
       + (l.trader_username ? ' @' + l.trader_username : ''),
@@ -8589,6 +8653,7 @@ function dompetRowsHtml(tab, range, custom) {
     amount: Number(l.amount_usdt) || 0,
   }));
   const tickets = (st.tickets || []).map((x) => ({
+    detailKind: 'ticket', detail: x,
     at: x.created_at,
     label: t('dompetTicketRow', { code: x.ticket_code })
       + (x.trader_username ? ' @' + x.trader_username : ''),
@@ -8600,10 +8665,84 @@ function dompetRowsHtml(tab, range, custom) {
     .filter((r) => withinHistRange(r.at, range, custom))
     .sort((a, b) => new Date(b.at) - new Date(a.at));
   if (!rows.length) return `<div class="empty"><strong>${esc(t('dompetEmptyTx'))}</strong></div>`;
-  return rows.map((r) => `<div class="menurow" style="cursor:default;"><span class="grow">`
+  S.txDetailRows = rows;
+  return rows.map((r, i) => `<button class="menurow" type="button" data-txdetail="${i}"><span class="grow">`
     + `<span class="t">${esc(r.label)}</span>`
     + `<span class="d">${esc(r.sub)}</span></span>`
-    + `<span class="mono">${r.ticket ? '' : (r.amount > 0 ? '+' : '')}${esc(fmtUsdtAmount(r.amount))}</span></div>`).join('');
+    + `<span class="mono">${r.ticket ? '' : (r.amount > 0 ? '+' : '')}${esc(fmtUsdtAmount(r.amount))}</span>`
+    + `<span class="marrow">${ICONS.chevR}</span></button>`).join('');
+}
+// R134: daftar pelanggan trader pemilik (RPC get_my_subscribers).
+async function loadSubscribers(box) {
+  const el = $('#subs-list', box);
+  if (!el) return;
+  try {
+    const res = await api.getMySubscribers();
+    if (!res || !res.ok) throw new Error('subs');
+    const rows = res.subscribers || [];
+    if (!rows.length) {
+      el.innerHTML = `<div class="empty"><strong>${esc(t('officeSubsEmpty'))}</strong>${esc(t('officeSubsNote'))}</div>`;
+      return;
+    }
+    el.innerHTML = rows.map((x) => {
+      const st = x.status === 'active' ? t('subsActive')
+        : x.status === 'cancelled' ? t('subsCancelled') : t('subsExpired');
+      const meta = t('subsRowMeta', {
+        start: fmtDateShort(x.started_at), end: fmtDateShort(x.ends_at) });
+      const earn = Number(x.trader_share_usdt) > 0
+        ? ' \u00b7 ' + t('subsEarning', { amount: fmtUsdtAmount(x.trader_share_usdt) })
+          + (Number(x.payments) > 1 ? ' (' + t('subsPayments', { n: x.payments }) + ')' : '')
+        : '';
+      return `<div class="menurow" style="cursor:default;"><span class="grow">`
+        + `<span class="t">@${esc(x.follower_username || '-')} <span class="pill${x.status === 'active' ? ' gold' : ''}">${esc(st)}</span></span>`
+        + `<span class="d">${esc(meta)}${esc(earn)}</span></span>`
+        + `<span class="mono">${esc(fmtUsdtAmount(x.price_usd))}</span></div>`;
+    }).join('');
+  } catch (e) {
+    el.innerHTML = `<div class="empty"><strong>${esc(t('subsLoadError'))}</strong></div>`;
+  }
+}
+// R134: detail transaksi dompet dari baris riwayat yang diklik.
+function txDetailRow(label, value, mono) {
+  if (value === null || value === undefined || value === '') return '';
+  return `<div class="tx-detail-row"><span class="tx-detail-label">${esc(label)}</span>`
+    + `<span class="tx-detail-value${mono ? ' mono' : ''}">${esc(value)}</span></div>`;
+}
+function openTxDetail(kind, data) {
+  const mode = data.mode || (S.dompet && S.dompet.mode) || 'testnet';
+  const explorer = data.tx_hash
+    ? (mode === 'mainnet' ? 'https://bscscan.com/tx/' : 'https://testnet.bscscan.com/tx/')
+      + data.tx_hash : null;
+  let rows = '';
+  if (kind === 'ticket') {
+    rows = txDetailRow(t('txTicket'), data.ticket_code, true)
+      + txDetailRow(t('txTrader'), data.trader_username ? '@' + data.trader_username : '')
+      + txDetailRow(t('txStatus'), ticketStatusLabel(data.status))
+      + txDetailRow(t('txPrice'), fmtUsdtAmount(data.price_usd))
+      + txDetailRow(t('txDompetApplied'), Number(data.dompet_applied_usdt) > 0 ? fmtUsdtAmount(data.dompet_applied_usdt) : '')
+      + txDetailRow(t('txUniqueAmount'), fmtUsdtAmount(data.amount_due_usdt))
+      + txDetailRow(t('txNetwork'), 'BEP20 \u00b7 ' + mode)
+      + txDetailRow(t('txSender'), data.sender_address, true)
+      + txDetailRow(t('txPlatform'), data.platform_address, true)
+      + txDetailRow(t('txTime'), fmtDate(data.created_at))
+      + txDetailRow(t('txExpires'), fmtDate(data.expires_at))
+      + txDetailRow(t('txPaidAt'), data.paid_at ? fmtDate(data.paid_at) : '')
+      + txDetailRow(t('txHash'), data.tx_hash, true);
+  } else {
+    rows = txDetailRow(t('txKind'), dompetKindLabel(data.kind))
+      + txDetailRow(t('txTrader'), data.trader_username ? '@' + data.trader_username : '')
+      + txDetailRow(t('txAmount'), (Number(data.amount_usdt) > 0 ? '+' : '') + fmtUsdtAmount(data.amount_usdt))
+      + txDetailRow(t('txBalanceAfter'), fmtUsdtAmount(data.balance_after_usdt))
+      + txDetailRow(t('txTicket'), data.ticket_code, true)
+      + txDetailRow(t('txTime'), fmtDate(data.created_at))
+      + txDetailRow(t('txNote'), data.note)
+      + txDetailRow(t('txHash'), data.tx_hash, true);
+  }
+  openOverlay(`<div class="overlay-head"><h2>${esc(t('txDetailTitle'))}</h2><span class="spacer"></span>${iconBtnHtml('id="ov-close"', ICONS.x, t('close'))}</div>`
+    + rows
+    + (explorer ? `<div class="detail-actions"><a class="btn" href="${esc(explorer)}" target="_blank" rel="noopener">${esc(t('txExplorer'))}</a></div>` : ''));
+  const close = $('#ov-close');
+  if (close) close.addEventListener('click', closeOverlay);
 }
 function renderWallet() {
   const body = $('#wallet-body');
@@ -8664,6 +8803,12 @@ function renderWallet() {
     b.addEventListener('click', () => { S.walletTab = b.dataset.waltab; renderWallet(); });
   });
   bindDateFilter(body, 'wallet', () => renderWallet());
+  $$('[data-txdetail]', body).forEach((b) => {
+    b.addEventListener('click', () => {
+      const r = (S.txDetailRows || [])[Number(b.dataset.txdetail)];
+      if (r) openTxDetail(r.detailKind, r.detail);
+    });
+  });
   if (!st && !S.dompetLoading) loadDompetState();
 }
 

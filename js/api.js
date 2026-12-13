@@ -880,6 +880,12 @@ export async function cancelPaymentTicket(ticketId) {
   return data;
 }
 
+export async function getMySubscribers() {
+  const { data, error } = await supabase.rpc('get_my_subscribers');
+  if (error) throw error;
+  return data;
+}
+
 export async function getMyDompet() {
   const { data, error } = await supabase.rpc('get_my_dompet');
   if (error) throw error;
