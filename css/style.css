@@ -1477,3 +1477,8 @@ details.more .more-body p { margin: 8px 0 0; color: var(--muted); font-size: 13.
 @media (prefers-reduced-motion: reduce) {
   .ripple, .fchip[aria-pressed="true"]::before, .chip[aria-pressed="true"]::before { animation: none; }
 }
+
+/* --- R117 Wallet terdaftar di Profil --- */
+.wal-row { gap: 8px; flex-wrap: wrap; }
+.wal-addr { word-break: break-all; font-size: 13.5px; }
+.notif-actions { margin-top: 8px; }
