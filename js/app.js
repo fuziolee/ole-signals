@@ -8786,14 +8786,16 @@ function dompetRowsHtml(tab, range, custom) {
     const rows = (S.mySubs || [])
       .filter((x) => withinHistRange(x.created_at || x.started_at, range, custom));
     if (!rows.length) return `<div class="empty"><strong>${esc(t('walletSubsEmpty'))}</strong></div>`;
-    return rows.map((x) => {
+    S.subDetailRows = rows;
+    return rows.map((x, i) => {
       const emb = x.traders && !Array.isArray(x.traders) ? x.traders : null;
       const name = emb && emb.username ? '@' + emb.username
         : traderHandle(S.traders.find((tr) => tr.profile_id === x.trader_id) || {});
-      return `<div class="menurow" style="cursor:default;"><span class="grow">`
+      return `<button class="menurow" type="button" data-subdetail="${i}"><span class="grow">`
         + `<span class="t">${esc(t('dompetSubRow', { name }))}</span>`
         + `<span class="d">${esc(t('dompetSubUntil', { time: fmtDate(x.ends_at) }))}</span></span>`
-        + `<span class="mono">${esc(fmtUsdtAmount(x.price_usd))}</span></div>`;
+        + `<span class="mono">${esc(fmtUsdtAmount(x.price_usd))}</span>`
+        + `<span class="marrow">${ICONS.chevR}</span></button>`;
     }).join('');
   }
   const ledger = (st.ledger || []).map((l) => ({
@@ -8896,6 +8898,32 @@ function openTxDetail(kind, data) {
   const close = $('#ov-close');
   if (close) close.addEventListener('click', closeOverlay);
 }
+// R145: detail riwayat langganan dari baris yang diklik. Data existing:
+// langganan saya + tiket dompet yang subscription_id-nya sama.
+function openSubDetail(x) {
+  const emb = x.traders && !Array.isArray(x.traders) ? x.traders : null;
+  const name = emb && emb.username ? '@' + emb.username
+    : traderHandle(S.traders.find((tr) => tr.profile_id === x.trader_id) || {});
+  const active = x.status !== 'cancelled' && new Date(x.ends_at) > new Date();
+  const status = x.status === 'cancelled' ? t('subsCancelled')
+    : active ? t('subsActive') : t('subsExpired');
+  const daysLeft = active
+    ? Math.max(0, Math.ceil((new Date(x.ends_at) - Date.now()) / 86400000)) : 0;
+  const codes = ((S.dompet && S.dompet.tickets) || [])
+    .filter((tk) => tk.subscription_id && tk.subscription_id === x.id)
+    .map((tk) => tk.ticket_code);
+  const rows = txDetailRow(t('txTrader'), name)
+    + txDetailRow(t('txStatus'), status)
+    + txDetailRow(t('subStarted'), fmtDate(x.started_at))
+    + txDetailRow(t('subEnds'), fmtDate(x.ends_at))
+    + txDetailRow(t('subDaysLeft'), t('subDays', { n: daysLeft }))
+    + txDetailRow(t('txPrice'), fmtUsdtAmount(x.price_usd))
+    + txDetailRow(t('txTicket'), codes.join(', '), true);
+  openOverlay(`<div class="overlay-head"><h2>${esc(t('subDetailTitle'))}</h2><span class="spacer"></span>${iconBtnHtml('id="ov-close"', ICONS.x, t('close'))}</div>`
+    + rows);
+  const close = $('#ov-close');
+  if (close) close.addEventListener('click', closeOverlay);
+}
 function renderWallet() {
   const body = $('#wallet-body');
   if (!body) return;
@@ -8959,6 +8987,12 @@ function renderWallet() {
     b.addEventListener('click', () => {
       const r = (S.txDetailRows || [])[Number(b.dataset.txdetail)];
       if (r) openTxDetail(r.detailKind, r.detail);
+    });
+  });
+  $$('[data-subdetail]', body).forEach((b) => {
+    b.addEventListener('click', () => {
+      const x = (S.subDetailRows || [])[Number(b.dataset.subdetail)];
+      if (x) openSubDetail(x);
     });
   });
   if (!st && !S.dompetLoading) loadDompetState();
@@ -9120,7 +9154,7 @@ function guideSectionBody(id) {
   if (id === 'risk') return t('guideRisk1') + t('guideRisk2') + t('guideRisk3');
   if (id === 'subs') {
     return t('boardD6') + t('boardD5') + t('guideVerified') + t('guideShareSplit')
-      + `<p>${t('guidePriceChange')}</p><p>${t('guideWithdrawName')}</p>` + t('guideWithdraw') + `<p>${t('guideKycWithdraw')}</p>`;
+      + `<p>${t('guidePriceChange')}</p>` + t('guidePayMethod') + t('guideWithdraw') + `<p>${t('guideKycWithdraw')}</p>`;
   }
   if (id === 'share') return t('guideShareBody');
   if (id === 'reset') return t('guideResetBody') + `<p>${t('guideInactivity')}</p>`;
