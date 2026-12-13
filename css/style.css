@@ -1090,7 +1090,7 @@ html[data-theme="dark"] .score-hrow b { color: #38BDF8; }
 }
 
 /* Chip filter profil / Ruang Kerja (Semua / Pending / Aktif + Riwayat di kanan) */
-.pfilters { display: flex; gap: 8px; flex-wrap: wrap; margin: 12px 0; align-items: center; }
+.pfilters { display: flex; gap: 8px; flex-wrap: wrap; margin: 12px 0; align-items: center; position: relative; }
 .chip { appearance: none; border: 1px solid var(--line); background: var(--panel); color: var(--muted); border-radius: 8px; padding: 6px 14px; font: inherit; font-size: 13px; font-weight: 600; cursor: pointer; min-height: 36px; }
 .chip[aria-pressed="true"] { background: var(--teal); border-color: var(--teal); color: var(--teal-ink); }
 .chip.hist-tab { margin-left: auto; }
@@ -1158,6 +1158,10 @@ html[data-theme="dark"] .score-hrow b { color: #38BDF8; }
 /* R115: baris aksi satu baris sejajar; jumlah pengikut di baris sub
    bawah username, bukan lagi yatim di bawah tombol. */
 .profile-head .followbox { margin-left: auto; display: flex; align-items: center; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
+.profile-head .followbox:empty { display: none; }
+/* R138: bagikan sudut kanan sejajar username, bukan baris sendiri. */
+.profile-head #tp-share { align-self: flex-start; margin-left: auto; }
+.profile-head .followbox + #tp-share { margin-left: 0; }
 .profile-head .followers { white-space: nowrap; }
 .profile-head .profile-id { flex: 1; min-width: 0; }
 .profile-name { font-size: 20px; font-weight: 800; }
@@ -1176,6 +1180,7 @@ html[data-theme="dark"] .score-hrow b { color: #38BDF8; }
 
 /* Filter tanggal (Riwayat): tombol + popup preset + rentang */
 .df-wrap { position: relative; }
+.df-row { position: relative; }
 .date-filter-btn { appearance: none; border: 1px solid var(--line); background: var(--panel); color: var(--ink); border-radius: 8px; padding: 7px 14px; font-weight: 600; font-size: 13.5px; cursor: pointer; min-height: 36px; }
 .df-popup { position: absolute; left: 0; top: calc(100% + 6px); z-index: 50; background: var(--panel); border: 1px solid var(--line-2); border-radius: var(--radius); box-shadow: var(--shadow); padding: 12px; width: min(92vw, 340px); }
 .df-presets { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
@@ -1185,6 +1190,17 @@ html[data-theme="dark"] .score-hrow b { color: #38BDF8; }
 .df-foot { display: flex; gap: 8px; align-items: center; }
 .df-foot .btn { flex: 0 1 auto; min-width: 96px; padding: 8px 20px; justify-content: center; min-height: 36px; }
 .df-foot .btn.primary { order: 2; width: auto; margin-left: 0; }
+/* R138: di HP popup diikat ke baris filter (.pfilters/.df-row), bukan
+   ke tombol yang sudah bergeser kanan sesudah chip Semua, jadi lebar
+   340px tidak lagi keluar layar dan chip Bulan ini tidak terpotong.
+   Berlaku semua permukaan komponen sama: profil trader, Ruang Kerja
+   Trader/Follower, Dompet. */
+@media (max-width: 899px) {
+  .df-wrap { position: static; }
+  .df-popup { left: 0; width: min(340px, 100%); max-width: 100%; }
+  .df-preset { max-width: 100%; }
+  .df-foot { flex-wrap: wrap; }
+}
 
 /* ---- Ronde 4: Dompet, Bantuan, Pengaturan (tanpa ubah :root) ---- */
 .wal-hero {
@@ -1445,7 +1461,8 @@ details.more .more-body p { margin: 8px 0 0; color: var(--muted); font-size: 13.
      meluber ke tombol; margin-left auto + text-align right dipertahankan
      jadi tombol tetap rata kanan seperti sebelumnya). Desktop ≥900px
      tidak berubah. h2 overflow-wrap sebagai pengaman username 20 karakter. */
-  .profile-head .followbox { flex-basis: 100%; }
+  .profile-head .followbox { flex-basis: 100%; order: 2; }
+  .profile-head #tp-share { order: 1; }
   .profile-head h2 { overflow-wrap: anywhere; }
   .hp-topbar { order: -1; display: flex; justify-content: space-between; align-items: center; padding: 10px 17px; border-bottom: 1px solid var(--line); }
   .side-nav { display: none; }
