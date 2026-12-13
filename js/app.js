@@ -70,6 +70,42 @@ function iconBtnHtml(attrs, icon, label, cls = '') {
   return `<button class="iconbtn${cls ? ' ' + cls : ''}" type="button" ${attrs} aria-label="${esc(label)}" title="${esc(label)}">${icon}</button>`;
 }
 
+// R147: satu komponen ikon mata di dalam kolom kanan untuk semua
+// kata sandi + secret API. Kode email dan alamat wallet tidak,
+// keduanya bukan rahasia yang diketik panjang.
+function secretInputHtml(inputHtml, showKey = 'pwShow', hideKey = 'pwHide') {
+  return `<div class="secret-input">${inputHtml}`
+    + `<button class="secret-eye" type="button" data-secret-eye data-show-key="${showKey}" data-hide-key="${hideKey}" aria-pressed="false" aria-label="${esc(t(showKey))}" title="${esc(t(showKey))}">${ICONS.eye}</button></div>`;
+}
+function refreshSecretEyes() {
+  $$('[data-secret-eye]').forEach((btn) => {
+    const input = btn.parentElement && btn.parentElement.querySelector('input');
+    const shown = !!input && input.type === 'text';
+    const label = t(shown ? (btn.dataset.hideKey || 'pwHide') : (btn.dataset.showKey || 'pwShow'));
+    btn.innerHTML = shown ? ICONS.eyeOff : ICONS.eye;
+    btn.setAttribute('aria-pressed', shown ? 'true' : 'false');
+    btn.setAttribute('aria-label', label);
+    btn.setAttribute('title', label);
+  });
+}
+function resetSecretEye(input) {
+  if (!input) return;
+  input.type = 'password';
+  refreshSecretEyes();
+}
+document.addEventListener('click', (e) => {
+  const btn = e.target.closest && e.target.closest('[data-secret-eye]');
+  if (!btn) return;
+  const input = btn.parentElement && btn.parentElement.querySelector('input');
+  if (!input) return;
+  const start = input.selectionStart;
+  const end = input.selectionEnd;
+  input.type = input.type === 'password' ? 'text' : 'password';
+  refreshSecretEyes();
+  input.focus();
+  try { input.setSelectionRange(start, end); } catch (err) { /* abaikan */ }
+});
+
 // ---------------------------------------------------------------- state ---
 // R9-1: user id yang sudah diarahkan ke Beranda oleh handleSession. Dipakai
 // membedakan login baru (arah ke Beranda) dari SIGNED_IN/INITIAL_SESSION
@@ -1180,6 +1216,7 @@ function setThemePref(pref) {
 function applyI18n() {
   $$('[data-i18n]').forEach((el) => { el.textContent = t(el.dataset.i18n); });
   $$('[data-i18n-html]').forEach((el) => { el.innerHTML = t(el.dataset.i18nHtml); });
+  refreshSecretEyes();
   document.documentElement.lang = getLang();
   // Pendaftaran ditutup: paksa mode masuk, sembunyikan tombol daftar,
   // dan beri tahu pengunjung bahwa pendaftaran dibuka lagi nanti.
@@ -7409,10 +7446,7 @@ async function renderBinanceTab(box) {
     </div>
     <div class="field">
       <label for="bin-api-secret">${esc(t('binApiSecretLbl'))}</label>
-      <div class="bin-secret-row">
-        <input id="bin-api-secret" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="${esc(t('binApiSecretPh'))}">
-        ${iconBtnHtml('id="bin-secret-eye"', ICONS.eye, t('binShow'))}
-      </div>
+      ${secretInputHtml(`<input id="bin-api-secret" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="${esc(t('binApiSecretPh'))}">`, 'binShow', 'binHide')}
       <span class="hint">${esc(t('binKeyHint'))}</span>
     </div>
     ${permRowsHtml({ trading: 'unknown', withdraw: 'unknown', ip: 'unknown' })}
@@ -7421,14 +7455,6 @@ async function renderBinanceTab(box) {
     ${safetyHtml}
   </div>`;
   const secretInput = $('#bin-api-secret', box);
-  const eyeBtn = $('#bin-secret-eye', box);
-  eyeBtn.addEventListener('click', () => {
-    const show = secretInput.type === 'password';
-    secretInput.type = show ? 'text' : 'password';
-    eyeBtn.innerHTML = show ? ICONS.eyeOff : ICONS.eye;
-    eyeBtn.setAttribute('aria-label', show ? t('binHide') : t('binShow'));
-    eyeBtn.setAttribute('title', show ? t('binHide') : t('binShow'));
-  });
   const testBtn = $('#bin-test', box);
   testBtn.addEventListener('click', async () => {
     const result = $('#bin-result', box);
@@ -7451,8 +7477,7 @@ async function renderBinanceTab(box) {
     // nilai key tidak pernah menetap di DOM.
     $('#bin-api-key', box).value = '';
     secretInput.value = '';
-    secretInput.type = 'password';
-    eyeBtn.textContent = t('binShow');
+    resetSecretEye(secretInput);
     testBtn.disabled = false;
     testBtn.textContent = t('binTestBtn');
     if (res && res.ok) {
@@ -7784,7 +7809,7 @@ function renderSettingsWithdraw(body) {
       } else if (st.password_change_required) {
         inner += `<p class="lead-sm">${esc(t('walPwRequired'))}</p>`
           + `<form id="wal-pw-form"><div class="field"><label for="wal-pw">${esc(t('walNewPassword'))}</label>`
-          + `<input id="wal-pw" type="password" required autocomplete="new-password" minlength="8" /></div>`
+          + secretInputHtml('<input id="wal-pw" type="password" required autocomplete="new-password" minlength="8" />') + `</div>`
           + `<div class="detail-actions"><button type="submit" class="btn primary">${esc(t('walChangePw'))}</button></div></form>`;
       } else if (!focused) {
         inner += `<div class="detail-actions"><button type="button" class="btn primary" id="wal-request-unfreeze">${esc(t('walRequestUnfreeze'))}</button></div>`;
@@ -8501,11 +8526,11 @@ function renderSettingsPwForm(body) {
         <div class="notice">${esc(t('secPwWithdrawWarn'))}</div>
         <div class="field">
           <label for="pw-new">${esc(t('secPwNew'))}</label>
-          <input id="pw-new" type="password" autocomplete="new-password" />
+          ${secretInputHtml('<input id="pw-new" type="password" autocomplete="new-password" />')}
         </div>
         <div class="field">
           <label for="pw-confirm">${esc(t('secPwRepeat'))}</label>
-          <input id="pw-confirm" type="password" autocomplete="new-password" />
+          ${secretInputHtml('<input id="pw-confirm" type="password" autocomplete="new-password" />')}
         </div>
         <div class="hint" id="pw-match-hint"></div>
         ${codeInputHtml('pw-code', 'pw-get-code', t('secVerifyCode'), 'password',
@@ -8617,7 +8642,7 @@ function renderSettingsEmailForm(body) {
         <div class="notice">${esc(t('secEmailWithdrawWarn'))}</div>
         <div class="field">
           <label for="em-password">${esc(t('secEmailCurrentPassword'))}</label>
-          <input id="em-password" type="password" autocomplete="current-password" />
+          ${secretInputHtml('<input id="em-password" type="password" autocomplete="current-password" />')}
         </div>
         <div class="field">
           <label for="em-new">${esc(t('secEmailNew'))}</label>
