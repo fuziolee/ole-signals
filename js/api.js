@@ -41,6 +41,14 @@ export async function signOut() {
   if (error) throw error;
 }
 
+// R141: segarkan sesi ini sesudah email berubah supaya JWT dan
+// tampilan memakai email baru, sesi ini tetap masuk.
+export async function refreshSession() {
+  const { data, error } = await supabase.auth.refreshSession();
+  if (error) throw error;
+  return data;
+}
+
 export async function updatePassword(password) {
   const { data, error } = await supabase.auth.updateUser({ password });
   if (error) throw error;
@@ -827,6 +835,16 @@ export async function requestWalletChange(kind, { address = null, walletId = nul
 
 export async function confirmWalletChange(requestId, code) {
   return invokeWalletEmail({ action: 'confirm', request_id: requestId, code });
+}
+
+// R141: ubah email lewat Edge Function yang sama. Kata sandi saat ini
+// hanya diteruskan ke server untuk diverifikasi, tidak disimpan.
+export async function requestEmailChange(newEmail, password) {
+  return invokeWalletEmail({ action: 'email_request', new_email: newEmail, password });
+}
+
+export async function confirmEmailChange(requestId, code, password) {
+  return invokeWalletEmail({ action: 'email_confirm', request_id: requestId, code, password });
 }
 
 export async function setMainWallet(walletId) {

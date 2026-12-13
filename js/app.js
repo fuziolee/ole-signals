@@ -898,6 +898,7 @@ function notifTypeLabel(type) {
     wallet_frozen: 'notifTypeWallet', wallet_unfrozen: 'notifTypeWallet',
     wallet_unfreeze_scheduled: 'notifTypeWallet',
     wallet_unfreeze_cancelled: 'notifTypeWallet',
+    email_changed: 'notifTypeEmail',
   };
   return t(map[type] || 'notifGeneric');
 }
@@ -908,7 +909,7 @@ function notifItemHtml(n) {
     + `<div class="nt"><span class="tag">${esc(notifTypeLabel(n.type))}</span>${esc(n.title)}</div>`
     + `<div class="nm">${esc(n.message)}</div>`
     // R117: tombol "Ini bukan saya" pada notifikasi tambah/hapus wallet.
-    + ((n.type === 'wallet_added' || n.type === 'wallet_removed')
+    + ((n.type === 'wallet_added' || n.type === 'wallet_removed' || n.type === 'email_changed')
       ? `<div class="notif-actions"><button type="button" class="btn danger compact" data-wallet-notme="${esc(n.payload?.wallet_id || '')}">${esc(t('walNotMe'))}</button></div>`
       : '')
     + `<div class="ntime">${esc(fmtRel(n.created_at))}</div></div>`;
@@ -8402,7 +8403,6 @@ function renderSettingsSecurity(body) {
   if (S.secPage === 'pw') { renderSettingsPwForm(body); return; }
   if (S.secPage === 'pw2') { renderSettingsPwVerify(body); return; }
   if (S.secPage === 'email') { renderSettingsEmailForm(body); return; }
-  if (S.secPage === 'email2') { renderSettingsEmailVerify(body); return; }
   body.innerHTML = settingsBackButton()
     + `<div class="page-head"><h2>${esc(t('securityTitle'))}</h2></div>`
     + `<div class="subcard">
@@ -8480,61 +8480,116 @@ function renderSettingsPwVerify(body) {
   $('#pw2-cancel').addEventListener('click', () => { S.secPage = null; S.secFlow.password = ''; renderSettings(); });
 }
 function renderSettingsEmailForm(body) {
+  // Satu layar model Binance + kata sandi saat ini (R141). Ambil kode
+  // meminta server memverifikasi kata sandi lalu mengirim kode ke
+  // email baru; Kirim memverifikasi kata sandi lagi + kode di server.
+  // Kata sandi tidak disimpan ke state.
   body.innerHTML = settingsBackButton()
     + `<div class="page-head"><h2>${esc(t('secChangeEmail'))}</h2></div>`
     + `<div class="subcard">
       <form id="email-form" novalidate>
+        <div class="notice">${esc(t('secEmailWithdrawWarn'))}</div>
         <div class="field">
           <label for="em-new">${esc(t('secEmailNew'))}</label>
           <input id="em-new" type="email" maxlength="80" autocomplete="email" />
         </div>
-        <p class="lead-sm" style="margin-top:0">${esc(t('secEmailHint'))}</p>
+        <div class="field">
+          <label for="em-password">${esc(t('secEmailCurrentPassword'))}</label>
+          <input id="em-password" type="password" autocomplete="current-password" />
+        </div>
+        <div class="field">
+          <label for="em-code">${esc(t('secEmailCode'))}</label>
+          <div class="code-input">
+            <input id="em-code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" />
+            <button class="code-input-btn" type="button" id="em-get-code">${esc(t('secEmailGetCode'))}</button>
+          </div>
+        </div>
         <div class="notice err" id="em-err" hidden></div>
-        <div class="detail-actions"><button class="btn primary" type="submit" id="em-send">${esc(t('secSendCode'))}</button><button class="btn ghost" type="button" id="em-cancel">${esc(t('cancel'))}</button></div>
+        <div class="detail-actions"><button class="btn primary" type="submit" id="em-send">${esc(t('secEmailSubmit'))}</button></div>
       </form></div>`;
   bindSettingsBack();
-  $('#em-cancel').addEventListener('click', () => { S.secPage = null; renderSettings(); });
-  $('#email-form').addEventListener('submit', (e) => {
-    e.preventDefault();
+  let requestId = '';
+  let busy = false;
+  const showErr = (msg) => {
     const errBox = $('#em-err');
-    errBox.hidden = true;
+    errBox.textContent = msg;
+    errBox.hidden = false;
+  };
+  const readEmailForm = () => {
+    $('#em-err').hidden = true;
     const em = $('#em-new').value.trim();
-    // B3-02: validasi format + tolak email yang sama dengan saat ini
-    // (prototipe) — sebelumnya email tidak valid diam-diam tidak berbuat
-    // apa-apa, dan kolom kata sandi diabaikan. Kolom kata sandi dihapus:
-    // tanpa backend OTP ia tidak bisa diverifikasi dan hanya berpura-pura
-    // mengautentikasi perubahan email.
     if (!em || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(em)) {
-      errBox.textContent = t('authErrEmail');
-      errBox.hidden = false;
-      return;
+      showErr(t('authErrEmail'));
+      return '';
     }
     if (S.user && em.toLowerCase() === String(S.user.email || '').toLowerCase()) {
-      errBox.textContent = t('secEmailSame');
-      errBox.hidden = false;
+      showErr(t('secEmailSame'));
+      return '';
+    }
+    if (!$('#em-password').value) {
+      showErr(t('secEmailPasswordRequired'));
+      return '';
+    }
+    return em;
+  };
+  const setBusy = (v) => {
+    busy = v;
+    $('#em-get-code').disabled = v;
+    $('#em-send').disabled = v;
+  };
+  $('#em-get-code').addEventListener('click', async () => {
+    if (busy) return;
+    const em = readEmailForm();
+    if (!em) return;
+    setBusy(true);
+    try {
+      const res = await api.requestEmailChange(em, $('#em-password').value);
+      if (res && res.ok) {
+        requestId = res.request_id;
+        toast(t('secEmailCodeSent'));
+        $('#em-code').focus();
+      } else {
+        showErr((res && res.message) || t('errNetwork'));
+      }
+    } catch (err) {
+      showErr(t('errNetwork'));
+    } finally {
+      setBusy(false);
+    }
+  });
+  $('#email-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (busy) return;
+    const em = readEmailForm();
+    if (!em) return;
+    if (!/^\d{6}$/.test($('#em-code').value.trim())) {
+      showErr(t('secEmailCodeInvalid'));
       return;
     }
-    S.secFlow.email = em;
-    S.secPage = 'email2';
-    renderSettings();
+    if (!requestId) {
+      showErr(t('secEmailGetCodeFirst'));
+      return;
+    }
+    setBusy(true);
+    try {
+      const res = await api.confirmEmailChange(
+        requestId, $('#em-code').value.trim(), $('#em-password').value);
+      if (res && res.ok) {
+        if (S.user) S.user.email = res.new_email || em;
+        try { await api.refreshSession(); } catch (err) { /* email sudah berubah */ }
+        S.walletState = null;
+        S.secPage = null;
+        toast(t('secEmailChanged'));
+        renderSettings();
+        return;
+      }
+      showErr((res && res.message) || t('errNetwork'));
+    } catch (err) {
+      showErr(t('errNetwork'));
+    } finally {
+      if ($('#em-send')) setBusy(false);
+    }
   });
-}
-function renderSettingsEmailVerify(body) {
-  // Langkah 2 email: kode belum bisa dikirim (backend OTP belum ada).
-  // B3-01: TIDAK ada klaim "kode dikirim" — sebelumnya halaman mengklaim
-  // kode sudah dikirim + berlaku 10 menit, padahal tidak ada kode yang
-  // dikirim; pengguna akan menunggu kode yang tidak pernah datang.
-  body.innerHTML = settingsBackButton()
-    + `<div class="page-head"><h2>${esc(t('secChangeEmail'))}</h2></div>`
-    + `<div class="subcard">
-      <p class="lead-sm">${esc(t('secCodeSoonTo', { email: S.secFlow.email || '' }))}</p>
-      <div class="field"><label for="em-code">${esc(t('secVerifyCode'))}</label><input id="em-code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" /><span class="hint">${esc(t('secOtpSoon'))}</span></div>
-      <div class="detail-actions"><button class="btn primary" type="button" id="em-verify">${esc(t('secVerifySave'))}</button><button class="btn" type="button" id="em-resend">${esc(t('secResendCode'))}</button><button class="btn ghost" type="button" id="em-cancel2">${esc(t('cancel'))}</button></div>
-    </div>`;
-  bindSettingsBack();
-  $('#em-verify').addEventListener('click', () => toast(t('secOtpSoon')));
-  $('#em-resend').addEventListener('click', () => toast(t('secOtpSoon')));
-  $('#em-cancel2').addEventListener('click', () => { S.secPage = null; S.secFlow.email = ''; renderSettings(); });
 }
 function renderSettingsAppearance(body) {
   const pref = getThemePref();
