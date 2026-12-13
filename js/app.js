@@ -122,6 +122,7 @@ const S = {
   walletLoading: false,
   walletError: false,
   walletAddOpen: false,
+  walletCodeAction: null, // R142: {kind:'add'|'remove'|'unfreeze', walletId} form kode fokus
   pay: null, // R128: dialog bayar {traderId, loading, error, state, useDompet, busy, expired}
   dompet: null, // R128: keadaan dompet dari get_my_dompet
   dompetLoading: false,
@@ -7675,6 +7676,65 @@ async function renderProfile() {
 }
 
 
+// R142: satu komponen kolom kode email untuk semua permukaan.
+// Ambil kode di dalam kolom kanan seperti Ubah Email R141, hitung
+// mundur 60 detik sesudah kode berhasil diminta supaya tidak spam;
+// aturan server tidak berubah.
+const codeCooldownUntil = {};
+let codeCooldownTimer = null;
+function codeInputHtml(id, btnId, label, cooldownKey, hint = '', hintId = '') {
+  const hints = (Array.isArray(hint) ? hint : [hint]).filter(Boolean);
+  return `<div class="field"><label for="${id}">${esc(label)}</label>`
+    + `<div class="code-input"><input id="${id}" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" />`
+    + `<button class="code-input-btn" type="button" id="${btnId}" data-code-cooldown="${esc(cooldownKey)}">${esc(t('codeGet'))}</button></div>`
+    + hints.map((h, i) => `<span class="hint"${i === 0 && hintId ? ` id="${esc(hintId)}"` : ''}>${esc(h)}</span>`).join('')
+    + `</div>`;
+}
+function maskEmail(email = '') {
+  const value = String(email).trim();
+  const at = value.lastIndexOf('@');
+  if (at <= 0 || at === value.length - 1) return '';
+  const local = Array.from(value.slice(0, at));
+  const domain = value.slice(at + 1);
+  if (local.length === 1) return `***@${domain}`;
+  const keepStart = local.length >= 8 ? 3 : local.length >= 5 ? 2 : 1;
+  const keepEnd = local.length >= 8 ? 2 : 1;
+  if (local.length <= keepStart + keepEnd) return `${local[0]}***@${domain}`;
+  return `${local.slice(0, keepStart).join('')}***${local.slice(-keepEnd).join('')}@${domain}`;
+}
+function codeDestinationHint(email = '') {
+  const masked = maskEmail(email);
+  return masked
+    ? t('codeDestination', { email: masked })
+    : t('codeDestinationAccount');
+}
+function refreshCodeCooldowns() {
+  let active = false;
+  $$('[data-code-cooldown]').forEach((btn) => {
+    const left = Math.ceil(((codeCooldownUntil[btn.dataset.codeCooldown] || 0) - Date.now()) / 1000);
+    if (left > 0) {
+      active = true;
+      btn.disabled = true;
+      btn.textContent = t('codeResendIn', { s: left });
+    } else if (btn.dataset.cooling) {
+      btn.disabled = false;
+      btn.textContent = t('codeGet');
+      delete btn.dataset.cooling;
+    }
+    if (left > 0) btn.dataset.cooling = '1';
+  });
+  if (active && !codeCooldownTimer) {
+    codeCooldownTimer = setInterval(refreshCodeCooldowns, 500);
+  } else if (!active && codeCooldownTimer) {
+    clearInterval(codeCooldownTimer);
+    codeCooldownTimer = null;
+  }
+}
+function startCodeCooldown(key) {
+  codeCooldownUntil[key] = Date.now() + 60000;
+  refreshCodeCooldowns();
+}
+
 // ------------------------------------------------- R117 Wallet terdaftar --
 // Satu daftar wallet per orang (dua peran), tempatnya di Pengaturan >
 // Akun Penarikan (R118, keputusan user 2026-12-13). Tambah/hapus/
@@ -7720,19 +7780,16 @@ function renderSettingsWithdraw(body) {
   } else if (st) {
     const frozen = !!st.frozen;
     const pending = st.pending || null;
-    // R140: form tambah wallet fokus sendiri, daftar wallet yang ada
-    // tidak ikut tampil sampai Batal atau kode terkirim.
-    const adding = !frozen && !pending && S.walletAddOpen
-      && st.wallets.length < (st.max_wallets || 3);
-    if (adding) {
-      inner += `<form id="wal-add-form" novalidate><div class="field">`
-        + `<label for="wal-address">${esc(t('walAddress'))}</label>`
-        + `<input id="wal-address" type="text" autocomplete="off" spellcheck="false" placeholder="${esc(t('walAddressPh'))}" />`
-        + `<span class="hint">${esc(t('walAddHint'))}</span></div>`
-        + `<div class="notice err" id="wal-add-err" hidden></div>`
-        + `<div class="detail-actions"><button type="submit" class="btn primary">${esc(t('walSendCode'))}</button>`
-        + `<button type="button" class="btn ghost" id="wal-add-cancel">${esc(t('cancel'))}</button></div></form>`;
-    } else if (frozen) {
+    // R142: tambah/hapus/buka beku satu form kode fokus pola Ambil
+    // kode R141. Daftar wallet disembunyikan selama form terbuka
+    // (R140). Permintaan server yang sudah ada membuka form yang
+    // sama, Ambil kode di situ berarti kirim ulang kode baru.
+    const action = pending ? pending.action
+      : (S.walletCodeAction && S.walletCodeAction.kind)
+        || (S.walletAddOpen ? 'add' : null);
+    const focused = !!action && (action === 'unfreeze' ? frozen : !frozen)
+      && (action !== 'add' || pending || st.wallets.length < (st.max_wallets || 3));
+    if (frozen) {
       inner += `<div class="notice err"><strong>${esc(t('walFrozen'))}</strong><br>${esc(t('walFrozenDesc'))}</div>`;
       if (st.unfreeze_scheduled_at) {
         inner += `<p class="lead-sm">${esc(t('walUnfreezeScheduled', { time: fmtDate(st.unfreeze_scheduled_at) }))}</p>`
@@ -7742,26 +7799,34 @@ function renderSettingsWithdraw(body) {
           + `<form id="wal-pw-form"><div class="field"><label for="wal-pw">${esc(t('walNewPassword'))}</label>`
           + `<input id="wal-pw" type="password" required autocomplete="new-password" minlength="8" /></div>`
           + `<div class="detail-actions"><button type="submit" class="btn primary">${esc(t('walChangePw'))}</button></div></form>`;
-      } else if (!pending) {
+      } else if (!focused) {
         inner += `<div class="detail-actions"><button type="button" class="btn primary" id="wal-request-unfreeze">${esc(t('walRequestUnfreeze'))}</button></div>`;
       }
-    } else if (st.withdrawal && st.withdrawal.blocked && st.withdrawal.reason === 'cooldown') {
+    } else if (!focused && st.withdrawal && st.withdrawal.blocked && st.withdrawal.reason === 'cooldown') {
       inner += `<div class="notice">${esc(t('walLockCooldown', { time: fmtDate(st.withdrawal.until) }))}</div>`;
     }
-    if (pending) {
-      const label = pending.action === 'add'
-        ? t('walPendingAdd', { address: shortAddress(pending.address_display) })
-        : pending.action === 'remove'
-          ? t('walPendingRemove', { address: shortAddress(pending.address_display) })
-          : t('walPendingUnfreeze');
-      inner += `<p class="lead-sm">${esc(label)} ${esc(t('walCodeSent'))}</p>`
-        + `<form id="wal-code-form"><div class="field"><label for="wal-code">${esc(t('walCode'))}</label>`
-        + `<input id="wal-code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" required /></div>`
+    if (focused) {
+      const selected = action === 'remove'
+        ? st.wallets.find((w) => w.id === ((pending && pending.wallet_id)
+          || (S.walletCodeAction && S.walletCodeAction.walletId))) : null;
+      const address = pending ? pending.address_display
+        : selected ? selected.address_display : '';
+      const label = pending
+        ? (action === 'add' ? t('walPendingAdd', { address: shortAddress(address) })
+          : action === 'remove' ? t('walPendingRemove', { address: shortAddress(address) })
+            : t('walPendingUnfreeze')) + ' ' + t('walCodeSent')
+        : action === 'add' ? t('walAddHint')
+          : action === 'remove' ? t('walRemoveHint')
+            : t('walUnfreezeHint');
+      inner += `<form id="wal-code-form" novalidate>`
+        + (action === 'unfreeze' ? '' : `<div class="field"><label for="wal-address">${esc(t('walAddress'))}</label>`
+          + `<input id="wal-address" type="text" autocomplete="off" spellcheck="false" placeholder="${esc(t('walAddressPh'))}" value="${esc(address)}" ${pending || action === 'remove' ? 'readonly' : ''} /></div>`)
+        + `<p class="lead-sm">${esc(label)}</p>`
+        + codeInputHtml('wal-code', 'wal-get-code', t('walCode'), 'wallet-' + action,
+          codeDestinationHint(S.user?.email))
+        + `<div class="notice err" id="wal-code-err" hidden></div>`
         + `<div class="detail-actions"><button type="submit" class="btn primary">${esc(t('walConfirm'))}</button>`
-        + `<button type="button" class="btn ghost" id="wal-cancel-request">${esc(t('walCancelRequest'))}</button></div></form>`;
-    }
-    if (adding) {
-      // Daftar disembunyikan selama form tambah terbuka.
+        + `<button type="button" class="btn ghost" id="wal-code-cancel">${esc(pending ? t('walCancelRequest') : t('cancel'))}</button></div></form>`;
     } else if (!st.wallets.length) {
       inner += `<div class="empty">${esc(t('walEmpty'))}</div>`;
     } else {
@@ -7772,7 +7837,7 @@ function renderSettingsWithdraw(body) {
         + (frozen ? '' : iconBtnHtml(`data-wal-remove="${esc(w.id)}"`, ICONS.trash, t('walRemove'), 'danger'))
         + `</div>`).join('');
     }
-    if (!adding && !frozen && !pending && st.wallets.length < (st.max_wallets || 3)) {
+    if (!focused && !frozen && !pending && st.wallets.length < (st.max_wallets || 3)) {
       addBtn = iconBtnHtml('id="wal-add-open"', ICONS.plus, t('walAdd'), 'primary');
     }
   }
@@ -7780,31 +7845,59 @@ function renderSettingsWithdraw(body) {
     + `<div class="page-head"><h2>${esc(t('setWithdraw'))}</h2></div>`
     + `<div class="subcard"><div class="wal-head"><span class="wal-head-title">${esc(t('walTitle'))}</span>${addBtn}</div>${inner}</div>`;
   bindSettingsBack();
+  refreshCodeCooldowns();
   if (!st && !S.walletLoading) loadWalletState();
   const retry = $('#wal-retry');
   if (retry) retry.addEventListener('click', () => { loadWalletState(); renderSettings(); });
   const addOpen = $('#wal-add-open');
-  if (addOpen) addOpen.addEventListener('click', () => { S.walletAddOpen = true; renderSettings(); });
-  const addCancel = $('#wal-add-cancel');
-  if (addCancel) addCancel.addEventListener('click', () => { S.walletAddOpen = false; renderSettings(); });
-  const addForm = $('#wal-add-form');
-  if (addForm) addForm.addEventListener('submit', async (e) => {
-    e.preventDefault();
-    const errBox = $('#wal-add-err');
-    const v = validateWalletAddress($('#wal-address').value);
-    if (!v.ok) {
-      errBox.textContent = t(v.code === 'checksum' ? 'walBadChecksum' : 'walBadFormat');
-      errBox.hidden = false;
-      return;
+  if (addOpen) addOpen.addEventListener('click', () => {
+    S.walletAddOpen = true;
+    S.walletCodeAction = { kind: 'add' };
+    renderSettings();
+  });
+  const closeCodeForm = () => {
+    // Permintaan tertunda kedaluwarsa sendiri 15 menit; permintaan
+    // baru membatalkannya di server. Di sini cukup tutup form kode.
+    if (S.walletState) S.walletState.pending = null;
+    S.walletAddOpen = false;
+    S.walletCodeAction = null;
+    renderSettings();
+  };
+  const codeCancel = $('#wal-code-cancel');
+  if (codeCancel) codeCancel.addEventListener('click', closeCodeForm);
+  const getCode = $('#wal-get-code');
+  if (getCode) getCode.addEventListener('click', async () => {
+    const pending = S.walletState && S.walletState.pending;
+    const kind = pending ? pending.action
+      : S.walletCodeAction && S.walletCodeAction.kind;
+    if (!kind || getCode.disabled) return;
+    const errBox = $('#wal-code-err');
+    errBox.hidden = true;
+    let opts = {};
+    if (kind === 'add') {
+      const v = validateWalletAddress($('#wal-address').value);
+      if (!v.ok) {
+        errBox.textContent = t(v.code === 'checksum' ? 'walBadChecksum' : 'walBadFormat');
+        errBox.hidden = false;
+        return;
+      }
+      opts = { address: v.display };
+    } else if (kind === 'remove') {
+      opts = { walletId: (pending && pending.wallet_id)
+        || (S.walletCodeAction && S.walletCodeAction.walletId) };
     }
-    const res = await api.requestWalletChange('add', { address: v.display });
+    getCode.disabled = true;
+    const res = await api.requestWalletChange(kind, opts);
     if (res && res.ok) {
-      S.walletAddOpen = false;
+      S.walletCodeAction = { kind, walletId: opts.walletId || null };
+      startCodeCooldown('wallet-' + kind);
       toast(t('walCodeSent'));
       await loadWalletState();
     } else {
       errBox.textContent = walletErrText(res);
       errBox.hidden = false;
+      getCode.disabled = false;
+      refreshCodeCooldowns();
     }
   });
   $$('[data-wal-main]', body).forEach((btn) => {
@@ -7815,19 +7908,25 @@ function renderSettingsWithdraw(body) {
     });
   });
   $$('[data-wal-remove]', body).forEach((btn) => {
-    btn.addEventListener('click', async () => {
-      const res = await api.requestWalletChange('remove', { walletId: btn.dataset.walRemove });
-      if (res && res.ok) { toast(t('walCodeSent')); await loadWalletState(); }
-      else toast(walletErrText(res), true);
+    btn.addEventListener('click', () => {
+      S.walletCodeAction = { kind: 'remove', walletId: btn.dataset.walRemove };
+      renderSettings();
     });
   });
   const codeForm = $('#wal-code-form');
   if (codeForm) codeForm.addEventListener('submit', async (e) => {
     e.preventDefault();
     const pending = S.walletState && S.walletState.pending;
-    if (!pending) return;
+    const errBox = $('#wal-code-err');
+    if (!pending) {
+      errBox.textContent = t('walGetCodeFirst');
+      errBox.hidden = false;
+      return;
+    }
     const res = await api.confirmWalletChange(pending.id, $('#wal-code').value.trim());
     if (res && res.ok) {
+      S.walletAddOpen = false;
+      S.walletCodeAction = null;
       toast(res.action === 'add' ? t('walAdded') : res.action === 'remove' ? t('walRemoved') : t('walUnfreezeScheduled', { time: fmtDate(res.unfreeze_scheduled_at) }));
       await loadWalletState();
       loadNotifications();
@@ -7835,13 +7934,6 @@ function renderSettingsWithdraw(body) {
       toast(walletErrText(res), true);
       await loadWalletState();
     }
-  });
-  const cancelReq = $('#wal-cancel-request');
-  if (cancelReq) cancelReq.addEventListener('click', () => {
-    // Permintaan tertunda kedaluwarsa sendiri 15 menit; permintaan baru
-    // membatalkannya di server. Di sini cukup tutup langkah kode.
-    if (S.walletState) S.walletState.pending = null;
-    renderSettings();
   });
   const pwForm = $('#wal-pw-form');
   if (pwForm) pwForm.addEventListener('submit', async (e) => {
@@ -7857,10 +7949,9 @@ function renderSettingsWithdraw(body) {
     }
   });
   const reqUnfreeze = $('#wal-request-unfreeze');
-  if (reqUnfreeze) reqUnfreeze.addEventListener('click', async () => {
-    const res = await api.requestWalletChange('unfreeze');
-    if (res && res.ok) { toast(t('walCodeSent')); await loadWalletState(); }
-    else toast(walletErrText(res), true);
+  if (reqUnfreeze) reqUnfreeze.addEventListener('click', () => {
+    S.walletCodeAction = { kind: 'unfreeze' };
+    renderSettings();
   });
   const cancelUnfreeze = $('#wal-cancel-unfreeze');
   if (cancelUnfreeze) cancelUnfreeze.addEventListener('click', async () => {
@@ -8470,13 +8561,14 @@ function renderSettingsPwVerify(body) {
   body.innerHTML = settingsBackButton()
     + `<div class="page-head"><h2>${esc(t('secChangePw'))}</h2></div>`
     + `<div class="subcard">
-      <div class="field"><label for="pw-code">${esc(t('secVerifyCode'))}</label><input id="pw-code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" /><span class="hint">${esc(t('secOtpSoon'))}</span></div>
+      ${codeInputHtml('pw-code', 'pw-get-code', t('secVerifyCode'), 'password',
+        [codeDestinationHint(S.user?.email), t('secOtpSoon')])}
       <div class="notice err" id="pw2-err" hidden></div>
-      <div class="detail-actions"><button class="btn primary" type="button" id="pw2-verify">${esc(t('secVerifySavePw'))}</button><button class="btn" type="button" id="pw2-resend">${esc(t('secResendCode'))}</button><button class="btn ghost" type="button" id="pw2-cancel">${esc(t('cancel'))}</button></div>
+      <div class="detail-actions"><button class="btn primary" type="button" id="pw2-verify">${esc(t('secVerifySavePw'))}</button><button class="btn ghost" type="button" id="pw2-cancel">${esc(t('cancel'))}</button></div>
     </div>`;
   bindSettingsBack();
   $('#pw2-verify').addEventListener('click', () => toast(t('secOtpSoon')));
-  $('#pw2-resend').addEventListener('click', () => toast(t('secOtpSoon')));
+  $('#pw-get-code').addEventListener('click', () => toast(t('secOtpSoon')));
   $('#pw2-cancel').addEventListener('click', () => { S.secPage = null; S.secFlow.password = ''; renderSettings(); });
 }
 function renderSettingsEmailForm(body) {
@@ -8497,17 +8589,12 @@ function renderSettingsEmailForm(body) {
           <label for="em-password">${esc(t('secEmailCurrentPassword'))}</label>
           <input id="em-password" type="password" autocomplete="current-password" />
         </div>
-        <div class="field">
-          <label for="em-code">${esc(t('secEmailCode'))}</label>
-          <div class="code-input">
-            <input id="em-code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" />
-            <button class="code-input-btn" type="button" id="em-get-code">${esc(t('secEmailGetCode'))}</button>
-          </div>
-        </div>
+        ${codeInputHtml('em-code', 'em-get-code', t('secEmailCode'), 'email')}
         <div class="notice err" id="em-err" hidden></div>
         <div class="detail-actions"><button class="btn primary" type="submit" id="em-send">${esc(t('secEmailSubmit'))}</button></div>
       </form></div>`;
   bindSettingsBack();
+  refreshCodeCooldowns();
   let requestId = '';
   let busy = false;
   const showErr = (msg) => {
@@ -8536,6 +8623,7 @@ function renderSettingsEmailForm(body) {
     busy = v;
     $('#em-get-code').disabled = v;
     $('#em-send').disabled = v;
+    if (!v) refreshCodeCooldowns();
   };
   $('#em-get-code').addEventListener('click', async () => {
     if (busy) return;
@@ -8546,6 +8634,7 @@ function renderSettingsEmailForm(body) {
       const res = await api.requestEmailChange(em, $('#em-password').value);
       if (res && res.ok) {
         requestId = res.request_id;
+        startCodeCooldown('email');
         toast(t('secEmailCodeSent'));
         $('#em-code').focus();
       } else {
