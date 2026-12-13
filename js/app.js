@@ -50,7 +50,25 @@ const ICONS = {
   sun: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="5"/><line x1="12" y1="1" x2="12" y2="3"/><line x1="12" y1="21" x2="12" y2="23"/><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"/><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"/><line x1="1" y1="12" x2="3" y2="12"/><line x1="21" y1="12" x2="23" y2="12"/><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"/><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"/></svg>',
   globe: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="10"/><line x1="2" y1="12" x2="22" y2="12"/><path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z"/></svg>',
   logout: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 21H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h3"/><path d="m16 16.5 5-4.5-5-4.5"/><path d="M21 12H9.5"/></svg>',
+  // R119: ikon tombol yang dipilih user jadi ikon saja (pratinjau
+  // ikon-tombol, 10 kandidat aman). Gaya garis feather sama.
+  eye: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 12s3.5-7 10-7 10 7 10 7-3.5 7-10 7-10-7-10-7Z"/><circle cx="12" cy="12" r="3"/></svg>',
+  eyeOff: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c6.5 0 10 8 10 8a18.5 18.5 0 0 1-2.16 3.19"/><path d="M6.61 6.61A13.526 13.526 0 0 0 2 12s3 8 10 8a9.74 9.74 0 0 0 5.39-1.61"/><line x1="2" y1="2" x2="22" y2="22"/><path d="M9.88 9.88a3 3 0 1 0 4.24 4.24"/></svg>',
+  plus: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14"/><path d="M5 12h14"/></svg>',
+  refresh: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.64-6.36"/><path d="M21 3v6h-6"/></svg>',
+  moon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>',
+  autoTheme: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 1 0 18Z" fill="currentColor" stroke="none"/></svg>',
+  // R120: bintang Jadikan utama wallet (pilihan user sesudah pratinjau).
+  star: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 2 3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01Z"/></svg>',
 };
+
+// R119: satu bentuk tombol ikon saja. Label lama hidup sebagai
+// aria-label + title tooltip, isi tombol ikon saja. attrs memuat
+// id/data-*/disabled persis seperti tombol teksnya; cls tambahan
+// (mis. primary, backbtn) menyusul class iconbtn.
+function iconBtnHtml(attrs, icon, label, cls = '') {
+  return `<button class="iconbtn${cls ? ' ' + cls : ''}" type="button" ${attrs} aria-label="${esc(label)}" title="${esc(label)}">${icon}</button>`;
+}
 
 // ---------------------------------------------------------------- state ---
 // R9-1: user id yang sudah diarahkan ke Beranda oleh handleSession. Dipakai
@@ -332,7 +350,7 @@ function dateFilterPopupHtml(key) {
     ? monthGridHtml(draft.viewY, draft.viewM, draft.from, draft.to) : '';
   return `<div class="df-popup"><div class="df-presets">${chips}</div>${cal}`
     + `<div class="df-foot"><button class="btn primary" type="button" data-df-apply="${key}">${esc(t('dateFilterApply'))}</button>`
-    + `<button class="btn" type="button" data-df-cancel="${key}">${esc(t('dateFilterCancel'))}</button></div></div>`;
+    + `<button class="btn ghost" type="button" data-df-cancel="${key}">${esc(t('dateFilterCancel'))}</button></div></div>`;
 }
 function bindDateFilter(root, key, onChange) {
   $$('[data-df]', root).forEach((b) => {
@@ -609,7 +627,7 @@ function ensureFollowerUsername() {
       // Username sudah dibuat (sukses konfirmasi + refreshIdentity):
       // tutup gerbang, follow boleh dilanjutkan pemanggil.
       if (S.profile?.username) { closeOverlay(); finish(true); return; }
-      openOverlay(`<div class="overlay-head"><h2>${esc(t('usernameFollowerLbl'))}</h2><span class="spacer"></span><button class="btn" id="ov-close2" type="button">${esc(t('close'))}</button></div>${usernameFormHtml('follower')}`);
+      openOverlay(`<div class="overlay-head"><h2>${esc(t('usernameFollowerLbl'))}</h2><span class="spacer"></span>${iconBtnHtml('id="ov-close2"', ICONS.x, t('close'))}</div>${usernameFormHtml('follower')}`);
       $('#ov-close2').onclick = closeOverlay;
       bindUsernameForm($('#overlay-sheet'), 'follower', renderGate);
       // Fokus ke input supaya pengguna bisa langsung mengetik
@@ -1084,9 +1102,9 @@ export function confirmDialog(title, body, yesLabel) {
     openOverlay(`
       <h2>${esc(title)}</h2>
       <p style="color:var(--muted); font-size:14px;">${esc(body)}</p>
-      <div class="row" style="margin-top:16px;">
+      <div class="detail-actions">
         <button class="btn danger" id="cf-yes" type="button">${esc(yesLabel)}</button>
-        <button class="btn" id="cf-no" type="button">${esc(t('cancel'))}</button>
+        <button class="btn ghost" id="cf-no" type="button">${esc(t('cancel'))}</button>
       </div>`);
     $('#cf-yes').onclick = () => { pendingConfirmResolve = null; closeOverlay(); resolve(true); };
     $('#cf-no').onclick = () => { pendingConfirmResolve = null; closeOverlay(); resolve(false); };
@@ -2395,11 +2413,9 @@ function signalCardHtml(sig) {
     // Sinyal PENDING yang sudah dibagikan SEBELUM R19 tetap terkunci
     // (grandfathered) — tombolnya juga hilang, bukan dibuka lagi.
     if (sig.status === 'WIN' || sig.status === 'LOSS') {
-      // R9b: ikon + teks "Bagikan" (bukan ikon saja). Sebelumnya tombol ini
-      // hanya ikon tanpa teks dan aria-label "Unduh kartu (PNG)" — tidak bisa
-      // ditemukan lewat pencarian teks dan tidak jelas fungsinya (cacat live
-      // ronde 9+10: pencarian "Bagikan" tidak menemukan apa-apa).
-      actions.push(`<button class="btn" type="button" data-act="share" data-sig="${esc(sig.id)}" aria-label="${esc(t('sigShare'))}">${ICONS.share} ${esc(t('sigShare'))}</button>`);
+      // R119: ikon saja atas pilihan user sesudah pratinjau ikon-tombol
+      // (menggantikan ikon + teks R9b); label Bagikan di tooltip.
+      actions.push(iconBtnHtml(`data-act="share" data-sig="${esc(sig.id)}"`, ICONS.share, t('sigShare')));
     }
   }
   actions.push(`<button class="btn" type="button" data-act="detail" data-sig="${esc(sig.id)}">${esc(t('sigDetail'))}</button>`);
@@ -2751,7 +2767,7 @@ async function openCopyForm(sig, o) {
   const levDefault = o.levDefault;
   const entry = Number(sig.entry);
   const sl = Number(sig.stop_loss);
-  openOverlay(`<div class="overlay-head"><h2>${esc(t(o.titleKey))}</h2><span class="spacer"></span><button class="btn" id="ov-close2" type="button">${esc(t('close'))}</button></div>`
+  openOverlay(`<div class="overlay-head"><h2>${esc(t(o.titleKey))}</h2><span class="spacer"></span>${iconBtnHtml('id="ov-close2"', ICONS.x, t('close'))}</div>`
     + `<div class="cp-sig"><span class="p mono">${esc(sig.pair)}</span> <span class="dir ${sig.direction === 'BUY' ? 'buy' : 'sell'}" style="font-size:11px;padding:3px 9px">${esc(sig.direction)}</span><span style="color:var(--muted)">Entry ${esc(fmtNum(entry, d))} · SL ${esc(fmtNum(sl, d))} · TP ${esc(fmtNum(Number(sig.take_profit), d))}</span></div>`
     + `<div class="cp-grid"><div class="field"><label for="cp-notional">${esc(t('cpNotional'))}</label><input id="cp-notional" type="number" min="0" step="any" inputmode="decimal" value="${esc(String(notionalDefault))}"></div>`
     + `<div class="field"><label for="cp-leverage">${esc(t('cpLeverage'))}</label><input id="cp-leverage" type="number" min="1" step="1" inputmode="numeric" value="${esc(String(levDefault))}"><div class="cp-hint" id="cp-tierhint"></div></div></div>`
@@ -2964,7 +2980,7 @@ function openCopySuccess(sig, res, connected, copiedText, sendRes = null) {
   const copy = (S.myCopies || []).find((c) => c.signal_id === sig.id) || null;
   const failed = !!(sendRes && !sendRes.ok);
   const row = (label, value) => `<div class="sf-stat"><dt>${esc(label)}</dt><dd>${esc(value)}</dd></div>`;
-  openOverlay(`<div class="overlay-head"><h2>${esc(t('cpCopiedTitle'))}</h2><span class="spacer"></span><button class="btn" id="ov-close2" type="button">${esc(t('close'))}</button></div>`
+  openOverlay(`<div class="overlay-head"><h2>${esc(t('cpCopiedTitle'))}</h2><span class="spacer"></span>${iconBtnHtml('id="ov-close2"', ICONS.x, t('close'))}</div>`
     + `<div class="cp-sig"><span class="p mono">${esc(sig.pair)}</span> <span class="dir ${sig.direction === 'BUY' ? 'buy' : 'sell'}" style="font-size:11px;padding:3px 9px">${esc(sig.direction)}</span></div>`
     + `<dl class="sf-stats">`
     + row(t('cpEffective'), Number.isFinite(eff) ? fmtUsd(eff) : '\u2014')
@@ -2978,7 +2994,7 @@ function openCopySuccess(sig, res, connected, copiedText, sendRes = null) {
     + `<div class="cp-note">${esc(connected ? t('cpNoteWaiting') : t('cpNoteManual'))}</div>`
     + (!failed && copyHasPendingLegs(copy) ? `<div class="cp-note">${esc(t('cpOrderAutoLegs'))}</div>` : '')
     + (copiedText ? `<div class="cp-note">${esc(t('cpCopiedText'))}</div>` : '')
-    + `<div class="detail-actions">${failed ? `<button class="btn primary" id="cp-retry" type="button">${esc(t('cpRetrySend'))}</button>` : ''}<button class="btn ${failed ? '' : 'primary'}" id="cp-view" type="button">${esc(t('cpViewCopies'))}</button><button class="btn" id="cp-close" type="button">${esc(t('close'))}</button></div>`);
+    + `<div class="detail-actions">${failed ? `<button class="btn primary" id="cp-retry" type="button">${esc(t('cpRetrySend'))}</button>` : ''}<button class="btn ${failed ? '' : 'primary'}" id="cp-view" type="button">${esc(t('cpViewCopies'))}</button><button class="btn ghost" id="cp-close" type="button">${esc(t('close'))}</button></div>`);
   $('#ov-close2').onclick = closeOverlay;
   $('#cp-close').onclick = closeOverlay;
   const retryBtn = $('#cp-retry');
@@ -3028,7 +3044,7 @@ async function openCopySummary(signalId) {
   const revoked = copy.status === 'revoked';
   const canRetry = !revoked && (copy.order_status === 'failed' || copy.order_status === 'replacing');
   const row = (label, value) => `<div class="sf-stat"><dt>${esc(label)}</dt><dd>${esc(value)}</dd></div>`;
-  openOverlay(`<div class="overlay-head"><h2>${esc(t('cpSummaryTitle'))}</h2><span class="spacer"></span><button class="btn" id="ov-close2" type="button">${esc(t('close'))}</button></div>`
+  openOverlay(`<div class="overlay-head"><h2>${esc(t('cpSummaryTitle'))}</h2><span class="spacer"></span>${iconBtnHtml('id="ov-close2"', ICONS.x, t('close'))}</div>`
     + `<div class="cp-sig"><span class="p mono">${esc(sig.pair)}</span> <span class="dir ${sig.direction === 'BUY' ? 'buy' : 'sell'}" style="font-size:11px;padding:3px 9px">${esc(sig.direction)}</span><span style="color:var(--muted)">${esc(t('copied'))} · ${esc(fmtRel(copy.created_at))}</span></div>`
     + `<dl class="sf-stats">`
     + row(t('cpEffective'), copy.notional_usdt != null ? fmtUsd(Number(copy.notional_usdt)) : '\u2014')
@@ -3043,7 +3059,7 @@ async function openCopySummary(signalId) {
     + `</dl>`
     + (revoked ? `<div class="cp-note">${esc(t('cpRevokedNote'))}</div>` : (copyIsFilled(copy) ? '' : `<div class="cp-note">${esc(t('cpEditHint'))}</div>`))
     + (copyHasPendingLegs(copy) ? `<div class="cp-note">${esc(t('cpOrderAutoLegs'))}</div>` : '')
-    + `<div class="detail-actions">${sig.status === 'PENDING' && copy.status === 'copied' && !copyIsFilled(copy) ? `<button class="btn" id="cp-edit" type="button">${esc(t('cpEditBtn'))}</button>` : ''}${canRetry ? `<button class="btn primary" id="cp-retry" type="button">${esc(t('cpRetrySend'))}</button>` : ''}<button class="btn ${canRetry ? '' : 'primary'}" id="cp-view" type="button">${esc(t('cpViewCopies'))}</button>${revoked || copyIsFilled(copy) ? '' : `<button class="btn" id="cp-uncopy" type="button">${esc(t('uncopyBtn'))}</button>`}</div>`);
+    + `<div class="detail-actions">${sig.status === 'PENDING' && copy.status === 'copied' && !copyIsFilled(copy) ? iconBtnHtml('id="cp-edit"', ICONS.edit, t('cpEditBtn')) : ''}${canRetry ? `<button class="btn primary" id="cp-retry" type="button">${esc(t('cpRetrySend'))}</button>` : ''}<button class="btn ${canRetry ? '' : 'primary'}" id="cp-view" type="button">${esc(t('cpViewCopies'))}</button>${revoked || copyIsFilled(copy) ? '' : `<button class="btn" id="cp-uncopy" type="button">${esc(t('uncopyBtn'))}</button>`}</div>`);
   $('#ov-close2').onclick = closeOverlay;
   // Ronde 103a-fix1: tombol Ubah risiko di ringkasan salinan PENDING.
   // Ronde 103b-fix52: salinan terisi tidak punya tombol Ubah dan
@@ -3913,7 +3929,7 @@ async function openSignalDetail(id) {
     <div class="sig-top"><button class="avatar-btn" data-profile="${esc(sig.trader_id)}" aria-label="${esc(name)}">${avatarImg(name, sig.trader_id, tr.trader_avatar_url, 'avatar-sm')}</button><div class="who"><button class="name" data-profile="${esc(sig.trader_id)}">${esc(name)}${verifiedBadge(level)}${demoBadge(sig.trader_id)}</button><div class="who-lvl"><span class="pill">${esc(levelName(level, getLang()))}</span></div></div><span class="spacer"></span><span class="pill">${ICONS.lock} ${esc(t('locked'))}</span></div>
     <div class="locked-body" style="margin-top:14px;"><span aria-hidden="true">${ICONS.lock}</span><div><div class="lt">${esc(t('lockedTitle'))}</div><div class="ld">${esc(lockedDescFor(sig.trader_id))}</div></div></div>
     ${dupHtml}
-    <div class="detail-actions">${subscribeBtnHtml(sig.trader_id)}<button class="btn" id="ov-close2" type="button">${esc(t('close'))}</button></div>`);
+    <div class="detail-actions">${subscribeBtnHtml(sig.trader_id)}<button class="btn ghost" id="ov-close2" type="button">${esc(t('close'))}</button></div>`);
     $('#ov-close2').onclick = closeOverlay;
     bindFollowSubscribe($('#overlay-sheet'));
     $$('#overlay-sheet [data-profile]').forEach((b) => {
@@ -4007,7 +4023,7 @@ async function openSignalDetail(id) {
   // `done` sudah didefinisikan di atas (status WIN/LOSS). PENDING/AKTIF
   // tidak menampilkan tombol ini.
   if (mine && done) {
-    actions.push(`<button class="btn" id="ov-share" type="button" aria-label="${esc(t('sigShare'))}">${ICONS.share} ${esc(t('sigShare'))}</button>`);
+    actions.push(iconBtnHtml('id="ov-share"', ICONS.share, t('sigShare')));
   }
   // Ronde 96: sinyal tertandai duplikat tidak bisa disalin (tombol hilang).
   // R112 (temuan 1): label dari S.copiedIds yang sama dengan kartu,
@@ -4018,7 +4034,7 @@ async function openSignalDetail(id) {
     actions.push(`<button class="btn primary" id="ov-copy" type="button">${copied ? ICONS.check : ICONS.copy} ${esc(copied ? t('copied') : t('copySignal'))}</button>`);
   }
   actions.push(`<button class="btn" id="ov-trader" type="button">${esc(t('sigViewTrader'))}</button>`);
-  actions.push(`<button class="btn" id="ov-close2" type="button">${esc(t('close'))}</button>`);
+  actions.push(`<button class="btn ghost" id="ov-close2" type="button">${esc(t('close'))}</button>`);
   openOverlay(`
     <div class="sig-top"><button class="avatar-btn" data-profile="${esc(sig.trader_id)}" aria-label="${esc(name)}">${avatarImg(name, sig.trader_id, tr.trader_avatar_url, 'avatar-sm')}</button><div class="who"><button class="name" data-profile="${esc(sig.trader_id)}">${esc(name)}${verifiedBadge(level)}${demoBadge(sig.trader_id)}</button><div class="who-lvl"><span class="pill">${esc(levelName(level, getLang()))}</span></div></div><span class="spacer"></span>${statusPill(sig.status)}${editedBadge}</div>
     ${dupHtml}
@@ -4511,7 +4527,7 @@ function journalRowHtml(sig, opts = {}) {
       // Ronde 103b-fix52: salinan terisi tidak punya tombol Ubah
       // (server tolak order_filled); cermin penjaga tombol Batal.
       if (opts.copyStatus === 'copied' && !copyIsFilled(opts.copy)) {
-        extraBtns += `<button class="btn" type="button" data-cpedit="${esc(opts.copyId)}" style="min-height:34px;padding:6px 12px;font-size:12.5px;">${esc(t('cpEditBtn'))}</button>`;
+        extraBtns += iconBtnHtml(`data-cpedit="${esc(opts.copyId)}"`, ICONS.edit, t('cpEditBtn'));
       }
       if (opts.copyStatus !== 'revoked' && !copyIsFilled(opts.copy)) {
         extraBtns += `<button class="iconbtn trashbtn" type="button" data-uncopy="${esc(opts.copyId)}" aria-label="${esc(t('uncopyBtn'))}" style="width:34px;height:34px;font-size:14px;">${ICONS.trash}</button>`;
@@ -4862,7 +4878,7 @@ function traderCardHtml(tr, rank, badge) {
       </div>
     </div>
     <div class="meta">${badgeHtml}<span class="pill">${subBadge}</span><span class="fol">${folN === undefined ? '—' : esc(t('followersCount', { n: folN }))}</span></div>
-    <div class="actions"><button class="btn" type="button" data-act="view" data-trader="${esc(tr.profile_id)}">${esc(t('sigViewTrader'))}</button>${subscribeBtnHtml(tr.profile_id)}${followBtnHtml(tr.profile_id)}</div>
+    <div class="actions"><div class="actions-row">${followBtnHtml(tr.profile_id)}${subscribeBtnHtml(tr.profile_id)}</div><button class="btn view-full" type="button" data-act="view" data-trader="${esc(tr.profile_id)}">${esc(t('sigViewTrader'))}</button></div>
   </article>`;
 }
 
@@ -5060,7 +5076,7 @@ function renderSearchControls() {
     <div class="field"><label>${esc(t('searchFilterRfMin'))}</label>${dropdownHtml('search-rf-min', [[0, t('feedFilterAll')], [3, '≥ 3x'], [5, '≥ 5x'], [8, '≥ 8x']], d.rfMin)}</div>
   </div>
   <div class="search-actions">
-    <button class="btn primary btn-go" id="search-apply" type="button"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg> ${esc(t('searchBtn'))}</button>
+    <button class="btn primary compact" id="search-apply" type="button">${ICONS.search}<span>${esc(t('searchBtn'))}</span></button>
     <button class="btn btn-reset" id="search-reset" type="button">${esc(t('searchReset'))}</button>
   </div>`;
   const readDraft = () => {
@@ -5224,9 +5240,9 @@ function renderBoardList() {
       btns += `<button class="btn${pg === S.boardPage ? ' cur' : ''}" type="button" data-boardpage="${pg}"${pg === S.boardPage ? ' aria-current="page"' : ''}>${pg}</button>`;
     }
     html += `<div class="board-pager"><span class="pinfo">${esc(t('boardPageOf', { page: S.boardPage, pages, from, to, total: ranked.length }))}</span>`
-      + `<button class="btn" id="board-prev" type="button" ${S.boardPage <= 1 ? 'disabled' : ''}>${esc(t('boardPrev'))}</button>`
+      + iconBtnHtml(`id="board-prev"${S.boardPage <= 1 ? ' disabled' : ''}`, ICONS.chevL, t('boardPrev'))
       + btns
-      + `<button class="btn" id="board-next" type="button" ${S.boardPage >= pages ? 'disabled' : ''}>${esc(t('boardNext'))}</button></div>`;
+      + iconBtnHtml(`id="board-next"${S.boardPage >= pages ? ' disabled' : ''}`, ICONS.chevR, t('boardNext')) + `</div>`;
   }
   list.innerHTML = html;
   $('#board-guide-link').addEventListener('click', () => openGuideSection('board'));
@@ -5296,7 +5312,7 @@ async function renderTraderProfile() {
   const name = traderHandle(tr); // publik: hanya @username (ronde 5)
   const mine = S.user && traderId === S.user.id;
   box.innerHTML = `
-    <button class="btn backbtn" id="tp-back" type="button">← ${esc(t('back'))}</button>
+    ${iconBtnHtml('id="tp-back"', ICONS.chevL, t('back'), 'backbtn')}
     <div class="profile-head">
       ${avatarImg(name, traderId, tr.trader_avatar_url, 'avatar-lg')}
       <div style="min-width:0; flex:1;">
@@ -5838,7 +5854,7 @@ function signalFormHtml(editing) {
         <div class="sf-oknote" id="sf-oknote">${esc(t('sfOkNote'))}</div>
         <div class="sf-foot">
           <button class="btn primary" type="submit" id="sf-submit"${needUsername ? ' disabled' : ''}><span aria-hidden="true">${ICONS.lock}</span>${editing ? esc(t('submitEdit')) : esc(t('postSignal'))}</button>
-          ${editing ? `<button class="btn compact" type="button" id="sf-cancel-edit">${esc(t('cancelEdit'))}</button>` : ''}
+          ${editing ? `<button class="btn compact ghost" type="button" id="sf-cancel-edit">${esc(t('cancelEdit'))}</button>` : ''}
         </div>
         <div class="err" id="sf-err" style="color:var(--sell); font-size:13px; min-height:1.2em; margin-bottom:8px;"></div>
       </aside>
@@ -6387,7 +6403,7 @@ function usernameFormHtml(kind, opts = {}) {
   const note = (set || opts.hideWarn) ? '' : `<div class="risk-note"><span>${esc(warn)}</span></div>`;
   if (ui.pending) {
     return note + `<p class="lead-sm"><b>@${esc(ui.pending)}</b> — ${esc(set ? t('usernameChangeTo') : t('usernameSetTo'))}</p>`
-      + `<div class="detail-actions"><button type="button" class="btn primary" data-uconfirm="${kind}">${esc(set ? t('usernameYesChange') : t('usernameYesSet'))}</button><button type="button" class="btn" data-uback="${kind}">${esc(t('back'))}</button></div>`;
+      + `<div class="detail-actions"><button type="button" class="btn primary" data-uconfirm="${kind}">${esc(set ? t('usernameYesChange') : t('usernameYesSet'))}</button><button type="button" class="btn ghost" data-uback="${kind}">${esc(t('back'))}</button></div>`;
   }
   const st = usernameStatusMsg(ui.res);
   // Ronde 68 (Arah C): baris hint diganti dua centang aturan format
@@ -6573,7 +6589,7 @@ function traderIdentityCardHtml() {
     </div>
     ${draftDel || uploadDraft ? `<div class="avatar-edit">
       ${draftDel ? `<span class="note">${esc(t('photoRemoveDraft'))}</span>` : ''}
-      <button class="btn primary compact" id="trader-photo-done" type="button">${esc(t('doneBtn'))}</button><button class="btn compact" id="trader-photo-cancel" type="button">${esc(t('cancel'))}</button>
+      <button class="btn primary compact" id="trader-photo-done" type="button">${esc(t('doneBtn'))}</button><button class="btn compact ghost" id="trader-photo-cancel" type="button">${esc(t('cancel'))}</button>
     </div>` : ''}
   </div>`;
 }
@@ -7099,7 +7115,7 @@ async function renderAutoCopyTab(box) {
     return `<div class="bin-perm-row" data-ac-row="${esc(traderId)}">
       <div><b>@${esc(username)}</b><span>${esc(badge)} · ${esc(acPctText(r.pct))} · ${esc(fmtUsd(r.usd))}</span></div>
       <div style="display:flex;align-items:center;gap:10px;">
-        <button class="btn" type="button" data-ac-edit="${esc(traderId)}" data-ac-name="${esc(username)}" style="min-height:34px;padding:6px 12px;font-size:12.5px;">${esc(t('acEditRisk'))}</button>
+        ${iconBtnHtml(`data-ac-edit="${esc(traderId)}" data-ac-name="${esc(username)}"`, ICONS.edit, t('acEditRisk'))}
         <label class="switch"><input type="checkbox" data-ac-toggle="${esc(traderId)}"${st?.enabled ? ' checked' : ''} aria-label="${esc(t('acTab'))} @${esc(username)}"><span class="track"></span></label>
       </div>
     </div>`;
@@ -7153,13 +7169,13 @@ async function renderAutoCopyTab(box) {
 // nonaktif saat tidak valid, galat submit bertahan ala fix55.
 function openAutoCopyRiskEditor(traderId, username, refDefault, pctDefault) {
   if (!S.user) { showAuth(); return; }
-  openOverlay(`<div class="overlay-head"><h2>${esc(t('acEditorTitle'))} @${esc(username)}</h2><span class="spacer"></span><button class="btn" id="ac-close" type="button">${esc(t('close'))}</button></div>`
+  openOverlay(`<div class="overlay-head"><h2>${esc(t('acEditorTitle'))} @${esc(username)}</h2><span class="spacer"></span>${iconBtnHtml('id="ac-close"', ICONS.x, t('close'))}</div>`
     + `<div class="field"><label for="ac-ref">${esc(t('acRefLbl'))}</label><input id="ac-ref" type="number" min="${COPY_REF_MIN}" max="${COPY_REF_MAX}" step="any" inputmode="decimal" value="${esc(String(refDefault))}"><div class="cp-hint">${esc(t('cpRefHint'))}</div></div>`
     + `<div class="field"><label for="ac-risk">${esc(t('acRiskPctLbl'))}</label><input id="ac-risk" type="number" min="0.01" max="1" step="any" inputmode="decimal" value="${esc(String(pctDefault))}"></div>`
     + `<div class="cp-hint" id="ac-preview"></div>`
     + `<div class="cp-hint">${esc(t('acNextOnly'))}</div>`
     + `<ul class="sf-errors" id="ac-errors"></ul>`
-    + `<div class="detail-actions"><button class="btn" id="ac-cancel" type="button">${esc(t('close'))}</button><button class="btn primary" id="ac-save" type="button">${esc(t('acSave'))}</button></div>`);
+    + `<div class="detail-actions"><button class="btn ghost" id="ac-cancel" type="button">${esc(t('close'))}</button><button class="btn primary" id="ac-save" type="button">${esc(t('acSave'))}</button></div>`);
   const refInput = $('#ac-ref');
   const pctInput = $('#ac-risk');
   const saveBtn = $('#ac-save');
@@ -7285,7 +7301,7 @@ async function renderBinanceTab(box) {
       <label for="bin-api-secret">${esc(t('binApiSecretLbl'))}</label>
       <div class="bin-secret-row">
         <input id="bin-api-secret" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="${esc(t('binApiSecretPh'))}">
-        <button class="btn" type="button" id="bin-secret-eye" aria-label="${esc(t('binShow'))}">${esc(t('binShow'))}</button>
+        ${iconBtnHtml('id="bin-secret-eye"', ICONS.eye, t('binShow'))}
       </div>
       <span class="hint">${esc(t('binKeyHint'))}</span>
     </div>
@@ -7299,8 +7315,9 @@ async function renderBinanceTab(box) {
   eyeBtn.addEventListener('click', () => {
     const show = secretInput.type === 'password';
     secretInput.type = show ? 'text' : 'password';
-    eyeBtn.textContent = show ? t('binHide') : t('binShow');
+    eyeBtn.innerHTML = show ? ICONS.eyeOff : ICONS.eye;
     eyeBtn.setAttribute('aria-label', show ? t('binHide') : t('binShow'));
+    eyeBtn.setAttribute('title', show ? t('binHide') : t('binShow'));
   });
   const testBtn = $('#bin-test', box);
   testBtn.addEventListener('click', async () => {
@@ -7369,10 +7386,10 @@ function openKycFlow() {
     // (t('kycStepKtp')); nama besar kini menjadi penjelasannya. Isi lain tetap.
     body += `<div class="detail-actions"><button class="btn" id="kyc-demo-ktp" type="button">${esc(t('kycDemoKtp'))}</button></div>`
       + (f.ktpAttached ? `<p class="note ok">${esc(t('kycKtpAttached'))}</p>` : '')
-      + `<div class="detail-actions"><button class="btn" id="kyc-back" type="button">${esc(t('back'))}</button><button class="btn primary" id="kyc-next" type="button" ${f.ktpAttached ? '' : 'disabled'}>${esc(t('kycNext'))}</button></div>`;
+      + `<div class="detail-actions"><button class="btn ghost" id="kyc-back" type="button">${esc(t('back'))}</button><button class="btn primary" id="kyc-next" type="button" ${f.ktpAttached ? '' : 'disabled'}>${esc(t('kycNext'))}</button></div>`;
   } else if (step === 3) {
     // R57: lead-sm dihapus, identik dengan nama besar (t('kycStepSelfie')).
-    body += `<div class="detail-actions"><button class="btn" id="kyc-back" type="button">${esc(t('back'))}</button><button class="btn primary" id="kyc-next" type="button">${esc(t('kycNext'))}</button></div>`;
+    body += `<div class="detail-actions"><button class="btn ghost" id="kyc-back" type="button">${esc(t('back'))}</button><button class="btn primary" id="kyc-next" type="button">${esc(t('kycNext'))}</button></div>`;
   } else {
     body += `<p class="lead-sm">${esc(t('kycSoon'))}</p>`
       + `<p class="note">${esc(t('kycDocsNote'))}</p>`
@@ -7432,7 +7449,7 @@ async function renderProfile() {
       + `<div class="menurow"><span class="grow"><span class="t">${esc(t('profileName'))}</span><span class="d">${esc(p.display_name || '—')}</span></span></div>`
       + `<div class="menurow"><span class="grow"><span class="t">${esc(t('username'))}</span><span class="d">${username}</span></span></div>`
       + `<div class="menurow"><span class="grow"><span class="t">${esc(t('region'))}</span><span class="d">Indonesia</span></span></div>`;
-    body.innerHTML = `<button class="btn backbtn" id="profile-sub-back" type="button">${esc(t('backProfile'))}</button>`
+    body.innerHTML = iconBtnHtml('id="profile-sub-back"', ICONS.chevL, t('backProfile'), 'backbtn')
       + `<div class="page-head"><h2>${esc(isKyc ? t('kycTitle') : t('accountDetail'))}</h2></div>`
       + `<div class="subcard">${isKyc ? kycBody : detailBody}</div>`;
     $('#profile-sub-back').addEventListener('click', () => { S.profileSub = null; renderProfile(); });
@@ -7468,7 +7485,7 @@ async function renderProfile() {
       <input type="file" id="profile-photo-input" accept="image/jpeg,image/png,image/webp,image/gif" hidden />
       ${p.avatar_url && !S.photoDraft.profile && !S.photoUploadDraft.profile ? `<button class="iconbtn trashbtn" id="profile-photo-del" type="button" aria-label="${esc(t('photoRemove'))}" title="${esc(t('photoRemove'))}">${ICONS.trash}</button>` : ''}
     </div>
-    ${S.photoUploadDraft.profile || S.photoDraft.profile ? `<div class="avatar-edit" style="margin-top:10px;">${S.photoDraft.profile ? `<span class="note">${esc(t('photoRemoveDraft'))}</span>` : ''}<button class="btn primary compact" id="profile-photo-done" type="button">${esc(t('doneBtn'))}</button><button class="btn compact" id="profile-photo-cancel" type="button">${esc(t('cancel'))}</button></div>` : ''}
+    ${S.photoUploadDraft.profile || S.photoDraft.profile ? `<div class="avatar-edit" style="margin-top:10px;">${S.photoDraft.profile ? `<span class="note">${esc(t('photoRemoveDraft'))}</span>` : ''}<button class="btn primary compact" id="profile-photo-done" type="button">${esc(t('doneBtn'))}</button><button class="btn compact ghost" id="profile-photo-cancel" type="button">${esc(t('cancel'))}</button></div>` : ''}
     <button type="button" class="prow" id="prow-kyc"><span class="ic">${ICONS.lock}</span><span class="lbl">${esc(t('kycTitle'))}</span><span class="val">${esc(kycSub)}</span><span class="ch">${ICONS.chevR}</span></button>
     <button type="button" class="prow" id="prow-detail"><span class="ic">${ICONS.user}</span><span class="lbl">${esc(t('accountDetail'))}</span><span class="ch">${ICONS.chevR}</span></button>
     <button type="button" class="prow" id="prow-appearance"><span class="ic">${ICONS.sun}</span><span class="lbl">${esc(t('theme'))}</span><span class="ch">${ICONS.chevR}</span></button>
@@ -7571,6 +7588,8 @@ function walletErrText(res) {
 function renderSettingsWithdraw(body) {
   const st = S.walletState;
   let inner = '';
+  // R123: kepala kartu, teks Wallet kiri dan ikon tambah kanan sejajar.
+  let addBtn = '';
   if (S.walletLoading && !st) {
     inner = `<div class="empty">${esc(t('walLoading'))}</div>`;
   } else if (S.walletError && !st) {
@@ -7605,7 +7624,7 @@ function renderSettingsWithdraw(body) {
         + `<form id="wal-code-form"><div class="field"><label for="wal-code">${esc(t('walCode'))}</label>`
         + `<input id="wal-code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" required /></div>`
         + `<div class="detail-actions"><button type="submit" class="btn primary">${esc(t('walConfirm'))}</button>`
-        + `<button type="button" class="btn" id="wal-cancel-request">${esc(t('walCancelRequest'))}</button></div></form>`;
+        + `<button type="button" class="btn ghost" id="wal-cancel-request">${esc(t('walCancelRequest'))}</button></div></form>`;
     }
     if (!st.wallets.length) {
       inner += `<div class="empty">${esc(t('walEmpty'))}</div>`;
@@ -7613,13 +7632,13 @@ function renderSettingsWithdraw(body) {
       inner += st.wallets.map((w) => `<div class="menurow wal-row" style="cursor:default;">`
         + `<span class="grow"><span class="t mono wal-addr">${esc(w.address_display)}</span>`
         + `<span class="d">${w.is_main ? esc(t('walMain')) : ''}</span></span>`
-        + (w.is_main || frozen ? '' : `<button type="button" class="btn compact" data-wal-main="${esc(w.id)}">${esc(t('walMakeMain'))}</button>`)
-        + (frozen ? '' : `<button type="button" class="btn compact danger" data-wal-remove="${esc(w.id)}">${esc(t('walRemove'))}</button>`)
+        + (w.is_main || frozen ? '' : iconBtnHtml(`data-wal-main="${esc(w.id)}"`, ICONS.star, t('walMakeMain')))
+        + (frozen ? '' : iconBtnHtml(`data-wal-remove="${esc(w.id)}"`, ICONS.trash, t('walRemove'), 'danger'))
         + `</div>`).join('');
     }
     if (!frozen && !pending && st.wallets.length < (st.max_wallets || 3)) {
       if (!S.walletAddOpen) {
-        inner += `<div class="detail-actions"><button type="button" class="btn primary" id="wal-add-open">${esc(t('walAdd'))}</button></div>`;
+        addBtn = iconBtnHtml('id="wal-add-open"', ICONS.plus, t('walAdd'), 'primary');
       } else {
         inner += `<form id="wal-add-form" novalidate><div class="field">`
           + `<label for="wal-address">${esc(t('walAddress'))}</label>`
@@ -7627,13 +7646,13 @@ function renderSettingsWithdraw(body) {
           + `<span class="hint">${esc(t('walAddHint'))}</span></div>`
           + `<div class="notice err" id="wal-add-err" hidden></div>`
           + `<div class="detail-actions"><button type="submit" class="btn primary">${esc(t('walSendCode'))}</button>`
-          + `<button type="button" class="btn" id="wal-add-cancel">${esc(t('cancel'))}</button></div></form>`;
+          + `<button type="button" class="btn ghost" id="wal-add-cancel">${esc(t('cancel'))}</button></div></form>`;
       }
     }
   }
   body.innerHTML = settingsBackButton()
     + `<div class="page-head"><h2>${esc(t('setWithdraw'))}</h2></div>`
-    + `<div class="subcard"><p>${esc(t('walDesc'))}</p>${inner}</div>`;
+    + `<div class="subcard"><div class="wal-head"><span class="wal-head-title">${esc(t('walTitle'))}</span>${addBtn}</div>${inner}</div>`;
   bindSettingsBack();
   if (!st && !S.walletLoading) loadWalletState();
   const retry = $('#wal-retry');
@@ -7766,7 +7785,7 @@ function renderSettings() {
     ['withdraw', t('setWithdraw')],
     ['security', t('securityTitle')],
   ];
-  body.innerHTML = `<button class="btn backbtn" id="set-back-profile" type="button">${esc(t('backProfile'))}</button>`
+  body.innerHTML = iconBtnHtml('id="set-back-profile"', ICONS.chevL, t('backProfile'), 'backbtn')
     + `<div class="page-head"><h2>${esc(t('settings'))}</h2></div>`
     // R41: daftar polos gaya Panduan (.prow: judul kiri + chevron kanan,
     // dipisah garis tipis), tanpa kartu .subcard, tanpa subjudul.
@@ -7779,7 +7798,7 @@ function renderSettings() {
   });
 }
 function settingsBackButton() {
-  return `<button class="btn backbtn" id="set-sub-back" type="button">${esc(t('backShort'))}</button>`;
+  return iconBtnHtml('id="set-sub-back"', ICONS.chevL, t('backShort'), 'backbtn');
 }
 function bindSettingsBack() {
   const b = $('#set-sub-back');
@@ -7866,7 +7885,7 @@ function renderSettingsAcctNameEdit(body) {
   const locked = kycVerified || inCooldown;
   body.innerHTML = settingsBackButton()
     + `<div class="page-head"><h2>${esc(t('acctChangeName'))}</h2></div>`
-    + `<div class="subcard"><form id="acct-name-form" novalidate><div class="field"><label for="acct-name-input">${esc(t('profileName'))}</label><input id="acct-name-input" type="text" maxlength="80" value="${esc(cur)}"${locked ? ' disabled' : ''} />${inCooldown ? `<div class="hint">${esc(t('nameCooldown', { date: fmtDateShort(nextChange.toISOString()) }))}</div>` : ''}</div><div class="form-err" id="acct-name-err" role="alert"></div><div class="detail-actions">${kycVerified ? '' : `<button class="btn primary" type="submit" id="acct-name-save" disabled>${esc(t('save'))}</button>`}<button class="btn" type="button" id="acct-name-cancel">${esc(t('cancel'))}</button></div></form></div>`;
+    + `<div class="subcard"><form id="acct-name-form" novalidate><div class="field"><label for="acct-name-input">${esc(t('profileName'))}</label><input id="acct-name-input" type="text" maxlength="80" value="${esc(cur)}"${locked ? ' disabled' : ''} />${inCooldown ? `<div class="hint">${esc(t('nameCooldown', { date: fmtDateShort(nextChange.toISOString()) }))}</div>` : ''}</div><div class="form-err" id="acct-name-err" role="alert"></div><div class="detail-actions">${kycVerified ? '' : `<button class="btn primary" type="submit" id="acct-name-save" disabled>${esc(t('save'))}</button>`}<button class="btn ghost" type="button" id="acct-name-cancel">${esc(t('cancel'))}</button></div></form></div>`;
   bindSettingsBack();
   const input = $('#acct-name-input');
   const saveBtn = $('#acct-name-save');
@@ -7909,7 +7928,7 @@ function renderSettingsAcctUsernameEdit(body, kind) {
   const inCooldown = !!nextChange && nextChange > new Date();
   body.innerHTML = settingsBackButton()
     + `<div class="page-head"><h2>${esc(t(acctTitleKey(kind)))}</h2></div>`
-    + `<div class="subcard"><form class="wal-panel" data-username-form="${kind}" novalidate><div class="field"><label for="acct-uname-input">${esc(label)}</label><input id="acct-uname-input" data-username-input="${kind}" maxlength="30" autocomplete="off" autocapitalize="none" spellcheck="false" value="${esc(cur)}"><div class="hint">${esc(t('usernameHint'))}</div>${inCooldown ? `<div class="hint">${esc(t('usernameCheckCooldown', { date: fmtDateShort(nextChange.toISOString()) }))}</div>` : ''}<div class="hint" data-username-status="${kind}"></div></div><div id="acct-uname-suggest" style="display:flex;gap:8px;flex-wrap:wrap;"></div><div class="form-err" data-username-err="${kind}" role="alert"></div><div class="detail-actions"><button type="submit" class="btn primary" data-username-submit="${kind}" disabled>${esc(t('save'))}</button><button type="button" class="btn" id="acct-uname-cancel">${esc(t('cancel'))}</button></div></form></div>`;
+    + `<div class="subcard"><form class="wal-panel" data-username-form="${kind}" novalidate><div class="field"><label for="acct-uname-input">${esc(label)}</label><input id="acct-uname-input" data-username-input="${kind}" maxlength="30" autocomplete="off" autocapitalize="none" spellcheck="false" value="${esc(cur)}"><div class="hint">${esc(t('usernameHint'))}</div>${inCooldown ? `<div class="hint">${esc(t('usernameCheckCooldown', { date: fmtDateShort(nextChange.toISOString()) }))}</div>` : ''}<div class="hint" data-username-status="${kind}"></div></div><div id="acct-uname-suggest" style="display:flex;gap:8px;flex-wrap:wrap;"></div><div class="form-err" data-username-err="${kind}" role="alert"></div><div class="detail-actions"><button type="submit" class="btn primary" data-username-submit="${kind}" disabled>${esc(t('save'))}</button><button type="button" class="btn ghost" id="acct-uname-cancel">${esc(t('cancel'))}</button></div></form></div>`;
   bindSettingsBack();
   bindAcctUsernameEdit(body, kind, inCooldown);
 }
@@ -8044,7 +8063,7 @@ function renderSettingsPwForm(body) {
         </div>
         <div class="hint" id="pw-match-hint"></div>
         <div class="notice err" id="pw-err" hidden></div>
-        <div class="detail-actions"><button class="btn primary" type="submit" id="pw-submit">${esc(t('secContinueVerify'))}</button><button class="btn" type="button" id="pw-cancel">${esc(t('cancel'))}</button></div>
+        <div class="detail-actions"><button class="btn primary" type="submit" id="pw-submit">${esc(t('secContinueVerify'))}</button><button class="btn ghost" type="button" id="pw-cancel">${esc(t('cancel'))}</button></div>
       </form></div>`;
   bindSettingsBack();
   const pwNew = $('#pw-new');
@@ -8086,7 +8105,7 @@ function renderSettingsPwVerify(body) {
     + `<div class="subcard">
       <div class="field"><label for="pw-code">${esc(t('secVerifyCode'))}</label><input id="pw-code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" /><span class="hint">${esc(t('secOtpSoon'))}</span></div>
       <div class="notice err" id="pw2-err" hidden></div>
-      <div class="detail-actions"><button class="btn primary" type="button" id="pw2-verify">${esc(t('secVerifySavePw'))}</button><button class="btn" type="button" id="pw2-resend">${esc(t('secResendCode'))}</button><button class="btn" type="button" id="pw2-cancel">${esc(t('cancel'))}</button></div>
+      <div class="detail-actions"><button class="btn primary" type="button" id="pw2-verify">${esc(t('secVerifySavePw'))}</button><button class="btn" type="button" id="pw2-resend">${esc(t('secResendCode'))}</button><button class="btn ghost" type="button" id="pw2-cancel">${esc(t('cancel'))}</button></div>
     </div>`;
   bindSettingsBack();
   $('#pw2-verify').addEventListener('click', () => toast(t('secOtpSoon')));
@@ -8104,7 +8123,7 @@ function renderSettingsEmailForm(body) {
         </div>
         <p class="lead-sm" style="margin-top:0">${esc(t('secEmailHint'))}</p>
         <div class="notice err" id="em-err" hidden></div>
-        <div class="detail-actions"><button class="btn primary" type="submit" id="em-send">${esc(t('secSendCode'))}</button><button class="btn" type="button" id="em-cancel">${esc(t('cancel'))}</button></div>
+        <div class="detail-actions"><button class="btn primary" type="submit" id="em-send">${esc(t('secSendCode'))}</button><button class="btn ghost" type="button" id="em-cancel">${esc(t('cancel'))}</button></div>
       </form></div>`;
   bindSettingsBack();
   $('#em-cancel').addEventListener('click', () => { S.secPage = null; renderSettings(); });
@@ -8143,7 +8162,7 @@ function renderSettingsEmailVerify(body) {
     + `<div class="subcard">
       <p class="lead-sm">${esc(t('secCodeSoonTo', { email: S.secFlow.email || '' }))}</p>
       <div class="field"><label for="em-code">${esc(t('secVerifyCode'))}</label><input id="em-code" type="text" inputmode="numeric" autocomplete="one-time-code" maxlength="6" /><span class="hint">${esc(t('secOtpSoon'))}</span></div>
-      <div class="detail-actions"><button class="btn primary" type="button" id="em-verify">${esc(t('secVerifySave'))}</button><button class="btn" type="button" id="em-resend">${esc(t('secResendCode'))}</button><button class="btn" type="button" id="em-cancel2">${esc(t('cancel'))}</button></div>
+      <div class="detail-actions"><button class="btn primary" type="button" id="em-verify">${esc(t('secVerifySave'))}</button><button class="btn" type="button" id="em-resend">${esc(t('secResendCode'))}</button><button class="btn ghost" type="button" id="em-cancel2">${esc(t('cancel'))}</button></div>
     </div>`;
   bindSettingsBack();
   $('#em-verify').addEventListener('click', () => toast(t('secOtpSoon')));
@@ -8156,9 +8175,9 @@ function renderSettingsAppearance(body) {
     + `<div class="page-head"><h2>${esc(t('theme'))}</h2></div>`
     + `<div class="subcard"><p>${esc(t('setAppearanceSub'))}</p>
       <div class="seg" role="group">
-        <button type="button" data-theme-opt="auto" aria-pressed="${pref === 'auto'}">${esc(t('themeAuto'))}</button>
-        <button type="button" data-theme-opt="light" aria-pressed="${pref === 'light'}">${esc(t('themeLight'))}</button>
-        <button type="button" data-theme-opt="dark" aria-pressed="${pref === 'dark'}">${esc(t('themeDark'))}</button>
+        <button type="button" data-theme-opt="auto" aria-pressed="${pref === 'auto'}" aria-label="${esc(t('themeAuto'))}" title="${esc(t('themeAuto'))}">${ICONS.autoTheme}</button>
+        <button type="button" data-theme-opt="light" aria-pressed="${pref === 'light'}" aria-label="${esc(t('themeLight'))}" title="${esc(t('themeLight'))}">${ICONS.sun}</button>
+        <button type="button" data-theme-opt="dark" aria-pressed="${pref === 'dark'}" aria-label="${esc(t('themeDark'))}" title="${esc(t('themeDark'))}">${ICONS.moon}</button>
       </div></div>`;
   bindSettingsBack();
   $$('[data-theme-opt]', body).forEach((b) => {
@@ -8302,8 +8321,12 @@ function renderHelpGuide() {
 // terjadi lewat renderGuide() (klik baris / tombol kembali detail), jadi
 // sinkronisasi hanya di renderHelpGuide() tidak cukup.
 function syncHelpGuideBack() {
-  const hgBack = $('#btn-helpguide-back span');
-  if (hgBack) hgBack.textContent = (S.helpGuideTab === 'guide' && S.guideSub) ? t('backGuide') : t('backProfile');
+  // R119: tombol kembali ikon saja, tujuan persisnya di tooltip.
+  const hgBack = $('#btn-helpguide-back');
+  if (!hgBack) return;
+  const label = (S.helpGuideTab === 'guide' && S.guideSub) ? t('backGuide') : t('backProfile');
+  hgBack.setAttribute('aria-label', label);
+  hgBack.setAttribute('title', label);
 }
 
 function renderHelp() {
@@ -8494,7 +8517,7 @@ async function renderVerifyView() {
   const code = new URLSearchParams(window.location.search).get('code') || '';
   const head = `<div class="logo" style="text-align:center; margin-bottom: 4px;">OLE <em>Signals</em></div>`
     + `<h1 style="text-align:center;">${esc(t('verifyTitle'))}</h1>`;
-  const openBtn = `<div class="row" style="justify-content:center; margin-top:16px;"><button class="btn primary" type="button" id="verify-home" style="width:auto; min-width:200px;">${esc(t('verifyOpenApp'))}</button></div>`;
+  const openBtn = `<div style="margin-top:16px;"><button class="btn primary" type="button" id="verify-home">${esc(t('verifyOpenApp'))}</button></div>`;
   const bindHome = () => {
     const b = $('#verify-home');
     if (b) b.addEventListener('click', () => { window.location.href = '/'; });
