@@ -1185,6 +1185,16 @@ html[data-theme="dark"] .score-hrow b { color: #38BDF8; }
 .wal-actions .btn:disabled { background: var(--hero-btn-bg-dis); color: var(--hero-btn-ink-dis); border-color: var(--hero-btn-border); }
 .linkbtn { appearance: none; background: none; border: 0; padding: 0; color: var(--teal); font-weight: 700; font-size: inherit; cursor: pointer; text-decoration: underline; }
 .kyc-note { color: var(--gold); font-weight: 600; }
+/* R132: info wallet di dalam kartu saldo, baris label-nilai rapat. */
+.wal-info { margin-top: 14px; border-top: 1px solid var(--line); padding-top: 2px; }
+.wal-info-row { display: flex; justify-content: space-between; align-items: center; gap: 14px; padding: 8px 0; border-bottom: 1px solid var(--line); }
+.wal-info-row:last-child { border-bottom: 0; }
+.wal-info-label { flex: none; font-size: 13px; color: var(--muted); }
+.wal-info-value { font-size: 13.5px; font-weight: 600; text-align: right; min-width: 0; }
+.wal-addr-value { display: inline-flex; align-items: center; gap: 8px; white-space: nowrap; }
+.wal-copy-btn { width: 32px; height: 32px; }
+.wal-copy-btn svg { width: 15px; height: 15px; }
+.wal-status-value { font-weight: 500; color: var(--muted); }
 .wal-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 12px; }
 .section { font-size: 15.5px; font-weight: 800; margin: 18px 0 10px; }
 .setrow { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--line); }
