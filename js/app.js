@@ -8619,14 +8619,9 @@ function renderWallet() {
       + `<div class="detail-actions"><button type="button" class="btn" id="dompet-retry">${esc(t('walRetry'))}</button></div>`;
   } else listHtml = dompetRowsHtml(tab, range, S.walletCustom);
   const mainWallet = st && st.main_wallet_address_display;
-  body.innerHTML = `<div class="cols cols-wallet"><div class="card">`
-    + `<div class="subtabs" role="tablist" aria-label="${esc(t('walletTitle'))}">`
-    + `<button type="button" class="subtab" role="tab" data-waltab="tx" aria-selected="${tab === 'tx'}">${esc(t('walletHistTx'))}</button>`
-    + `<button type="button" class="subtab" role="tab" data-waltab="subs" aria-selected="${tab === 'subs'}">${esc(t('walletHistSubs'))}</button></div>`
-    + `<h3 class="section">${esc(tab === 'tx' ? t('walletHistTx') : t('walletHistSubs'))}</h3>`
-    + `<div class="row" style="margin-bottom:12px;"><button type="button" class="chip" data-waltx="all" aria-pressed="${range === 'ALL'}">${esc(t('rangeAll'))}</button>${dateFilterBarHtml('wallet')}</div>`
-    + listHtml
-    + `</div><div>`
+  // R131: saldo dompet kolom kiri, riwayat kanan; urutan DOM ini juga
+  // membuat saldo tampil duluan di atas saat kolom menumpuk di HP.
+  body.innerHTML = `<div class="cols cols-wallet"><div>`
     + `<div class="wal-hero"><span class="demo-badge">${esc(t('walletHeroBadge'))}</span>`
     + `<div class="wal-bal-label">${esc(t('walletBalLabel'))}</div><div class="wal-bal-value mono">${esc(fmtUsdtAmount(st ? st.balance_usdt : 0))}</div>`
     + `<div class="wal-actions"><button type="button" class="btn" disabled>${esc(t('walletWithdraw'))}</button></div></div>`
@@ -8636,6 +8631,13 @@ function renderWallet() {
     + `<p class="lead-sm">${esc(t('walletSoon'))}</p>`
     + `<p class="lead-sm">${esc(t('walletLead'))}</p>`
     + (kycVerified ? '' : `<p class="lead-sm kyc-note">${esc(t('walletKycLock'))}</p>`)
+    + `</div><div class="card">`
+    + `<div class="subtabs" role="tablist" aria-label="${esc(t('walletTitle'))}">`
+    + `<button type="button" class="subtab" role="tab" data-waltab="tx" aria-selected="${tab === 'tx'}">${esc(t('walletHistTx'))}</button>`
+    + `<button type="button" class="subtab" role="tab" data-waltab="subs" aria-selected="${tab === 'subs'}">${esc(t('walletHistSubs'))}</button></div>`
+    + `<h3 class="section">${esc(tab === 'tx' ? t('walletHistTx') : t('walletHistSubs'))}</h3>`
+    + `<div class="row" style="margin-bottom:12px;"><button type="button" class="chip" data-waltx="all" aria-pressed="${range === 'ALL'}">${esc(t('rangeAll'))}</button>${dateFilterBarHtml('wallet')}</div>`
+    + listHtml
     + `</div></div>`;
   const addAcc = $('#wallet-add-acc');
   if (addAcc) addAcc.addEventListener('click', () => openWithdrawSettings());
