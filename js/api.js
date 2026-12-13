@@ -846,3 +846,42 @@ export async function cancelUnfreezeWallet() {
   if (error) throw error;
   return data;
 }
+
+// R128: tiket pembayaran + dompet. Jawaban RPC {ok, code, message, ...}.
+export async function getPaymentState(traderId) {
+  const { data, error } = await supabase.rpc('get_payment_state', {
+    p_trader_id: traderId,
+  });
+  if (error) throw error;
+  return data;
+}
+
+export async function createPaymentTicket(traderId, useDompet) {
+  const { data, error } = await supabase.rpc('create_payment_ticket', {
+    p_trader_id: traderId, p_use_dompet: !!useDompet,
+  });
+  if (error) throw error;
+  return data;
+}
+
+export async function paySubscriptionFromDompet(traderId) {
+  const { data, error } = await supabase.rpc('pay_subscription_from_dompet', {
+    p_trader_id: traderId,
+  });
+  if (error) throw error;
+  return data;
+}
+
+export async function cancelPaymentTicket(ticketId) {
+  const { data, error } = await supabase.rpc('cancel_payment_ticket', {
+    p_ticket_id: ticketId,
+  });
+  if (error) throw error;
+  return data;
+}
+
+export async function getMyDompet() {
+  const { data, error } = await supabase.rpc('get_my_dompet');
+  if (error) throw error;
+  return data;
+}

@@ -122,6 +122,10 @@ const S = {
   walletLoading: false,
   walletError: false,
   walletAddOpen: false,
+  pay: null, // R128: dialog bayar {traderId, loading, error, state, useDompet, busy, expired}
+  dompet: null, // R128: keadaan dompet dari get_my_dompet
+  dompetLoading: false,
+  dompetError: false,
   followFilter: 'ALL',
   copyFilter: 'ACTIVE', // R116: chip subtab Salinan - 'ACTIVE' | 'HISTORY'
   followerTab: 'signals', // R114: sub-menu Follower - 'signals' | 'copies' | 'auto' (R104c) | 'binance'
@@ -683,9 +687,20 @@ function bindFollowSubscribe(root) {
     });
   });
   $$('[data-subscribe]', root).forEach((b) => {
-    b.addEventListener('click', (e) => {
+    b.addEventListener('click', async (e) => {
       e.stopPropagation();
-      toast(t('subscribeSoon'));
+      const traderId = b.dataset.subscribe;
+      // R128: langganan berbayar membuka dialog tiket/dompet.
+      // Gratis/di bawah L5 tetap jujur menyusul seperti sebelumnya,
+      // kecuali harga terpasang tapi level turun: dialog yang
+      // menjelaskan penjualan berbayar ditutup.
+      if (!(subPriceOfTrader(traderId) > 0)) { toast(t('subscribeSoon')); return; }
+      if (!S.user) { toast(t('subscribeSoon')); return; }
+      if (!S.profile?.username) {
+        const ok = await ensureFollowerUsername();
+        if (!ok) return;
+      }
+      openPayDialog(traderId);
     });
   });
 }
@@ -7766,6 +7781,247 @@ async function openWalletNotMeFromHash() {
   return true;
 }
 
+
+// ------------------------------------------------- R128 Tiket + dompet --
+// Dialog bayar langganan berbayar: tiket jumlah unik USDT BEP20 atau
+// bayar penuh dari dompet. Keadaan dari get_payment_state, satu sumber
+// server. Alamat platform belum diatur tampil jujur, tiket tidak bisa
+// dibuat. QR lokal js/qrcode.js yang sudah ada, tanpa layanan luar.
+function fmtUsdtAmount(n) {
+  const v = Number(n) || 0;
+  const s = v.toFixed(6).replace(/\.?0+$/, '');
+  return ds(s === '-0' ? '0' : s) + ' USDT';
+}
+function payQrSvg(ticket) {
+  try {
+    const qlib = window.qrcode;
+    if (!qlib) return '';
+    const micro = BigInt(Math.round(Number(ticket.amount_due_usdt) * 1000000));
+    const wei = (micro * (10n ** 12n)).toString();
+    const payload = 'ethereum:0x55d398326f99059fF775485246999027B3197955@56'
+      + '/transfer?address=' + ticket.platform_address + '&uint256=' + wei;
+    const qr = qlib(0, 'M');
+    qr.addData(payload);
+    qr.make();
+    const n = qr.getModuleCount();
+    let path = '';
+    for (let r = 0; r < n; r++) {
+      let c = 0;
+      while (c < n) {
+        if (!qr.isDark(r, c)) { c++; continue; }
+        let w = 1;
+        while (c + w < n && qr.isDark(r, c + w)) w++;
+        path += `M${c + 4} ${r + 4}h${w}v1h-${w}z`;
+        c += w;
+      }
+    }
+    return `<svg class="pay-qr" viewBox="0 0 ${n + 8} ${n + 8}" role="img" aria-label="QR"><rect width="${n + 8}" height="${n + 8}" fill="#fff"/><path d="${path}" fill="#0A1128"/></svg>`;
+  } catch (e) { return ''; }
+}
+function openPayDialog(traderId) {
+  S.pay = {
+    traderId, loading: true, error: false, state: null,
+    useDompet: false, busy: false, expired: false, successEndsAt: null,
+  };
+  openOverlay(`<div class="overlay-head"><h2>${esc(t('payTitle'))}</h2><span class="spacer"></span>${iconBtnHtml('id="ov-close2"', ICONS.x, t('close'))}</div><div id="pay-body"></div>`);
+  $('#ov-close2').onclick = closeOverlay;
+  paintPayDialog();
+  loadPayState();
+}
+async function loadPayState() {
+  const pay = S.pay;
+  if (!pay) return;
+  try {
+    const st = await api.getPaymentState(pay.traderId);
+    if (S.pay !== pay) return;
+    if (!st || !st.ok) throw new Error('pay-state');
+    const hadTicket = !!(pay.state && pay.state.ticket);
+    pay.state = st;
+    pay.loading = false;
+    pay.error = false;
+    if (!pay.touchedToggle) pay.useDompet = Number(st.dompet_balance_usdt) > 0;
+    if (hadTicket && !st.ticket && st.subscription_ends_at
+        && !pay.expired && !pay.cancelled) {
+      pay.successEndsAt = st.subscription_ends_at;
+      try { S.mySubs = await api.listMySubscriptions(S.user.id); } catch (e) { /* abaikan */ }
+    }
+  } catch (e) {
+    if (S.pay !== pay) return;
+    pay.loading = false;
+    pay.error = true;
+  }
+  paintPayDialog();
+}
+function payRowHtml(label, valueHtml) {
+  return `<div class="setrow"><span class="grow"><span class="d">${esc(label)}</span><span class="t mono pay-break">${valueHtml}</span></span></div>`;
+}
+function paintPayDialog() {
+  const pay = S.pay;
+  const body = $('#pay-body');
+  if (!pay || !body) return;
+  const tr = S.traders.find((x) => x.profile_id === pay.traderId);
+  const name = traderHandle(tr || { profile_id: pay.traderId });
+  if (pay.loading && !pay.state) {
+    body.innerHTML = `<div class="empty">${esc(t('payLoading'))}</div>`;
+    return;
+  }
+  if (pay.error && !pay.state) {
+    body.innerHTML = `<div class="empty">${esc(t('payLoadError'))}</div>`
+      + `<div class="detail-actions"><button type="button" class="btn ghost" id="pay-close">${esc(t('close'))}</button>`
+      + `<button type="button" class="btn primary" id="pay-retry">${esc(t('walRetry'))}</button></div>`;
+    $('#pay-close').onclick = closeOverlay;
+    $('#pay-retry').onclick = () => { pay.loading = true; pay.error = false; paintPayDialog(); loadPayState(); };
+    return;
+  }
+  const st = pay.state;
+  const price = Number(st.price_usd ?? subPriceOfTrader(pay.traderId)) || 0;
+  let html = `<p class="lead-sm"><strong>${esc(t('paySummary', { name, price: fmtUsdtAmount(price) }))}</strong></p>`;
+  if (pay.successEndsAt) {
+    html += `<div class="notice">${esc(t('paySuccess', { time: fmtDate(pay.successEndsAt) }))}</div>`
+      + `<div class="detail-actions"><button type="button" class="btn primary" id="pay-close">${esc(t('close'))}</button></div>`;
+    body.innerHTML = html;
+    $('#pay-close').onclick = closeOverlay;
+    return;
+  }
+  if (!st.eligible) {
+    const noWallet = st.eligibility_code === 'no_main_wallet';
+    html += `<div class="notice err">${esc(noWallet ? t('payNoWallet') : (st.eligibility_message || t('errNetwork')))}</div>`
+      + `<div class="detail-actions"><button type="button" class="btn ghost" id="pay-close">${esc(t('close'))}</button>`
+      + (noWallet ? `<button type="button" class="btn primary" id="pay-go-withdraw">${esc(t('payGoWithdraw'))}</button>` : '')
+      + `</div>`;
+    body.innerHTML = html;
+    $('#pay-close').onclick = closeOverlay;
+    const go = $('#pay-go-withdraw');
+    if (go) go.onclick = () => { closeOverlay(); openWithdrawSettings(); };
+    return;
+  }
+  if (st.subscription_ends_at) {
+    html += `<p class="lead-sm">${esc(t('payActiveUntil', { time: fmtDate(st.subscription_ends_at) }))}</p>`;
+  }
+  const ticket = st.ticket;
+  if (ticket) {
+    html += `<div class="pay-ticket">${payQrSvg(ticket)}<div class="pay-ticket-rows">`
+      + payRowHtml(t('payTicketId'), esc(ticket.ticket_code))
+      + payRowHtml(t('payAmountDue'), esc(fmtUsdtAmount(ticket.amount_due_usdt)))
+      + (Number(ticket.dompet_applied_usdt) > 0
+        ? payRowHtml(t('payDompetApplied'), esc(fmtUsdtAmount(ticket.dompet_applied_usdt))) : '')
+      + payRowHtml(t('payNetwork'), esc(ticket.network))
+      + payRowHtml(t('payPlatformAddress'), esc(ticket.platform_address))
+      + payRowHtml(t('paySender'), esc(shortAddress(ticket.sender_address)))
+      + `</div></div>`
+      + `<div class="notice">${esc(t('payWarnExact'))}</div>`
+      + `<p class="lead-sm" id="pay-countdown"></p>`
+      + `<p class="lead-sm">${esc(t('payWaiting'))}</p>`
+      + `<div class="detail-actions"><button type="button" class="btn ghost" id="pay-cancel-ticket">${esc(t('payCancelTicket'))}</button>`
+      + `<button type="button" class="btn" id="pay-copy-address">${esc(t('payCopyAddress'))}</button>`
+      + `<button type="button" class="btn" id="pay-copy-amount">${esc(t('payCopyAmount'))}</button></div>`;
+    body.innerHTML = html;
+    const copyText = async (txt) => {
+      try { await navigator.clipboard.writeText(txt); toast(t('payCopied')); }
+      catch (e) { toast(txt); }
+    };
+    $('#pay-copy-address').onclick = () => copyText(ticket.platform_address);
+    $('#pay-copy-amount').onclick = () => copyText(String(ticket.amount_due_usdt));
+    $('#pay-cancel-ticket').onclick = async () => {
+      if (pay.busy) return;
+      pay.busy = true;
+      pay.cancelled = true;
+      const res = await api.cancelPaymentTicket(ticket.id).catch(() => null);
+      pay.busy = false;
+      if (res && res.ok) { pay.expired = false; await loadPayState(); }
+      else toast((res && res.message) || t('errNetwork'), true);
+    };
+    startPayCountdown(ticket);
+    return;
+  }
+  const balance = Number(st.dompet_balance_usdt) || 0;
+  const applied = pay.useDompet ? Math.floor(balance * 100) / 100 : 0;
+  const covers = pay.useDompet && balance >= price;
+  if (pay.expired) html += `<div class="notice err">${esc(t('payExpired'))}</div>`;
+  html += `<div class="setrow"><span class="grow"><span class="t">${esc(t('payUseDompet'))}</span>`
+    + `<span class="d">${esc(t('payDompetBalance', { amount: fmtUsdtAmount(balance) }))}</span></span>`
+    + `<input type="checkbox" id="pay-use-dompet" ${pay.useDompet ? 'checked' : ''} ${balance > 0 ? '' : 'disabled'} aria-label="${esc(t('payUseDompet'))}"></div>`;
+  if (covers) html += `<p class="lead-sm">${esc(t('payDompetCovers'))}</p>`;
+  else if (pay.useDompet && applied > 0) {
+    html += `<p class="lead-sm">${esc(t('payDompetShort', { applied: fmtUsdtAmount(applied) }))}</p>`;
+  }
+  if (st.main_wallet_address_display) {
+    html += payRowHtml(t('payMainWallet'), esc(shortAddress(st.main_wallet_address_display)));
+  }
+  if (!st.platform_configured && !covers) {
+    html += `<div class="notice err">${esc(t('payNotOpen'))}</div>`;
+  }
+  const primary = covers
+    ? `<button type="button" class="btn primary" id="pay-from-dompet" ${pay.busy ? 'disabled' : ''}>${esc(t('payFromDompet'))}</button>`
+    : `<button type="button" class="btn primary" id="pay-create" ${pay.busy || !st.platform_configured ? 'disabled' : ''}>${esc(pay.expired ? t('payNewTicket') : t('payCreateTicket'))}</button>`;
+  html += `<div class="detail-actions"><button type="button" class="btn ghost" id="pay-close">${esc(t('close'))}</button>${primary}</div>`;
+  body.innerHTML = html;
+  $('#pay-close').onclick = closeOverlay;
+  const toggle = $('#pay-use-dompet');
+  if (toggle) toggle.onchange = () => {
+    pay.useDompet = toggle.checked;
+    pay.touchedToggle = true;
+    paintPayDialog();
+  };
+  const create = $('#pay-create');
+  if (create) create.onclick = async () => {
+    if (pay.busy) return;
+    pay.busy = true;
+    pay.cancelled = false;
+    paintPayDialog();
+    const res = await api.createPaymentTicket(pay.traderId, pay.useDompet).catch(() => null);
+    pay.busy = false;
+    if (res && res.ok) { pay.expired = false; await loadPayState(); }
+    else if (res && res.code === 'dompet_covers') { pay.useDompet = true; paintPayDialog(); }
+    else { toast((res && res.message) || t('errNetwork'), true); paintPayDialog(); }
+  };
+  const fromDompet = $('#pay-from-dompet');
+  if (fromDompet) fromDompet.onclick = async () => {
+    if (pay.busy) return;
+    pay.busy = true;
+    paintPayDialog();
+    const res = await api.paySubscriptionFromDompet(pay.traderId).catch(() => null);
+    pay.busy = false;
+    if (res && res.ok) {
+      pay.successEndsAt = res.ends_at;
+      try { S.mySubs = await api.listMySubscriptions(S.user.id); } catch (e) { /* abaikan */ }
+      paintPayDialog();
+    } else {
+      toast((res && res.message) || t('errNetwork'), true);
+      paintPayDialog();
+    }
+  };
+}
+let payTimer = null;
+function startPayCountdown(ticket) {
+  if (payTimer) clearInterval(payTimer);
+  let polls = 0;
+  const tick = () => {
+    const el = $('#pay-countdown');
+    if (!el || !S.pay || !S.pay.state || !S.pay.state.ticket
+        || S.pay.state.ticket.id !== ticket.id) {
+      clearInterval(payTimer);
+      payTimer = null;
+      return;
+    }
+    const ms = new Date(ticket.expires_at).getTime() - Date.now();
+    if (ms <= 0) {
+      clearInterval(payTimer);
+      payTimer = null;
+      S.pay.expired = true;
+      loadPayState();
+      return;
+    }
+    const mm = String(Math.floor(ms / 60000)).padStart(2, '0');
+    const ss = String(Math.floor((ms % 60000) / 1000)).padStart(2, '0');
+    el.textContent = t('payExpiresIn', { time: `${mm}:${ss}` });
+    polls++;
+    if (polls % 15 === 0) loadPayState();
+  };
+  tick();
+  payTimer = setInterval(tick, 1000);
+}
+
 // ----------------------------------------------------------- Pengaturan ---
 // Sub-halaman Pengaturan: Akun, Akun Penarikan, Kata sandi dan keamanan.
 // R41: Tampilan / Notifikasi / Bahasa PINDAH ke menu Profil (S.profileSub);
@@ -8243,48 +8499,127 @@ function renderSettingsLanguage(body) {
   });
 }
 // ------------------------------------------------------------- Dompet ---
-// Struktur mengikuti prototipe: hero saldo, strip akun penarikan, lead,
-// teks kunci KYC, tab riwayat penarikan/langganan. Semua aksi pembayaran
-// NONAKTIF (fase pembayaran terakhir) — saldo nyata akun = Rp0 karena
-// belum ada penghasilan langganan di database; riwayat selalu kosong.
+// R128: saldo dompet USDT asli dari get_my_dompet, riwayat mutasi +
+// tiket, riwayat langganan. Tempat dan menu sama seperti sebelumnya.
+// Tarik dana tetap nonaktif jujur menyusul ronde penarikan.
+async function loadDompetState() {
+  S.dompetLoading = true;
+  S.dompetError = false;
+  try {
+    const [st, subs] = await Promise.all([
+      api.getMyDompet(),
+      api.listMySubscriptions(S.user.id).catch(() => S.mySubs),
+    ]);
+    if (!st || !st.ok) throw new Error('dompet-state');
+    S.dompet = st;
+    S.mySubs = subs;
+  } catch (e) {
+    S.dompetError = true;
+  }
+  S.dompetLoading = false;
+  if (S.view === 'wallet') renderWallet();
+}
+function dompetKindLabel(kind) {
+  const keys = {
+    subscription_payment: 'dompetKindPayment',
+    late_payment_credit: 'dompetKindLate',
+    wrong_amount_credit: 'dompetKindWrong',
+    prorata_refund: 'dompetKindProrata',
+    withdrawal: 'dompetKindWithdrawal',
+  };
+  return t(keys[kind] || 'dompetKindPayment');
+}
+function ticketStatusLabel(status) {
+  const keys = {
+    pending: 'ticketStatusPending', paid: 'ticketStatusPaid',
+    expired: 'ticketStatusExpired', cancelled: 'ticketStatusCancelled',
+  };
+  return t(keys[status] || 'ticketStatusPending');
+}
+function dompetRowsHtml(tab, range, custom) {
+  const st = S.dompet;
+  if (!st) return '';
+  if (tab === 'subs') {
+    const rows = (S.mySubs || [])
+      .filter((x) => withinHistRange(x.created_at || x.started_at, range, custom));
+    if (!rows.length) return `<div class="empty"><strong>${esc(t('walletSubsEmpty'))}</strong></div>`;
+    return rows.map((x) => {
+      const emb = x.traders && !Array.isArray(x.traders) ? x.traders : null;
+      const name = emb && emb.username ? '@' + emb.username
+        : traderHandle(S.traders.find((tr) => tr.profile_id === x.trader_id) || {});
+      return `<div class="menurow" style="cursor:default;"><span class="grow">`
+        + `<span class="t">${esc(t('dompetSubRow', { name }))}</span>`
+        + `<span class="d">${esc(t('dompetSubUntil', { time: fmtDate(x.ends_at) }))}</span></span>`
+        + `<span class="mono">${esc(fmtUsdtAmount(x.price_usd))}</span></div>`;
+    }).join('');
+  }
+  const ledger = (st.ledger || []).map((l) => ({
+    at: l.created_at,
+    label: dompetKindLabel(l.kind)
+      + (l.trader_username ? ' @' + l.trader_username : ''),
+    sub: fmtDate(l.created_at),
+    amount: Number(l.amount_usdt) || 0,
+  }));
+  const tickets = (st.tickets || []).map((x) => ({
+    at: x.created_at,
+    label: t('dompetTicketRow', { code: x.ticket_code })
+      + (x.trader_username ? ' @' + x.trader_username : ''),
+    sub: ticketStatusLabel(x.status) + ' · ' + fmtDate(x.created_at),
+    amount: -(Number(x.amount_due_usdt) || 0),
+    ticket: true,
+  }));
+  const rows = [...ledger, ...tickets]
+    .filter((r) => withinHistRange(r.at, range, custom))
+    .sort((a, b) => new Date(b.at) - new Date(a.at));
+  if (!rows.length) return `<div class="empty"><strong>${esc(t('dompetEmptyTx'))}</strong></div>`;
+  return rows.map((r) => `<div class="menurow" style="cursor:default;"><span class="grow">`
+    + `<span class="t">${esc(r.label)}</span>`
+    + `<span class="d">${esc(r.sub)}</span></span>`
+    + `<span class="mono">${r.ticket ? '' : (r.amount > 0 ? '+' : '')}${esc(fmtUsdtAmount(r.amount))}</span></div>`).join('');
+}
 function renderWallet() {
   const body = $('#wallet-body');
   if (!body) return;
   const tab = S.walletTab === 'subs' ? 'subs' : 'tx';
   const range = S.walletRange;
   const kycVerified = (S.profile?.kyc_status) === 'verified';
-  // B3-12: prototipe — tab penarikan: histEmptyRange hanya untuk rentang
-  // kustom, preset lain histEmptyMonth; tab langganan: selama belum ada
-  // langganan sama sekali, pesannya "Belum ada langganan" apa pun filternya.
-  const emptyKey = tab === 'subs' ? 'walletSubsEmpty' : (range === 'CUSTOM' ? 'histEmptyRange' : 'histEmptyMonth');
-  // R101: susunan .cols Gemini - kiri Riwayat (panel), kanan Tarik Dana
-  // (wal-hero sebagai panel). Isi dan urutan data tidak berubah.
-  // R101-fix5: modifier cols-wallet - rail kanan 460px (bukan 380px),
-  // Riwayat kiri menyempit ~80px di 1366; di bawah 1180px tetap
-  // menumpuk satu kolom seperti .cols biasa.
+  const st = S.dompet;
+  let listHtml;
+  if (S.dompetLoading && !st) listHtml = `<div class="empty">${esc(t('dompetLoading'))}</div>`;
+  else if (S.dompetError && !st) {
+    listHtml = `<div class="empty">${esc(t('dompetLoadError'))}</div>`
+      + `<div class="detail-actions"><button type="button" class="btn" id="dompet-retry">${esc(t('walRetry'))}</button></div>`;
+  } else listHtml = dompetRowsHtml(tab, range, S.walletCustom);
+  const mainWallet = st && st.main_wallet_address_display;
   body.innerHTML = `<div class="cols cols-wallet"><div class="card">`
     + `<div class="subtabs" role="tablist" aria-label="${esc(t('walletTitle'))}">`
     + `<button type="button" class="subtab" role="tab" data-waltab="tx" aria-selected="${tab === 'tx'}">${esc(t('walletHistTx'))}</button>`
     + `<button type="button" class="subtab" role="tab" data-waltab="subs" aria-selected="${tab === 'subs'}">${esc(t('walletHistSubs'))}</button></div>`
     + `<h3 class="section">${esc(tab === 'tx' ? t('walletHistTx') : t('walletHistSubs'))}</h3>`
     + `<div class="row" style="margin-bottom:12px;"><button type="button" class="chip" data-waltx="all" aria-pressed="${range === 'ALL'}">${esc(t('rangeAll'))}</button>${dateFilterBarHtml('wallet')}</div>`
-    + `<div class="empty"><strong>${esc(t(emptyKey))}</strong></div>`
+    + listHtml
     + `</div><div>`
     + `<div class="wal-hero"><span class="demo-badge">${esc(t('walletHeroBadge'))}</span>`
-    + `<div class="wal-bal-label">${esc(t('walletBalLabel'))}</div><div class="wal-bal-value mono">${esc(fmtIdr(0))}</div>`
+    + `<div class="wal-bal-label">${esc(t('walletBalLabel'))}</div><div class="wal-bal-value mono">${esc(fmtUsdtAmount(st ? st.balance_usdt : 0))}</div>`
     + `<div class="wal-actions"><button type="button" class="btn" disabled>${esc(t('walletWithdraw'))}</button></div></div>`
-    + `<div class="risk-note"><span><b>${esc(t('walletNoAcc'))}</b> <button type="button" class="linkbtn" id="wallet-add-acc">${esc(t('walletAddAcc'))}</button> ${esc(t('walletNoAccSuffix'))}</span></div>`
+    + (mainWallet
+      ? `<p class="lead-sm">${esc(t('payMainWallet'))}: <span class="mono pay-break">${esc(mainWallet)}</span></p>`
+      : `<div class="risk-note"><span><b>${esc(t('walletNoAcc'))}</b> <button type="button" class="linkbtn" id="wallet-add-acc">${esc(t('walletAddAcc'))}</button> ${esc(t('walletNoAccSuffix'))}</span></div>`)
     + `<p class="lead-sm">${esc(t('walletSoon'))}</p>`
     + `<p class="lead-sm">${esc(t('walletLead'))}</p>`
     + (kycVerified ? '' : `<p class="lead-sm kyc-note">${esc(t('walletKycLock'))}</p>`)
     + `</div></div>`;
-  $('#wallet-add-acc').addEventListener('click', () => openWithdrawSettings());
+  const addAcc = $('#wallet-add-acc');
+  if (addAcc) addAcc.addEventListener('click', () => openWithdrawSettings());
+  const retry = $('#dompet-retry');
+  if (retry) retry.addEventListener('click', () => { loadDompetState(); renderWallet(); });
   const waltxAll = $('[data-waltx="all"]', body);
   if (waltxAll) waltxAll.addEventListener('click', () => { S.walletRange = 'ALL'; renderWallet(); });
   $$('[data-waltab]', body).forEach((b) => {
     b.addEventListener('click', () => { S.walletTab = b.dataset.waltab; renderWallet(); });
   });
   bindDateFilter(body, 'wallet', () => renderWallet());
+  if (!st && !S.dompetLoading) loadDompetState();
 }
 
 // Ronde 15 (#3): tampilan gabungan "Bantuan & Panduan" — satu baris menu
