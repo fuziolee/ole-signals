@@ -298,11 +298,11 @@ h2, h3 { font-family: "Archivo", "Source Sans 3", system-ui, sans-serif; }
    .btn.primary 48px selebar penuh). */
 .btn.compact { min-height: 36px; padding: 8px 20px; font-size: 13.5px; line-height: 1.2; width: auto; }
 .btn.primary.compact { min-height: 36px; font-size: 13.5px; box-shadow: 0 4px 12px -6px color-mix(in srgb, var(--teal) 70%, transparent); }
-/* R120: tombol utama tunggal penuh di HP (width 100% di atas), ringkas
-   rata kanan di desktop (900px, breakpoint sidebar). Pasangan aksi
-   (.detail-actions/.df-foot) punya aturan sendiri di bawah. */
+/* R120/R125: tombol utama tunggal penuh di HP (width 100% di atas),
+   ringkas rata kiri di desktop (900px, breakpoint sidebar). Pasangan
+   aksi punya aturan sendiri di bawah. */
 @media (min-width: 900px) {
-  .btn.primary:not(.compact) { display: flex; width: fit-content; min-width: 160px; margin-left: auto; padding: 8px 24px; justify-content: center; }
+  .btn.primary:not(.compact) { display: flex; width: fit-content; min-width: 160px; padding: 8px 24px; justify-content: center; }
 }
 .field { margin-bottom: 12px; }
 .field label { display: block; font-size: 11px; font-weight: 700; text-transform: uppercase; letter-spacing: .05em; color: var(--muted); margin-bottom: 5px; }
@@ -369,7 +369,7 @@ h2, h3 { font-family: "Archivo", "Source Sans 3", system-ui, sans-serif; }
   .cp-grid { grid-template-columns: 1fr; }
 }
 .sf-oknote { font-size: 12.5px; color: var(--buy); background: var(--buy-bg); border-radius: 8px; padding: 8px; margin-bottom: 10px; }
-.sf-foot { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; justify-content: flex-end; }
+.sf-foot { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 .sf-foot .btn.primary { order: 2; margin-left: 0; }
 .sf-foot .btn.primary { min-height: 44px; }
 .sf-rules { margin-top: 12px; font-size: 12.5px; color: var(--muted); }
@@ -859,7 +859,7 @@ table.board td.num, table.board th.num { text-align: right; }
 html[data-theme="dark"] .score-hrow b { color: #38BDF8; }
 .score-price { padding: 4px 16px 18px; border-top: 1px solid var(--line); margin-top: 6px; }
 .score-price-now { font-weight: 700; margin: 12px 0 10px; }
-.score-price-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; justify-content: flex-end; align-items: center; }
+.score-price-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; align-items: center; }
 .score-price-actions .btn.primary { order: 2; }
 @media (max-width: 480px) {
   .score-num { font-size: 52px; }
@@ -976,7 +976,7 @@ html[data-theme="dark"] .score-hrow b { color: #38BDF8; }
 /* R58: tombol Selesai/Batal hapus & stage foto dibuat ringkas (.btn.compact, 38px)
    dan berdampingan, dulu .btn.primary 48px selebar penuh (keluhan user 27 Nov).
    Note menempati baris sendiri supaya teks panjang tidak menghimpit tombol. */
-.avatar-edit { margin-top: 8px; display: flex; gap: 8px; flex-wrap: wrap; align-items: center; justify-content: flex-end; }
+.avatar-edit { margin-top: 8px; display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
 .avatar-edit .btn.primary { order: 2; }
 .avatar-edit .note { flex: 1 1 100%; }
 
@@ -1111,13 +1111,11 @@ html[data-theme="dark"] .score-hrow b { color: #38BDF8; }
 .wal-head-title { font-size: 15.5px; font-weight: 800; }
 .wal-head .iconbtn { width: 36px; height: 36px; min-height: 36px; }
 .wal-head .iconbtn svg { width: 16px; height: 16px; }
-/* R120: pasangan aksi dialog/form seukuran isi rata kanan, primary
-   paling kanan, Batal ghost. Ikon di baris ini tetap di kiri. Tombol
-   utama tunggal penuh di HP, ringkas kanan di desktop. */
-.detail-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 16px; justify-content: flex-end; align-items: center; }
+/* R120/R125: pasangan aksi dialog/form seukuran isi rata kiri, Batal
+   ghost di kiri, aksi utama ringkas di sampingnya. */
+.detail-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 16px; align-items: center; }
 .detail-actions .btn { flex: 0 1 auto; min-width: 96px; padding: 8px 20px; justify-content: center; white-space: nowrap; }
 .detail-actions .btn.primary, .detail-actions .btn.danger { order: 2; width: auto; margin-left: 0; }
-.detail-actions .iconbtn { margin-right: auto; }
 @media (max-width: 899px) {
   .detail-actions .btn.primary:only-child { flex: 1 1 100%; width: 100%; }
 }
@@ -1168,8 +1166,8 @@ html[data-theme="dark"] .score-hrow b { color: #38BDF8; }
 .df-presets { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
 .df-preset { appearance: none; border: 1px solid var(--line); background: var(--panel); color: var(--ink); border-radius: 8px; padding: 6px 12px; font-weight: 600; font-size: 12.5px; cursor: pointer; min-height: 34px; }
 .df-preset.on { background: var(--teal); color: var(--teal-ink); border-color: var(--teal); }
-/* R120: kaki filter tanggal ringkas rata kanan, Batal ghost. */
-.df-foot { display: flex; gap: 8px; justify-content: flex-end; align-items: center; }
+/* R120/R125: kaki filter tanggal ringkas rata kiri, Batal ghost. */
+.df-foot { display: flex; gap: 8px; align-items: center; }
 .df-foot .btn { flex: 0 1 auto; min-width: 96px; padding: 8px 20px; justify-content: center; min-height: 36px; }
 .df-foot .btn.primary { order: 2; width: auto; margin-left: 0; }
 
