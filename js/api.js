@@ -240,8 +240,8 @@ export async function cancelSignal(id) {
 }
 
 // Ronde 35: reset statistik trader (sql/23). Jawaban RPC:
-// {ok, deleted, paused, cooldown_until, refund_pending: true}.
-// Pengembalian prorata DITUNDA bersama fase pembayaran (refund_pending
+// {ok, deleted, paused, cooldown_until, prorata_refund_usdt}.
+// Sisa langganan kembali prorata ke Dompet pelanggan (R149).
 // hanya penanda jujur — tidak ada dana yang ditulis ke dompet mana pun).
 export async function resetTraderStats() {
   const { data, error } = await supabase.rpc('reset_trader_stats');
