@@ -4188,17 +4188,47 @@ function resolveChartYear(points) {
   if (S.chartYear === null || !years.includes(S.chartYear)) S.chartYear = years[years.length - 1];
   return { years, year: S.chartYear };
 }
-// R93: isi tooltip grafik (tanggal + nomor trade + profit trade + kumulatif).
-// Dipakai render awal accumChartSVG dan tiap geser (updateChartSelection).
-function chartTipInner(points, selIdx) {
-  let cum = 0;
-  for (let j = 0; j <= selIdx; j++) cum += points[j].profit;
-  return `<div>${esc(fmtDateShort(points[selIdx].date))} · ${esc(t('stChartTradeOf', { n: selIdx + 1, total: points.length }))}</div><div>${esc(t('stChartTradeProfit'))} <b class="mono">${esc(fmtUsd(points[selIdx].profit))}</b> · ${esc(t('stChartCum'))} <b class="mono">${esc(fmtUsd(cum))}</b></div>`;
-}
-function accumChartSVG(points, selIdx) {
-  const n = points.length;
+// R155: prefix sum kumulatif dihitung sekali per render/bind, bukan dihitung
+// ulang tiap gerakan pointer. cum[i] = total profit trade 1..i, cum[0] = 0.
+function chartPrefix(points) {
   const cum = [0];
   for (const p of points) cum.push(cum[cum.length - 1] + p.profit);
+  return cum;
+}
+// R155: isi tooltip grafik (tanggal + nomor trade + profit trade + kumulatif).
+// Nilai yang berubah diberi data-chart-* supaya update cukup textContent.
+function chartTipHtml(points, cum, selIdx) {
+  return `<div data-chart-tip-line>${esc(fmtDateShort(points[selIdx].date))} · ${esc(t('stChartTradeOf', { n: selIdx + 1, total: points.length }))}</div>`
+    + `<div>${esc(t('stChartTradeProfit'))} <b class="mono" data-chart-tip-profit>${esc(fmtUsd(points[selIdx].profit))}</b> · ${esc(t('stChartCum'))} <b class="mono" data-chart-tip-cum>${esc(fmtUsd(cum[selIdx + 1]))}</b></div>`;
+}
+// R155: tipiskan garis per ember piksel, min dan maks tiap ember dipertahankan
+// supaya bentuk kurva tidak berubah walau trade-nya ribuan.
+function thinChartLine(cum, px, py, plotW) {
+  const n = cum.length - 1;
+  const buckets = Math.max(1, Math.floor(plotW / 4));
+  const idx = [0];
+  if (cum.length > buckets * 2) {
+    const size = Math.ceil(cum.length / buckets);
+    for (let start = 0; start < cum.length; start += size) {
+      const end = Math.min(cum.length, start + size);
+      let lo = start;
+      let hi = start;
+      for (let i = start + 1; i < end; i++) {
+        if (cum[i] < cum[lo]) lo = i;
+        if (cum[i] > cum[hi]) hi = i;
+      }
+      for (const i of [Math.min(lo, hi), Math.max(lo, hi)]) {
+        if (i > idx[idx.length - 1]) idx.push(i);
+      }
+    }
+    if (idx[idx.length - 1] !== n) idx.push(n);
+  } else {
+    for (let i = 1; i <= n; i++) idx.push(i);
+  }
+  return idx.map((i) => `${px(i).toFixed(1)},${py(cum[i]).toFixed(1)}`).join(' ');
+}
+function accumChartSVG(points, cum, selIdx) {
+  const n = points.length;
   const min = Math.min(...cum, 0);
   const max = Math.max(...cum, 0);
   const span = (max - min) || 1;
@@ -4207,9 +4237,9 @@ function accumChartSVG(points, selIdx) {
   const py = (v) => (1 - (v - min) / span) * PLOT_H;
   const up = cum[n] >= 0;
   const color = up ? 'var(--buy)' : 'var(--sell)';
-  const line = cum.map((v, i) => `${px(i).toFixed(1)},${py(v).toFixed(1)}`).join(' ');
+  const line = thinChartLine(cum, px, py, PLOT_W);
   const area = `0,${PLOT_H} ${line} ${PLOT_W},${PLOT_H}`;
-  // Label sumbu Y: max / 0 / min — dedup bila dua label berhimpit (<9px).
+  // Label sumbu Y: max / 0 / min, dedup bila dua label berhimpit (<9px).
   const yRows = [];
   for (const v of [max, 0, min]) {
     const y = py(v);
@@ -4219,7 +4249,7 @@ function accumChartSVG(points, selIdx) {
   const grid = yRows.map((r) => `<line x1="0" x2="${PLOT_W}" y1="${r.y.toFixed(1)}" y2="${r.y.toFixed(1)}" stroke="var(--line)" stroke-width="1"/>`).join('');
   const yLabels = yRows.map((r) => `<div style="position:absolute;left:0;top:${(r.y / PLOT_H * 100).toFixed(2)}%;transform:translateY(-50%);width:62px;text-align:right;font-size:11px;color:var(--muted)" class="mono">${esc(fmtUsd(r.v))}</div>`).join('');
   // Label sumbu X: trade berurutan dengan tanggal sama jadi SATU label di
-  // tengah kelompok; bila kelompok > 6, tipiskan merata jadi ≤6 label.
+  // tengah kelompok; bila kelompok > 6, tipiskan merata jadi maks 6 label.
   const groups = [];
   for (let j = 0; j < n; j++) {
     const lbl = chartDateLabel(points[j].date);
@@ -4233,12 +4263,10 @@ function accumChartSVG(points, selIdx) {
     const pct = Math.max(3, Math.min(97, (mid / PLOT_W) * 100));
     return `<div style="position:absolute;left:${pct.toFixed(2)}%;bottom:0;transform:translateX(-50%);font-size:11px;color:var(--muted);white-space:nowrap">${esc(g.label)}</div>`;
   }).join('');
-  // R93: tanpa titik - satu garis pandu + tooltip mengikuti trade terpilih.
-  // Posisi memakai persen (seperti titik lama) supaya tahan lebar apa pun;
-  // jepitan tepi tooltip dikerjakan clampChartTip saat bind.
-  const selPct = ((px(selIdx + 1) / PLOT_W) * 100).toFixed(2);
-  const guide = `<div class="chart-guide" data-chart-guide style="left:${selPct}%"></div>`;
-  const tip = `<div class="chart-tip" data-chart-tip style="left:${selPct}%">${chartTipInner(points, selIdx)}</div>`;
+  // R155: garis pandu + tooltip TIDAK tampil sebelum interaksi. Muncul saat
+  // hover mouse, sentuh, atau fokus keyboard, lalu mengikuti lewat transform.
+  const guide = `<div class="chart-guide" data-chart-guide hidden></div>`;
+  const tip = `<div class="chart-tip" data-chart-tip hidden>${chartTipHtml(points, cum, selIdx)}</div>`;
   // Label nilai akhir di dekat titik terakhir (di bawah bila terlalu dekat
   // ke atas, di atas bila tidak).
   const endY = py(cum[n]);
@@ -4253,69 +4281,26 @@ function accumChartSVG(points, selIdx) {
     + `<div style="position:absolute;left:68px;right:12px;bottom:0;height:18px">${xLabels}</div>`
     + `</div>`;
 }
-function chartDetailHtml(points, selIdx) {
+function chartDetailHtml(points, cum, selIdx) {
   const p = points[selIdx];
-  let cum = 0;
-  for (let j = 0; j <= selIdx; j++) cum += points[j].profit;
   const cls = (v) => (v > 0 ? 'pips-pos' : v < 0 ? 'pips-neg' : '');
-  const cell = (label, val, c) => `<div class="stat-cell"><div class="num mono ${c}">${val}</div><div class="lbl">${esc(label)}</div></div>`;
-  return `<div style="margin-top:12px;font-size:12px;color:var(--muted)">${esc(t('stChartTradeOf', { n: selIdx + 1, total: points.length }))}</div>`
+  const cell = (label, val, c, attr) => `<div class="stat-cell"><div class="num mono ${c}" ${attr}>${val}</div><div class="lbl">${esc(label)}</div></div>`;
+  return `<div style="margin-top:12px;font-size:12px;color:var(--muted)" data-chart-detail-title>${esc(t('stChartTradeOf', { n: selIdx + 1, total: points.length }))}</div>`
   + `<div class="pstats" style="margin-top:6px">`
-    + cell(t('stChartDate'), esc(fmtDateShort(p.date)), '')
-    + cell(t('stChartTradeProfit'), esc(fmtUsd(p.profit)), cls(p.profit))
-    + cell(t('stChartCum'), esc(fmtUsd(cum)), cls(cum))
+    + cell(t('stChartDate'), esc(fmtDateShort(p.date)), '', 'data-chart-detail-date')
+    + cell(t('stChartTradeProfit'), esc(fmtUsd(p.profit)), cls(p.profit), 'data-chart-detail-profit')
+    + cell(t('stChartCum'), esc(fmtUsd(cum[selIdx + 1])), cls(cum[selIdx + 1]), 'data-chart-detail-cum')
     + `</div>`;
 }
-// R93: posisi pointer (clientX) -> indeks trade terdekat. Kebalikan dari
-// px(j+1) = (j+1)/n * lebar plot di accumChartSVG.
-function chartIdxFromX(area, clientX, n) {
-  const r = area.getBoundingClientRect();
-  if (!r.width || !n) return 0;
-  const x = (clientX - r.left) / r.width;
+// R155: posisi pointer (clientX) -> indeks trade terdekat, dari rect area yang
+// di-cache bindChartYear (bukan getBoundingClientRect tiap gerakan).
+function chartIdxFromX(rect, clientX, n) {
+  if (!rect || !rect.width || !n) return 0;
+  const x = (clientX - rect.left) / rect.width;
   return Math.max(0, Math.min(n - 1, Math.round(x * n) - 1));
 }
-// R93: jepit tooltip ke dalam area plot (tepi kiri/kanan) supaya tidak keluar
-// kartu. Dipanggil sekali saat bind dan tiap seleksi berubah.
-function clampChartTip(area) {
-  const tip = area.querySelector('[data-chart-tip]');
-  const guide = area.querySelector('[data-chart-guide]');
-  if (!tip || !guide) return;
-  const w = area.clientWidth;
-  const tw = tip.offsetWidth;
-  if (!w || !tw) return;
-  const gx = parseFloat(guide.style.left) / 100 * w;
-  const left = Math.max(4, Math.min(w - tw - 4, gx - tw / 2));
-  tip.style.left = left + 'px';
-  tip.style.transform = 'none';
-}
-// R93: pilih trade di grafik tanpa render ulang penuh (drag + keyboard harus
-// menjaga fokus dan pointer capture). Memindahkan garis pandu + tooltip,
-// menulis ulang baris detail, mencatat S.chartPoint.
-function updateChartSelection(card, points, idx) {
-  const n = points.length;
-  if (!n) return;
-  const sel = Math.max(0, Math.min(n - 1, idx));
-  S.chartPoint = sel;
-  const plot = card.querySelector('[data-chart-plot]');
-  const area = plot ? plot.querySelector('[data-chart-area]') : null;
-  if (!plot || !area) return;
-  const pct = (((sel + 1) / n) * 100).toFixed(2);
-  const guide = area.querySelector('[data-chart-guide]');
-  if (guide) guide.style.left = pct + '%';
-  const tip = area.querySelector('[data-chart-tip]');
-  if (tip) {
-    tip.innerHTML = chartTipInner(points, sel);
-    tip.style.left = pct + '%';
-    tip.style.transform = '';
-  }
-  plot.setAttribute('aria-valuenow', String(sel + 1));
-  plot.setAttribute('aria-valuetext', `${t('stChartTradeOf', { n: sel + 1, total: n })} · ${fmtDateShort(points[sel].date)}`);
-  const detail = card.querySelector('[data-chart-detail]');
-  if (detail) detail.innerHTML = chartDetailHtml(points, sel);
-  clampChartTip(area);
-}
-// R93: trade tahun berjalan yang digambar chartCardHtml (dipakai bindChartYear
-// untuk geser/klik/keyboard tanpa membaca ulang DOM).
+// R155: trade tahun berjalan yang digambar chartCardHtml (dipakai bindChartYear
+// untuk hover/sentuh/keyboard tanpa membaca ulang DOM).
 function chartYearPoints(s) {
   const { year } = resolveChartYear(s.chartPoints || []);
   return (s.chartPoints || []).filter((p) => chartYearOf(p.date) === year);
@@ -4324,7 +4309,8 @@ function chartCardHtml(s, surface) {
   const points = s.chartPoints || [];
   const { years, year } = resolveChartYear(points);
   const yearPts = points.filter((p) => chartYearOf(p.date) === year);
-  const total = yearPts.reduce((a, p) => a + p.profit, 0);
+  const cum = chartPrefix(yearPts);
+  const total = cum[cum.length - 1];
   const unit = yearPts.length === 1 ? 'trade' : t('stThTrades').toLowerCase();
   const totalCls = total > 0 ? 'pips-pos' : total < 0 ? 'pips-neg' : '';
   const yearOpts = years.length ? years.map((y) => [y, String(y)]) : [[year, String(year)]];
@@ -4335,14 +4321,15 @@ function chartCardHtml(s, surface) {
     inner = `<div class="empty" style="padding:24px 12px;"><strong>${esc(t('stChartEmpty'))}</strong></div>`;
   } else {
     const sel = Math.max(0, Math.min(S.chartPoint ?? yearPts.length - 1, yearPts.length - 1));
-    inner = accumChartSVG(yearPts, sel) + `<div data-chart-detail>${chartDetailHtml(yearPts, sel)}</div>`;
+    inner = accumChartSVG(yearPts, cum, sel) + `<div data-chart-detail>${chartDetailHtml(yearPts, cum, sel)}</div>`;
   }
   return `<div class="chart-card" id="chart-card-${surface}"><h3>${esc(t('stChartTitle'))}</h3><div class="sub">${esc(t('stChartSub'))}</div>${yearField}${totalLine}${inner}</div>`;
 }
-// R93: ikat dropdown tahun grafik + geser/klik/keyboard pada plot (tanpa
-// titik); ganti tahun -> render ulang permukaan (akumulasi mulai dari 0 di
-// tahun baru, trade terpilih direset ke trade terakhir). points = trade tahun
-// berjalan (yang sama dengan yang digambar chartCardHtml).
+// R155: ikat dropdown tahun grafik + hover/sentuh/keyboard pada plot. Desktop
+// hover tanpa klik langsung menampilkan tooltip mengikuti mouse; HP sentuh
+// langsung menampilkan lalu mengikuti geseran; tanpa interaksi tidak tampil.
+// Gerakan digabung per frame (requestAnimationFrame, posisi terakhir saja),
+// indeks sama dilewati, posisi lewat transform, teks lewat textContent.
 function bindChartYear(surface, rerender, points = []) {
   bindDropdown('chart-year-' + surface);
   const hidden = document.getElementById('chart-year-' + surface);
@@ -4357,38 +4344,126 @@ function bindChartYear(surface, rerender, points = []) {
   const area = plot ? plot.querySelector('[data-chart-area]') : null;
   if (!plot || !area || points.length < 2) return;
   const n = points.length;
-  clampChartTip(area);
-  // R93 (parent): jaga tooltip tetap sejajar pandu bila lebar plot berubah
-  // (rotasi HP, ubah ukuran jendela). clampChartTip menulis left dalam px,
-  // jadi tanpa ini tooltip tertinggal di posisi lama setelah resize.
+  const cum = chartPrefix(points);
+  const guide = area.querySelector('[data-chart-guide]');
+  const tip = area.querySelector('[data-chart-tip]');
+  const refs = {
+    tipLine: tip ? tip.querySelector('[data-chart-tip-line]') : null,
+    tipProfit: tip ? tip.querySelector('[data-chart-tip-profit]') : null,
+    tipCum: tip ? tip.querySelector('[data-chart-tip-cum]') : null,
+    title: card.querySelector('[data-chart-detail-title]'),
+    date: card.querySelector('[data-chart-detail-date]'),
+    profit: card.querySelector('[data-chart-detail-profit]'),
+    cum: card.querySelector('[data-chart-detail-cum]'),
+  };
+  let rect = null;
+  let sel = Math.max(0, Math.min(S.chartPoint ?? n - 1, n - 1));
+  let visible = false;
+  let dragging = false;
+  let raf = 0;
+  let pendingX = null;
+  const refreshRect = () => { rect = area.getBoundingClientRect(); return rect; };
+  const cls = (v) => (v > 0 ? 'pips-pos' : v < 0 ? 'pips-neg' : '');
+  function show(idx, force) {
+    const next = Math.max(0, Math.min(n - 1, idx));
+    if (!rect) refreshRect();
+    const w = rect.width || 0;
+    const gx = ((next + 1) / n) * w;
+    if (guide) {
+      guide.hidden = false;
+      guide.style.transform = `translate3d(${(gx - 0.5).toFixed(1)}px, 0, 0)`;
+    }
+    if (tip) {
+      // Lebar tooltip tetap dari CSS, jadi jepit tepi tanpa membaca layout.
+      const tw = Math.min(232, Math.max(0, w - 8));
+      const left = Math.max(4, Math.min(Math.max(4, w - tw - 4), gx - tw / 2));
+      tip.hidden = false;
+      tip.style.transform = `translate3d(${left.toFixed(1)}px, 0, 0)`;
+    }
+    visible = true;
+    if (next === sel && !force) return;
+    sel = next;
+    S.chartPoint = sel;
+    const p = points[sel];
+    const tradeOf = t('stChartTradeOf', { n: sel + 1, total: n });
+    if (refs.tipLine) refs.tipLine.textContent = `${fmtDateShort(p.date)} · ${tradeOf}`;
+    if (refs.tipProfit) refs.tipProfit.textContent = fmtUsd(p.profit);
+    if (refs.tipCum) refs.tipCum.textContent = fmtUsd(cum[sel + 1]);
+    if (refs.title) refs.title.textContent = tradeOf;
+    if (refs.date) refs.date.textContent = fmtDateShort(p.date);
+    if (refs.profit) {
+      refs.profit.textContent = fmtUsd(p.profit);
+      refs.profit.className = `num mono ${cls(p.profit)}`;
+    }
+    if (refs.cum) {
+      refs.cum.textContent = fmtUsd(cum[sel + 1]);
+      refs.cum.className = `num mono ${cls(cum[sel + 1])}`;
+    }
+    plot.setAttribute('aria-valuenow', String(sel + 1));
+    plot.setAttribute('aria-valuetext', `${tradeOf} · ${fmtDateShort(p.date)}`);
+  }
+  function hide() {
+    visible = false;
+    if (guide) guide.hidden = true;
+    if (tip) tip.hidden = true;
+  }
+  function schedule(clientX) {
+    pendingX = clientX;
+    if (raf) return;
+    raf = requestAnimationFrame(() => {
+      raf = 0;
+      if (pendingX === null) return;
+      const x = pendingX;
+      pendingX = null;
+      show(chartIdxFromX(rect || refreshRect(), x, n));
+    });
+  }
+  // Rect di-cache; segarkan saat ukuran berubah atau halaman digulir.
   if (typeof ResizeObserver !== 'undefined') {
-    const ro = new ResizeObserver(() => clampChartTip(area));
+    const ro = new ResizeObserver(() => {
+      rect = null;
+      if (visible) { refreshRect(); show(sel, true); }
+    });
     ro.observe(area);
   }
-  let dragging = false;
+  window.addEventListener('scroll', () => { rect = null; }, { passive: true, capture: true });
+  plot.addEventListener('pointerenter', (e) => {
+    if (e.pointerType === 'touch') return;
+    refreshRect();
+    schedule(e.clientX);
+  });
   plot.addEventListener('pointerdown', (e) => {
     dragging = true;
     try { plot.setPointerCapture(e.pointerId); } catch (err) {}
     plot.focus();
-    updateChartSelection(card, points, chartIdxFromX(area, e.clientX, n));
+    refreshRect();
+    show(chartIdxFromX(rect, e.clientX, n), true);
   });
   plot.addEventListener('pointermove', (e) => {
-    if (!dragging) return;
-    updateChartSelection(card, points, chartIdxFromX(area, e.clientX, n));
+    if (e.pointerType === 'touch' && !dragging) return;
+    schedule(e.clientX);
   });
-  const endDrag = () => { dragging = false; };
+  const endDrag = (e) => {
+    dragging = false;
+    if (e.pointerType === 'touch') hide();
+  };
   plot.addEventListener('pointerup', endDrag);
   plot.addEventListener('pointercancel', endDrag);
+  plot.addEventListener('pointerleave', (e) => {
+    if (e.pointerType !== 'touch' && !dragging) hide();
+  });
+  plot.addEventListener('focus', () => { refreshRect(); show(sel, true); });
+  plot.addEventListener('blur', hide);
   plot.addEventListener('keydown', (e) => {
-    const cur = Math.max(0, Math.min(n - 1, S.chartPoint ?? n - 1));
     let next = null;
-    if (e.key === 'ArrowLeft') next = Math.max(0, cur - 1);
-    else if (e.key === 'ArrowRight') next = Math.min(n - 1, cur + 1);
+    if (e.key === 'ArrowLeft') next = Math.max(0, sel - 1);
+    else if (e.key === 'ArrowRight') next = Math.min(n - 1, sel + 1);
     else if (e.key === 'Home') next = 0;
     else if (e.key === 'End') next = n - 1;
     if (next === null) return;
     e.preventDefault();
-    updateChartSelection(card, points, next);
+    refreshRect();
+    show(next, true);
   });
 }
 // R29: tahun terpilih untuk tabel Profit Per Month (state global S.monthYear).
