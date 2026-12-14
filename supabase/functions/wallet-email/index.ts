@@ -1,8 +1,10 @@
-// OLE Signals - Edge Function wallet-email (R117 + R141 + R146).
+// OLE Signals - Edge Function wallet-email (R117 + R141 + R146 + R150).
 // Konfirmasi email tambah/hapus wallet + buka beku, email notifikasi
 // tambah/hapus berisi tautan "Ini bukan saya", ubah email akun
-// (kode ke email baru + kata sandi saat ini, R141), dan ubah kata
-// sandi (kode ke email akun, tanpa kata sandi saat ini, R146).
+// (kode ke email baru + kata sandi saat ini, R141), ubah kata
+// sandi (kode ke email akun, tanpa kata sandi saat ini, R146), dan
+// penarikan (kode ke email akun berisi jumlah + wallet tujuan,
+// R150).
 // Satu fungsi supaya
 // pengirim Gmail SMTP dan secretnya tidak diduplikasi.
 //
@@ -474,6 +476,84 @@ Deno.serve(async (req) => {
     return json({ ok: true, code: "ok",
       withdraw_locked_until: fin.withdraw_locked_until,
       email_notification: emailNotification });
+  }
+
+  // --- R150: penarikan (kode ke email AKUN, jumlah + tujuan di email
+  // supaya kode tidak bisa dialihkan ke jumlah atau wallet lain).
+  // Syarat penarikan dinilai RPC sebelum kode dibuat dan dinilai
+  // ulang saat konfirmasi; saldo dikunci atomik di RPC konfirmasi.
+  if (body.action === "withdrawal_request"
+    || body.action === "withdrawal_confirm") {
+    if (!smtpPassword) {
+      return json({
+        ok: false, code: "email_not_configured",
+        message: "Pengiriman email belum dikonfigurasi di server. Hubungi admin.",
+      }, 503);
+    }
+    const rateAction = body.action === "withdrawal_request"
+      ? "request" : "confirm";
+    const { data: rate, error: rateError } = await serviceClient.rpc(
+      "consume_withdrawal_attempt",
+      { p_user_id: user.id, p_action: rateAction },
+    );
+    if (rateError || !rate) {
+      return json({ ok: false, code: "network",
+        message: "Server tidak bisa memproses. Coba lagi nanti." }, 502);
+    }
+    if (!rate.ok) return json(rate, 429);
+
+    if (body.action === "withdrawal_request") {
+      // Jumlah sebagai string desimal persis, tidak lewat float.
+      const amount = typeof body.amount === "string" ? body.amount.trim() : "";
+      if (!/^\d+(\.\d{1,6})?$/.test(amount)) {
+        return json({ ok: false, code: "invalid_amount",
+          message: "Jumlah penarikan tidak valid." }, 400);
+      }
+      const { data, error } = await serviceClient.rpc(
+        "create_withdrawal_code_request",
+        { p_user_id: user.id, p_amount_usdt: amount },
+      );
+      if (error || !data) {
+        return json({ ok: false, code: "network",
+          message: "Server tidak bisa membuat permintaan." }, 502);
+      }
+      if (!data.ok) return json(data, 400);
+      const sent = await sendEmail(
+        smtpPassword, user.email,
+        "Kode konfirmasi penarikan OLE Signals",
+        `<p>Anda meminta penarikan <b>${esc(amount)} USDT</b> ke wallet ` +
+          `${esc(String(data.destination_display))} di OLE Signals.</p>` +
+          `<p>Kode konfirmasi Anda: <b style="font-size:22px;letter-spacing:3px">${esc(String(data.confirm_code))}</b></p>` +
+          `<p>Kode berlaku 15 menit dan hanya bisa dipakai sekali. ` +
+          `Bila ini bukan Anda, abaikan email ini dan segera periksa akun Anda.</p>`,
+      );
+      if (!sent) {
+        await serviceClient.rpc("cancel_withdrawal_code_request", {
+          p_request_id: data.request_id,
+        });
+        return json({ ok: false, code: "email_failed",
+          message: "Email kode gagal terkirim. Coba lagi nanti." }, 502);
+      }
+      return json({ ok: true, code: "ok", request_id: data.request_id,
+        expires_at: data.expires_at });
+    }
+
+    const requestId = typeof body.request_id === "string" ? body.request_id : "";
+    const code = typeof body.code === "string" ? body.code : "";
+    if (!/^[0-9a-f-]{36}$/i.test(requestId) || !/^\d{6}$/.test(code)) {
+      return json({ ok: false, code: "codewrong",
+        message: "Kode salah. Periksa email Anda dan coba lagi." }, 400);
+    }
+    const { data, error } = await serviceClient.rpc(
+      "confirm_withdrawal_request",
+      { p_user_id: user.id, p_request_id: requestId, p_code: code },
+    );
+    if (error || !data) {
+      return json({ ok: false, code: "network",
+        message: "Server tidak bisa memproses. Coba lagi nanti." }, 502);
+    }
+    if (!data.ok) return json(data, 400);
+    return json(data);
   }
 
   return json({ ok: false, code: "invalid", message: "Aksi tidak dikenal." }, 400);
