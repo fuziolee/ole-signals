@@ -9120,7 +9120,7 @@ function openWithdrawalDetail(w, admin) {
     }
     const sent = await api.sendWithdrawal(w.id).catch(() => null);
     if (sent && sent.ok) toast(t('wdApprovedSent'));
-    else toast(t('wdSendFailed'), true);
+    else toast((sent && sent.message) || t('wdSendFailed'), true);
     closeOverlay();
     loadAdminWithdrawals();
     loadDompetState();
