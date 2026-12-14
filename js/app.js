@@ -59,6 +59,8 @@ const ICONS = {
   moon: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>',
   autoTheme: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9"/><path d="M12 3a9 9 0 0 1 0 18Z" fill="currentColor" stroke="none"/></svg>',
   // R120: bintang Jadikan utama wallet (pilihan user sesudah pratinjau).
+  // R154: ikon dompet yang sama dengan nav Dompet di index.html.
+  wallet: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 12V8H6a2 2 0 0 1-2-2c0-1.1.9-2 2-2h12v4"/><path d="M4 6v12a2 2 0 0 0 2 2h14a2 2 0 0 0 2-2v-4a2 2 0 0 0-2-2H6"/></svg>',
   star: '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m12 2 3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01Z"/></svg>',
 };
 
@@ -8268,17 +8270,17 @@ function renderSettings() {
   if (S.settingsSub === 'language') { renderSettingsLanguage(body); return; }
   if (S.settingsSub === 'withdraw') { renderSettingsWithdraw(body); return; }
   const rows = [
-    ['account', t('setAccount')],
-    ['withdraw', t('setWithdraw')],
-    ['security', t('securityTitle')],
+    ['account', t('setAccount'), ICONS.user],
+    ['withdraw', t('setWithdraw'), ICONS.wallet],
+    ['security', t('securityTitle'), ICONS.lock],
   ];
   body.innerHTML = iconBtnHtml('id="set-back-profile"', ICONS.chevL, t('backProfile'), 'backbtn')
     + `<div class="page-head"><h2>${esc(t('settings'))}</h2></div>`
-    // R41: daftar polos gaya Panduan (.prow: judul kiri + chevron kanan,
-    // dipisah garis tipis), tanpa kartu .subcard, tanpa subjudul.
-    + rows.map(([key, title]) =>
-    `<button type="button" class="prow" data-setsub="${key}"><span class="lbl">${esc(title)}</span><span class="ch">${ICONS.chevR}</span></button>`
-  ).join('');
+    // R154: kartu putih seperti menu Profil, ikon kiri + chevron kanan.
+    + `<div class="card profile-menu-card">`
+    + rows.map(([key, title, icon]) =>
+    `<button type="button" class="prow" data-setsub="${key}"><span class="ic">${icon}</span><span class="lbl">${esc(title)}</span><span class="ch">${ICONS.chevR}</span></button>`
+  ).join('') + `</div>`;
   $('#set-back-profile').addEventListener('click', () => showView('profile'));
   $$('[data-setsub]', body).forEach((b) => {
     b.addEventListener('click', () => { S.settingsSub = b.dataset.setsub; S.settingsOrigin = 'settings'; S.secPage = null; S.acctPage = null; renderSettings(); });
