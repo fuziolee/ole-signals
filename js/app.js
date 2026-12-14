@@ -163,6 +163,12 @@ const S = {
   dompet: null, // R128: keadaan dompet dari get_my_dompet
   dompetLoading: false,
   dompetError: false,
+  walletPage: 'saldo', // R150: subtab Dompet 'saldo' | 'admin' (admin saja)
+  wdState: null, // R150: keadaan penarikan dari get_my_withdrawal_state
+  wdAdmin: null, // R150: antrean + riwayat dari get_admin_withdrawals
+  wdAdminLoading: false,
+  wdAdminError: false,
+  wdHot: null, // R150: saldo hot wallet dari withdrawal-send check
   followFilter: 'ALL',
   copyFilter: 'ACTIVE', // R116: chip subtab Salinan - 'ACTIVE' | 'HISTORY'
   followerTab: 'signals', // R114: sub-menu Follower - 'signals' | 'copies' | 'auto' (R104c) | 'binance'
@@ -8828,24 +8834,67 @@ function renderSettingsLanguage(body) {
 }
 // ------------------------------------------------------------- Dompet ---
 // R128: saldo dompet USDT asli dari get_my_dompet, riwayat mutasi +
-// tiket, riwayat langganan. Tempat dan menu sama seperti sebelumnya.
-// Tarik dana tetap nonaktif jujur menyusul ronde penarikan.
+// tiket, riwayat langganan. R150: subtab Saldo persis tampilan lama
+// plus tombol Tarik aktif, subtab Admin khusus admin untuk antrean
+// penarikan. Keadaan penarikan dari get_my_withdrawal_state.
 async function loadDompetState() {
   S.dompetLoading = true;
   S.dompetError = false;
   try {
-    const [st, subs] = await Promise.all([
+    const [st, subs, wd] = await Promise.all([
       api.getMyDompet(),
       api.listMySubscriptions(S.user.id).catch(() => S.mySubs),
+      api.getMyWithdrawalState().catch(() => null),
     ]);
     if (!st || !st.ok) throw new Error('dompet-state');
     S.dompet = st;
     S.mySubs = subs;
+    if (wd && wd.ok) S.wdState = wd;
   } catch (e) {
     S.dompetError = true;
   }
   S.dompetLoading = false;
   if (S.view === 'wallet') renderWallet();
+}
+async function loadAdminWithdrawals() {
+  S.wdAdminLoading = true;
+  S.wdAdminError = false;
+  try {
+    const [res, hot] = await Promise.all([
+      api.getAdminWithdrawals(),
+      api.checkHotWallet().catch(() => null),
+    ]);
+    if (!res || !res.ok) throw new Error('wd-admin');
+    S.wdAdmin = res;
+    if (hot && hot.ok) S.wdHot = hot;
+  } catch (e) {
+    S.wdAdminError = true;
+  }
+  S.wdAdminLoading = false;
+  if (S.view === 'wallet' && S.walletPage === 'admin') renderWallet();
+}
+function wdStatusLabel(status) {
+  const keys = {
+    pending: 'wdStatusPending', approved: 'wdStatusApproved',
+    sending: 'wdStatusSending', sent: 'wdStatusSent',
+    failed: 'wdStatusFailed', rejected: 'wdStatusRejected',
+  };
+  return t(keys[status] || 'wdStatusPending');
+}
+function wdStatusText() {
+  const wd = S.wdState;
+  if (!wd) return t('walletLead');
+  const block = wd.withdrawal_block || {};
+  if (block.blocked && block.reason === 'frozen') return t('wdStatusFrozen');
+  if (block.blocked) {
+    return t('wdStatusCooldown', { time: fmtDate(block.until) });
+  }
+  if (wd.kyc_required) return t('walletKycLock');
+  if (wd.active_withdrawal_id) return t('wdStatusActive');
+  if (wd.monthly_used) return t('wdStatusMonthly');
+  return t('wdStatusReady', {
+    amount: fmtUsdtAmount(wd.total_available_usdt),
+  });
 }
 function dompetKindLabel(kind) {
   const keys = {
@@ -8883,7 +8932,9 @@ function dompetRowsHtml(tab, range, custom) {
         + `<span class="marrow">${ICONS.chevR}</span></button>`;
     }).join('');
   }
-  const ledger = (st.ledger || []).map((l) => ({
+  const ledger = (st.ledger || [])
+    .filter((l) => l.kind !== 'withdrawal')
+    .map((l) => ({
     detailKind: 'ledger', detail: l,
     at: l.created_at,
     label: dompetKindLabel(l.kind)
@@ -8900,7 +8951,15 @@ function dompetRowsHtml(tab, range, custom) {
     amount: -(Number(x.amount_due_usdt) || 0),
     ticket: true,
   }));
-  const rows = [...ledger, ...tickets]
+  const withdrawals = ((S.wdState && S.wdState.withdrawals) || [])
+    .map((w) => ({
+      detailKind: 'withdrawal', detail: w,
+      at: w.created_at,
+      label: dompetKindLabel('withdrawal'),
+      sub: wdStatusLabel(w.status) + ' \u00b7 ' + fmtDate(w.created_at),
+      amount: -(Number(w.amount_usdt) || 0),
+    }));
+  const rows = [...ledger, ...tickets, ...withdrawals]
     .filter((r) => withinHistRange(r.at, range, custom))
     .sort((a, b) => new Date(b.at) - new Date(a.at));
   if (!rows.length) return `<div class="empty"><strong>${esc(t('dompetEmptyTx'))}</strong></div>`;
@@ -9009,12 +9068,251 @@ function openSubDetail(x) {
   const close = $('#ov-close');
   if (close) close.addEventListener('click', closeOverlay);
 }
+// R150: detail penarikan label-nilai pola openTxDetail. Dipakai baris
+// riwayat pengguna dan baris antrean/riwayat admin (admin=true
+// menambah pengguna + tombol Setujui/Tolak/Kirim ulang).
+function openWithdrawalDetail(w, admin) {
+  const mode = (admin ? S.wdAdmin && S.wdAdmin.mode
+    : S.wdState && S.wdState.mode) || 'testnet';
+  const explorer = w.tx_hash
+    ? (mode === 'mainnet' ? 'https://bscscan.com/tx/'
+      : 'https://testnet.bscscan.com/tx/') + w.tx_hash : null;
+  const name = w.trader_username ? '@' + w.trader_username
+    : w.follower_username ? '@' + w.follower_username : '';
+  const rows = (admin ? txDetailRow(t('wdUser'), name) : '')
+    + txDetailRow(t('txStatus'), wdStatusLabel(w.status))
+    + txDetailRow(t('txAmount'), fmtUsdtAmount(w.amount_usdt))
+    + (Number(w.earnings_amount_usdt) > 0
+      ? txDetailRow(t('wdFromEarnings'), fmtUsdtAmount(w.earnings_amount_usdt)) : '')
+    + (Number(w.dompet_amount_usdt) > 0
+      ? txDetailRow(t('wdFromDompet'), fmtUsdtAmount(w.dompet_amount_usdt)) : '')
+    + txDetailRow(t('walletMain'), w.destination_display, true)
+    + txDetailRow(t('txTime'), fmtDate(w.created_at))
+    + (w.sent_at ? txDetailRow(t('wdSentAt'), fmtDate(w.sent_at)) : '')
+    + (w.failure_kind
+      ? txDetailRow(t('wdFailure'),
+        w.failure_kind + (w.failure_detail ? ' · ' + w.failure_detail : '')) : '')
+    + txDetailRow(t('txHash'), w.tx_hash, true);
+  const canApprove = admin && w.status === 'pending';
+  const canResend = admin && (w.status === 'approved' || w.status === 'failed');
+  const canReject = admin && (w.status === 'pending' || w.status === 'approved'
+    || (w.status === 'failed' && w.failure_kind !== 'unknown'));
+  openOverlay(`<div class="overlay-head"><h2>${esc(t('wdDetailTitle'))}</h2><span class="spacer"></span>${iconBtnHtml('id="ov-close"', ICONS.x, t('close'))}</div>`
+    + rows
+    + `<div class="detail-actions">`
+    + (explorer ? `<a class="btn" href="${esc(explorer)}" target="_blank" rel="noopener">${esc(t('txExplorer'))}</a>` : '')
+    + (canReject ? `<button type="button" class="btn" id="wd-reject">${esc(t('wdReject'))}</button>` : '')
+    + (canApprove ? `<button type="button" class="btn primary" id="wd-approve">${esc(t('wdApprove'))}</button>` : '')
+    + (canResend ? `<button type="button" class="btn primary" id="wd-approve">${esc(t('wdResend'))}</button>` : '')
+    + `</div>`);
+  $('#ov-close').addEventListener('click', closeOverlay);
+  const approveBtn = $('#wd-approve');
+  if (approveBtn) approveBtn.addEventListener('click', async () => {
+    approveBtn.disabled = true;
+    const rejectBtn = $('#wd-reject');
+    if (rejectBtn) rejectBtn.disabled = true;
+    const approved = await api.approveWithdrawal(w.id).catch(() => null);
+    if (!approved || !approved.ok) {
+      toast(walletErrText(approved), true);
+      approveBtn.disabled = false;
+      if (rejectBtn) rejectBtn.disabled = false;
+      return;
+    }
+    const sent = await api.sendWithdrawal(w.id).catch(() => null);
+    if (sent && sent.ok) toast(t('wdApprovedSent'));
+    else toast(t('wdSendFailed'), true);
+    closeOverlay();
+    loadAdminWithdrawals();
+    loadDompetState();
+    loadNotifications();
+  });
+  const rejectBtn = $('#wd-reject');
+  if (rejectBtn) rejectBtn.addEventListener('click', async () => {
+    rejectBtn.disabled = true;
+    const res = await api.rejectWithdrawal(w.id).catch(() => null);
+    if (res && res.ok) {
+      toast(t('wdRejected'));
+      closeOverlay();
+      loadAdminWithdrawals();
+      loadDompetState();
+    } else {
+      toast(walletErrText(res), true);
+      rejectBtn.disabled = false;
+    }
+  });
+}
+// R150: form Tarik. Jumlah string desimal persis, rincian sumber
+// penghasilan dulu lalu dompet tampil langsung, kode email pola
+// codeInputHtml + kisi email tersamar existing.
+function openWithdrawForm() {
+  const wd = S.wdState;
+  if (!wd) return;
+  let requestId = null;
+  let amountAtCode = '';
+  const total = Number(wd.total_available_usdt) || 0;
+  const earningsAvail = Number(wd.earnings_available_usdt) || 0;
+  const defaultAmount = String(total).replace(/\.?0+$/, '') || '0';
+  openOverlay(`<div class="overlay-head"><h2>${esc(t('walletWithdraw'))}</h2><span class="spacer"></span>${iconBtnHtml('id="ov-close"', ICONS.x, t('close'))}</div>`
+    + `<form id="wd-form" novalidate>`
+    + `<div class="field"><label for="wd-amount">${esc(t('wdAmount'))}</label>`
+    + `<input id="wd-amount" type="text" inputmode="decimal" autocomplete="off" value="${esc(defaultAmount)}" />`
+    + `<span class="hint">${esc(t('wdAvailable', { amount: fmtUsdtAmount(total) }))}</span></div>`
+    + `<div id="wd-split"></div>`
+    + txDetailRow(t('walletMain'), wd.main_wallet_address_display || '', true)
+    + codeInputHtml('wd-code', 'wd-get-code', t('walCode'), 'withdrawal',
+      codeDestinationHint(S.user?.email))
+    + `<div class="notice err" id="wd-err" hidden></div>`
+    + `<div class="detail-actions"><button type="button" class="btn ghost" id="wd-cancel">${esc(t('cancel'))}</button>`
+    + `<button type="submit" class="btn primary" id="wd-submit">${esc(t('wdSubmit'))}</button></div></form>`);
+  $('#ov-close').addEventListener('click', closeOverlay);
+  $('#wd-cancel').addEventListener('click', closeOverlay);
+  refreshCodeCooldowns();
+  const amountInput = $('#wd-amount');
+  const errBox = $('#wd-err');
+  const readAmount = () => {
+    let text = amountInput.value.trim();
+    if (text.includes(',') && !text.includes('.')) text = text.replace(',', '.');
+    return text;
+  };
+  const paintSplit = () => {
+    const amount = Number(readAmount()) || 0;
+    const earnPart = Math.min(amount, earningsAvail);
+    const dompetPart = Math.max(0, amount - earnPart);
+    $('#wd-split').innerHTML =
+      (earnPart > 0 ? txDetailRow(t('wdFromEarnings'), fmtUsdtAmount(earnPart)) : '')
+      + (dompetPart > 0 ? txDetailRow(t('wdFromDompet'), fmtUsdtAmount(dompetPart)) : '');
+    if (requestId && readAmount() !== amountAtCode) requestId = null;
+  };
+  amountInput.addEventListener('input', paintSplit);
+  paintSplit();
+  const validAmount = () => {
+    const text = readAmount();
+    if (!/^\d+(\.\d{1,6})?$/.test(text)) return null;
+    const value = Number(text);
+    if (value < 5 || value > total) return null;
+    return text;
+  };
+  $('#wd-get-code').addEventListener('click', async (e) => {
+    const btn = e.currentTarget;
+    if (btn.disabled) return;
+    errBox.hidden = true;
+    const amount = validAmount();
+    if (!amount) {
+      errBox.textContent = t('wdAmountInvalid');
+      errBox.hidden = false;
+      return;
+    }
+    btn.disabled = true;
+    const res = await api.requestWithdrawalCode(amount).catch(() => null);
+    if (res && res.ok) {
+      requestId = res.request_id;
+      amountAtCode = amount;
+      startCodeCooldown('withdrawal');
+      toast(t('walCodeSent'));
+    } else {
+      errBox.textContent = walletErrText(res);
+      errBox.hidden = false;
+      btn.disabled = false;
+      refreshCodeCooldowns();
+    }
+  });
+  $('#wd-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    errBox.hidden = true;
+    if (!requestId) {
+      errBox.textContent = t('wdGetCodeFirst');
+      errBox.hidden = false;
+      return;
+    }
+    const submit = $('#wd-submit');
+    submit.disabled = true;
+    const res = await api.confirmWithdrawal(
+      requestId, $('#wd-code').value.trim()).catch(() => null);
+    if (res && res.ok) {
+      toast(t('wdSubmitted'));
+      closeOverlay();
+      loadDompetState();
+      loadNotifications();
+    } else {
+      errBox.textContent = walletErrText(res);
+      errBox.hidden = false;
+      submit.disabled = false;
+    }
+  });
+}
+// R150: panel Admin, antrean + riwayat baris klik detail.
+function wdAdminRowsHtml(rows, emptyKey) {
+  if (!rows.length) {
+    return `<div class="empty"><strong>${esc(t(emptyKey))}</strong></div>`;
+  }
+  return rows.map((w) => {
+    const i = S.wdAdminRows.indexOf(w);
+    const name = w.trader_username ? '@' + w.trader_username
+      : w.follower_username ? '@' + w.follower_username : w.user_id;
+    return `<button class="menurow" type="button" data-wdadmin="${i}"><span class="grow">`
+      + `<span class="t">${esc(name)}</span>`
+      + `<span class="d">${esc(wdStatusLabel(w.status))} · ${esc(fmtDate(w.created_at))}</span></span>`
+      + `<span class="mono">${esc(fmtUsdtAmount(w.amount_usdt))}</span>`
+      + `<span class="marrow">${ICONS.chevR}</span></button>`;
+  }).join('');
+}
+function renderWalletAdmin(body) {
+  const adm = S.wdAdmin;
+  let inner;
+  if (S.wdAdminLoading && !adm) {
+    inner = `<div class="empty">${esc(t('wdAdminLoading'))}</div>`;
+  } else if (S.wdAdminError && !adm) {
+    inner = `<div class="empty">${esc(t('wdAdminError'))}</div>`
+      + `<div class="detail-actions"><button type="button" class="btn" id="wd-admin-retry">${esc(t('walRetry'))}</button></div>`;
+  } else if (adm) {
+    S.wdAdminRows = [...(adm.queue || []), ...(adm.history || [])];
+    inner = (S.wdHot
+      ? `<p class="lead-sm">${esc(t('wdHotWallet', { amount: fmtUsdtAmount(S.wdHot.balance_usdt) }))}</p>` : '')
+      + `<h3 class="section">${esc(t('wdQueue'))}</h3>`
+      + wdAdminRowsHtml(adm.queue || [], 'wdQueueEmpty')
+      + `<h3 class="section">${esc(t('wdHistory'))}</h3>`
+      + wdAdminRowsHtml(adm.history || [], 'wdHistoryEmpty');
+  } else inner = `<div class="empty">${esc(t('wdAdminLoading'))}</div>`;
+  body.innerHTML = walletPageTabsHtml()
+    + `<div class="card">${inner}</div>`;
+  bindWalletPageTabs(body);
+  const retry = $('#wd-admin-retry');
+  if (retry) retry.addEventListener('click', () => {
+    loadAdminWithdrawals();
+    renderWallet();
+  });
+  $$('[data-wdadmin]', body).forEach((b) => {
+    b.addEventListener('click', () => {
+      const w = (S.wdAdminRows || [])[Number(b.dataset.wdadmin)];
+      if (w) openWithdrawalDetail(w, true);
+    });
+  });
+  if (!adm && !S.wdAdminLoading) loadAdminWithdrawals();
+}
+function walletPageTabsHtml() {
+  if (!S.wdState || !S.wdState.is_admin) return '';
+  const page = S.walletPage === 'admin' ? 'admin' : 'saldo';
+  return `<div class="subtabs" role="tablist" aria-label="${esc(t('walletTitle'))}">`
+    + `<button type="button" class="subtab" role="tab" data-walpage="saldo" aria-selected="${page === 'saldo'}">${esc(t('walletTabSaldo'))}</button>`
+    + `<button type="button" class="subtab" role="tab" data-walpage="admin" aria-selected="${page === 'admin'}">${esc(t('walletTabAdmin'))}</button></div>`;
+}
+function bindWalletPageTabs(body) {
+  $$('[data-walpage]', body).forEach((b) => {
+    b.addEventListener('click', () => {
+      S.walletPage = b.dataset.walpage;
+      renderWallet();
+    });
+  });
+}
 function renderWallet() {
   const body = $('#wallet-body');
   if (!body) return;
+  if (S.walletPage === 'admin' && S.wdState && S.wdState.is_admin) {
+    renderWalletAdmin(body);
+    return;
+  }
   const tab = S.walletTab === 'subs' ? 'subs' : 'tx';
   const range = S.walletRange;
-  const kycVerified = (S.profile?.kyc_status) === 'verified';
   const st = S.dompet;
   let listHtml;
   if (S.dompetLoading && !st) listHtml = `<div class="empty">${esc(t('dompetLoading'))}</div>`;
@@ -9025,10 +9323,11 @@ function renderWallet() {
   const mainWallet = st && st.main_wallet_address_display;
   // R131: saldo dompet kolom kiri, riwayat kanan; urutan DOM ini juga
   // membuat saldo tampil duluan di atas saat kolom menumpuk di HP.
-  body.innerHTML = `<div class="cols cols-wallet"><div>`
+  body.innerHTML = walletPageTabsHtml()
+    + `<div class="cols cols-wallet"><div>`
     + `<div class="wal-hero"><span class="demo-badge">${esc(t('walletHeroBadge'))}</span>`
     + `<div class="wal-bal-label">${esc(t('walletBalLabel'))}</div><div class="wal-bal-value mono">${esc(fmtUsdtAmount(st ? st.balance_usdt : 0))}</div>`
-    + `<div class="wal-actions"><button type="button" class="btn" disabled>${esc(t('walletWithdraw'))}</button></div>`
+    + `<div class="wal-actions"><button type="button" class="btn" id="wallet-withdraw-btn" ${S.wdState ? '' : 'disabled'}>${esc(t('walletWithdraw'))}</button></div>`
     // R133: wallet utama + aturan/status penarikan di dalam kartu saldo
     // yang sama, tiap baris bertumpuk rata kiri label di atas nilai.
     + `<div class="wal-info">`
@@ -9042,8 +9341,7 @@ function renderWallet() {
     + `<div class="wal-info-row"><span class="wal-info-label">${esc(t('walletWithdrawLabel'))}</span>`
     + `<span class="wal-info-value">${esc(t('walletLead'))}</span></div>`
     + `<div class="wal-info-row"><span class="wal-info-label">${esc(t('walletStatus'))}</span>`
-    + `<span class="wal-info-value wal-status-value"><span class="wal-status-line">${esc(t('walletSoon'))}</span>`
-    + (kycVerified ? '' : `<span class="wal-status-line kyc-note">${esc(t('walletKycLock'))}</span>`)
+    + `<span class="wal-info-value wal-status-value"><span class="wal-status-line">${esc(wdStatusText())}</span>`
     + `</span></div></div></div>`
     + `</div><div class="card">`
     + `<div class="subtabs" role="tablist" aria-label="${esc(t('walletTitle'))}">`
@@ -9053,6 +9351,9 @@ function renderWallet() {
     + `<div class="row df-row" style="margin-bottom:12px;"><button type="button" class="chip" data-waltx="all" aria-pressed="${range === 'ALL'}">${esc(t('rangeAll'))}</button>${dateFilterBarHtml('wallet')}</div>`
     + listHtml
     + `</div></div>`;
+  bindWalletPageTabs(body);
+  const withdrawBtn = $('#wallet-withdraw-btn');
+  if (withdrawBtn) withdrawBtn.addEventListener('click', openWithdrawForm);
   const addAcc = $('#wallet-add-acc');
   if (addAcc) addAcc.addEventListener('click', () => openWithdrawSettings());
   const copyMain = $('#wallet-copy-main');
@@ -9071,7 +9372,8 @@ function renderWallet() {
   $$('[data-txdetail]', body).forEach((b) => {
     b.addEventListener('click', () => {
       const r = (S.txDetailRows || [])[Number(b.dataset.txdetail)];
-      if (r) openTxDetail(r.detailKind, r.detail);
+      if (r && r.detailKind === 'withdrawal') openWithdrawalDetail(r.detail, false);
+      else if (r) openTxDetail(r.detailKind, r.detail);
     });
   });
   $$('[data-subdetail]', body).forEach((b) => {

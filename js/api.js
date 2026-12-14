@@ -806,8 +806,8 @@ export async function getBinanceAccountBalance() {
 // Function wallet-email (kode konfirmasi hanya dikirim ke email akun,
 // klien tidak pernah menerimanya). Ganti utama + ini-bukan-saya +
 // batal buka beku langsung RPC. Jawaban {ok, code, message, ...}.
-async function invokeWalletEmail(body) {
-  const { data, error, response } = await supabase.functions.invoke('wallet-email', { body });
+async function invokeFunction(name, body) {
+  const { data, error, response } = await supabase.functions.invoke(name, { body });
   if (error) {
     const res = (error && error.context) || response;
     if (res && typeof res.json === 'function') {
@@ -830,32 +830,32 @@ export async function getMyWalletState() {
 }
 
 export async function requestWalletChange(kind, { address = null, walletId = null } = {}) {
-  return invokeWalletEmail({ action: 'request', kind, address, wallet_id: walletId });
+  return invokeFunction('wallet-email', { action: 'request', kind, address, wallet_id: walletId });
 }
 
 export async function confirmWalletChange(requestId, code) {
-  return invokeWalletEmail({ action: 'confirm', request_id: requestId, code });
+  return invokeFunction('wallet-email', { action: 'confirm', request_id: requestId, code });
 }
 
 // R141: ubah email lewat Edge Function yang sama. Kata sandi saat ini
 // hanya diteruskan ke server untuk diverifikasi, tidak disimpan.
 export async function requestEmailChange(newEmail, password) {
-  return invokeWalletEmail({ action: 'email_request', new_email: newEmail, password });
+  return invokeFunction('wallet-email', { action: 'email_request', new_email: newEmail, password });
 }
 
 export async function confirmEmailChange(requestId, code, password) {
-  return invokeWalletEmail({ action: 'email_confirm', request_id: requestId, code, password });
+  return invokeFunction('wallet-email', { action: 'email_confirm', request_id: requestId, code, password });
 }
 
 // R146: ubah kata sandi lewat Edge Function yang sama, tanpa kata
 // sandi saat ini. Kata sandi baru hanya diteruskan ke server untuk
 // diganti, tidak disimpan di klien.
 export async function requestPasswordChange() {
-  return invokeWalletEmail({ action: 'password_request' });
+  return invokeFunction('wallet-email', { action: 'password_request' });
 }
 
 export async function confirmPasswordChange(requestId, code, newPassword) {
-  return invokeWalletEmail({
+  return invokeFunction('wallet-email', {
     action: 'password_confirm', request_id: requestId, code,
     new_password: newPassword,
   });
@@ -922,4 +922,57 @@ export async function getMyDompet() {
   const { data, error } = await supabase.rpc('get_my_dompet');
   if (error) throw error;
   return data;
+}
+
+// R150: penarikan. Keadaan + antrean admin lewat RPC, kode email
+// lewat wallet-email, kirim lewat withdrawal-send (admin saja di
+// server). Jumlah dikirim sebagai string desimal persis.
+export async function getMyWithdrawalState() {
+  const { data, error } = await supabase.rpc('get_my_withdrawal_state');
+  if (error) throw error;
+  return data;
+}
+
+export async function getAdminWithdrawals() {
+  const { data, error } = await supabase.rpc('get_admin_withdrawals');
+  if (error) throw error;
+  return data;
+}
+
+export async function approveWithdrawal(withdrawalId) {
+  const { data, error } = await supabase.rpc('approve_withdrawal', {
+    p_withdrawal_id: withdrawalId,
+  });
+  if (error) throw error;
+  return data;
+}
+
+export async function rejectWithdrawal(withdrawalId) {
+  const { data, error } = await supabase.rpc('reject_withdrawal', {
+    p_withdrawal_id: withdrawalId, p_reason: null,
+  });
+  if (error) throw error;
+  return data;
+}
+
+export async function requestWithdrawalCode(amount) {
+  return invokeFunction('wallet-email', {
+    action: 'withdrawal_request', amount,
+  });
+}
+
+export async function confirmWithdrawal(requestId, code) {
+  return invokeFunction('wallet-email', {
+    action: 'withdrawal_confirm', request_id: requestId, code,
+  });
+}
+
+export async function sendWithdrawal(withdrawalId) {
+  return invokeFunction('withdrawal-send', {
+    action: 'send', withdrawal_id: withdrawalId,
+  });
+}
+
+export async function checkHotWallet() {
+  return invokeFunction('withdrawal-send', { action: 'check' });
 }
