@@ -121,7 +121,6 @@ let __bootLoadUid = null;
 // Ronde 91: penjaga skeleton + stagger feed (sekali per muat halaman).
 let __homeLoading = false;
 let __feedEnterDone = false;
-function getBootLoadState() { return { running: __bootLoadRunning, seq: __bootLoadSeq, uid: __bootLoadUid }; }
 function invalidateBootLoad() { __bootLoadSeq += 1; __bootLoadRunning = false; __bootLoadUid = null; }
 function bootLoadStillCurrent(seq, uid) {
   return seq === __bootLoadSeq && !!S.user && S.user.id === uid;
@@ -306,10 +305,6 @@ function fmtUsd0(n) {
 // mengikuti bahasa — "$10.000" (ID) / "$10,000" (EN).
 function fmtUsdTable(n) {
   return '$' + Math.round(Number(n) || 0).toLocaleString(getLang() === 'en' ? 'en-US' : 'id-ID');
-}
-// Rupiah bulat seperti prototipe: "Rp844.000" (ID) / "Rp844,000" (EN).
-function fmtIdr(n) {
-  return 'Rp' + Math.round(Number(n) || 0).toLocaleString(getLang() === 'en' ? 'en-US' : 'id-ID');
 }
 // R113: harga langganan tampil USDT saja (keputusan user 2026-12-11),
 // menggantikan tampilan IDR kurs tetap ronde 75. Nilai tersimpan di
@@ -745,7 +740,7 @@ function bindFollowSubscribe(root) {
         // (trigger guard_follow_requires_username), tampilkan alasan
         // yang sebenarnya, bukan galat jaringan generik.
         if (err && err.code === '42501') toast(t('usernameWarnFollower'), true);
-        else toast(t('errNetwork'), true);
+        else toastNetwork();
       } finally {
         b.disabled = false;
       }
@@ -975,7 +970,7 @@ function bindNotifItems(container) {
           toast((res && res.message) || t('errNetwork'), true);
         }
       } catch (err) {
-        toast(t('errNetwork'), true);
+        toastNetwork();
       }
     });
   });
@@ -1022,7 +1017,7 @@ function renderNotifPanel() {
         renderNotifPanel();
         toast(t('toastNotifRead'));
       } catch (err) {
-        toast(t('errNetwork'), true);
+        toastNetwork();
       }
     });
   }
@@ -1086,6 +1081,8 @@ export function toast(msg, isErr = false) {
   box.appendChild(el);
   setTimeout(() => el.remove(), 4200);
 }
+function toastNetwork() { toast(t('errNetwork'), true); }
+function setMyCopies(rows) { S.myCopies = rows; S.copiedIds = new Set(rows.map((c) => c.signal_id)); }
 
 function rpcErrorMessage(res) {
   if (!res) return t('errNetwork');
@@ -1445,7 +1442,7 @@ async function refreshIdentity() {
     S.trader = trader;
   } catch (e) {
     console.error('refreshIdentity', e);
-    toast(t('errNetwork'), true);
+    toastNetwork();
   }
 }
 
@@ -2148,8 +2145,7 @@ async function bootLoadGroup3(seq, uid) {
     try {
       const rows = await api.listMyCopies(uid);
       if (!bootLoadStillCurrent(seq, uid)) return;
-      S.myCopies = rows;
-      S.copiedIds = new Set(rows.map((c) => c.signal_id));
+      setMyCopies(rows);
     } catch (e) { /* salinan dimuat ulang saat membuka menu Follower */ }
     finally {
       // Flag = percobaan selesai (sukses atau gagal), supaya tombol tidak
@@ -2393,8 +2389,7 @@ async function refreshVisibleSignalLists() {
       loadNotifications(),
     ]);
     if (copyRows) {
-      S.myCopies = copyRows;
-      S.copiedIds = new Set(copyRows.map((c) => c.signal_id));
+      setMyCopies(copyRows);
     }
     if (S.notifOpen) renderNotifPanel();
     if (S.view === 'home') {
@@ -2591,7 +2586,7 @@ function bindSignalCards(root) {
           await renderTraderWork();
           await renderHome();
         } catch (err) {
-          toast(t('errNetwork'), true);
+          toastNetwork();
         }
       }
     });
@@ -2828,7 +2823,7 @@ async function openCopyDialog(signalId) {
 async function openCopyEdit(copyId) {
   if (!S.user) { showAuth(); return; }
   const copy = (S.myCopies || []).find((c) => c.id === copyId);
-  if (!copy) { toast(t('errNetwork'), true); return; }
+  if (!copy) { toastNetwork(); return; }
   const sig = findSignal(copy.signal_id);
   if (!sig || sig.status !== 'PENDING' || copy.status !== 'copied') {
     toast(t('cpErrNotEditable'), true);
@@ -3005,8 +3000,7 @@ async function openCopyForm(sig, o) {
       }
       try {
         const rows = await api.listMyCopies(S.user.id);
-        S.myCopies = rows;
-        S.copiedIds = new Set(rows.map((c) => c.signal_id));
+        setMyCopies(rows);
       } catch (e) { /* daftar dimuat ulang saat membuka menu Follower */ }
       paintCopyButtons(sig.id);
       if (S.view === 'office-follower') renderOfficeFollowerTab();
@@ -3027,8 +3021,7 @@ async function openCopyForm(sig, o) {
           }
           try {
             const rows = await api.listMyCopies(S.user.id);
-            S.myCopies = rows;
-            S.copiedIds = new Set(rows.map((c) => c.signal_id));
+            setMyCopies(rows);
           } catch (e) { /* daftar dimuat ulang saat membuka menu Follower */ }
         }
         openCopySummary(sig.id);
@@ -3043,8 +3036,7 @@ async function openCopyForm(sig, o) {
         if (sendRes && sendRes.ok) {
           try {
             const rows = await api.listMyCopies(S.user.id);
-            S.myCopies = rows;
-            S.copiedIds = new Set(rows.map((c) => c.signal_id));
+            setMyCopies(rows);
           } catch (e) { /* daftar dimuat ulang saat membuka menu Follower */ }
         }
       }
@@ -3106,8 +3098,7 @@ function openCopySuccess(sig, res, connected, copiedText, sendRes = null) {
     if (r2 && r2.ok) {
       try {
         const rows = await api.listMyCopies(S.user.id);
-        S.myCopies = rows;
-        S.copiedIds = new Set(rows.map((c) => c.signal_id));
+        setMyCopies(rows);
       } catch (e) { /* abaikan */ }
       openCopySuccess(sig, res, connected, copiedText, r2);
     } else {
@@ -3131,12 +3122,11 @@ async function openCopySummary(signalId) {
   if (!copy) {
     try {
       const rows = await api.listMyCopies(S.user.id);
-      S.myCopies = rows;
-      S.copiedIds = new Set(rows.map((c) => c.signal_id));
+      setMyCopies(rows);
       copy = rows.find((c) => c.signal_id === signalId);
     } catch (e) { /* abaikan, cek di bawah */ }
   }
-  if (!copy) { toast(t('errNetwork'), true); return; }
+  if (!copy) { toastNetwork(); return; }
   const ref = Number(copy.ref_balance_usd);
   const d = decimalsForPair(sig.pair, registryRow(sig.pair));
   // R103b-fix7 (D5): desimal qty terisi dari step_size pair.
@@ -3177,8 +3167,7 @@ async function openCopySummary(signalId) {
     if (r2 && r2.ok) {
       try {
         const rows = await api.listMyCopies(S.user.id);
-        S.myCopies = rows;
-        S.copiedIds = new Set(rows.map((c) => c.signal_id));
+        setMyCopies(rows);
       } catch (e) { /* abaikan */ }
       openCopySummary(signalId);
     } else {
@@ -3252,32 +3241,6 @@ function shareVerifyUrl(sig) {
 function leverageText(v) {
   const n = Number(v);
   return (Number.isFinite(n) && n >= 1) ? `${n}x` : '-';
-}
-function shareCardText(sig) {
-  const tr = traderOf(sig);
-  const name = traderHandle(tr); // publik: hanya @username (ronde 5)
-  return `OLE Signals — ${sig.pair} ${sig.direction}\n`
-    + `Trader: ${name} (Level ${levelOfSignal(sig)} · ${levelName(levelOfSignal(sig), getLang())})\n`
-    + `Entry ${sig.entry} | SL ${sig.stop_loss} | TP ${sig.take_profit} | ${ds(Number(sig.notional_usdt).toFixed(2))} USDT · ${leverageText(sig.leverage)}\n`
-    + `${t('sigShareId')}: ${shareCardId(sig)} | ${t('sigShareCode')}: ${verifyCode(sig)}\n`
-    + `${shareVerifyUrl(sig)}`;
-}
-// B-04: teks bagikan profil trader (format portfolioShareText prototipe:
-// nama + level + win rate + total profit + total R + recovery factor) +
-// tautan deep link #trader/<id> (kini berfungsi, B-01/B4-02).
-function traderShareText(tr) {
-  const st = statsForTrader(tr.profile_id);
-  const p = progressOf(tr);
-  const level = levelOfProgress(p);
-  const wr = st.wr === null ? '—' : ds(st.wr.toFixed(1)) + '%';
-  return `${t('portfolioShareTitle')} ${traderHandle(tr)}\n`
-    + `Level ${level} · ${levelName(level, getLang())}\n`
-    + `Win rate: ${wr}\n`
-    + `${t('stProfitUSD')}: ${fmtUsd(st.totalUSD)}\n`
-    + `Total R: ${fmtR(st.totalR)}\n`
-    + `Recovery factor: ${fmtRf(st.recovery)}\n`
-    + `${t('portfolioShareSuffix')}\n`
-    + `${window.location.origin}/#trader/${tr.profile_id}`;
 }
 // Buang tag HTML dari string i18n sebelum digambar di canvas — canvas tidak
 // me-render markup, tag akan tampil literal (bug ronde 5b: <strong> tampil
@@ -3781,7 +3744,7 @@ async function downloadShareCard(sig) {
     toast(t('toastShareSaved'));
     if (await markSharedBestEffort(sig)) await refreshAfterShare();
   } catch (e) {
-    toast(t('errNetwork'), true);
+    toastNetwork();
   }
 }
 
@@ -3988,7 +3951,7 @@ async function downloadPortfolioCard(tr) {
     setTimeout(() => URL.revokeObjectURL(url), 5000);
     toast(t('toastShareSaved'));
   } catch (e) {
-    toast(t('errNetwork'), true);
+    toastNetwork();
   }
 }
 
@@ -5971,7 +5934,7 @@ function bindSubscriptionPriceForm(slot, row, editing) {
       await refreshTraders();
       renderOfficeTraderTab();
     } catch (err) {
-      toast(t('errNetwork'), true);
+      toastNetwork();
     } finally {
       if (saveBtn) saveBtn.disabled = false;
     }
@@ -6553,8 +6516,7 @@ function bindSignalForm(editing) {
         // (tampilan lama tetap tampil, tanpa toast galat baru).
         try {
           const rows = await api.listMyCopies(S.user.id);
-          S.myCopies = rows;
-          S.copiedIds = new Set(rows.map((c) => c.signal_id));
+          setMyCopies(rows);
         } catch (e) { /* abaikan */ }
       }
       await renderTraderWork();
@@ -6725,7 +6687,7 @@ function bindUsernameForm(root, kind, onDone) {
         ui.pending = r.value || ui.draft;
         onDone();
       } catch (err) {
-        toast(t('errNetwork'), true);
+        toastNetwork();
       }
     });
   }
@@ -6758,7 +6720,7 @@ function bindUsernameForm(root, kind, onDone) {
         await refreshIdentity();
         onDone();
       } catch (err) {
-        toast(t('errNetwork'), true);
+        toastNetwork();
         onDone();
       }
     });
@@ -6956,7 +6918,7 @@ function renderOfficeTraderTab(editing = null) {
           await refreshIdentity();
           await renderTraderWork();
         } catch (err) {
-          toast(t('errNetwork'), true);
+          toastNetwork();
         } finally {
           resetBtn.disabled = false;
         }
@@ -7520,7 +7482,7 @@ async function renderBinanceTab(box) {
       try {
         await api.disconnectBinance();
         toast(t('binDisconnectDone'));
-      } catch (e) { toast(t('errNetwork'), true); }
+      } catch (e) { toastNetwork(); }
       renderBinanceTab(box);
     });
     return;
@@ -8050,7 +8012,7 @@ function renderSettingsWithdraw(body) {
       toast(t('walPwChanged'));
       await loadWalletState();
     } catch (err) {
-      toast(t('errNetwork'), true);
+      toastNetwork();
     }
   });
   const reqUnfreeze = $('#wal-request-unfreeze');

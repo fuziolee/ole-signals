@@ -483,8 +483,6 @@ const STR = {
     subscribed: 'Berlangganan',
     subscribeSoon: 'Langganan menyusul di fase pembayaran terakhir — tombol ini belum bisa dipakai.',
     shareTrader: 'Bagikan profil trader',
-    portfolioShareTitle: 'Portofolio trader',
-    portfolioShareSuffix: 'di OLE Signals',
     editedBadge: 'Diubah',
     dupFlag: 'Mirip sinyal {name}',
     lockedSignalDesc: 'Trader ini memasang harga langganan {price} — detail sinyal tampil setelah kamu berlangganan.',
@@ -749,7 +747,6 @@ const STR = {
     dfPresetCustom: 'Custom Range',
     dfPrevMonth: 'Bulan sebelumnya',
     dfNextMonth: 'Bulan berikutnya',
-    histEmptyMonth: 'Tidak ada entri dalam 30 hari terakhir.',
     histEmptyRange: 'Tidak ada entri dalam rentang tanggal ini.',
     // --- Trader / Follower ---
     officeTraderTabSubs: 'Pelanggan',
@@ -1600,8 +1597,6 @@ const STR = {
     subscribed: 'Subscribed',
     subscribeSoon: 'Subscriptions arrive in the final payments phase — this button is not usable yet.',
     shareTrader: 'Share trader profile',
-    portfolioShareTitle: 'Trader portfolio',
-    portfolioShareSuffix: 'on OLE Signals',
     editedBadge: 'Edited',
     dupFlag: "Similar to {name}'s signal",
     lockedSignalDesc: 'This trader charges {price} — signal details appear after you subscribe.',
@@ -1866,7 +1861,6 @@ const STR = {
     dfPresetCustom: 'Custom range',
     dfPrevMonth: 'Previous month',
     dfNextMonth: 'Next month',
-    histEmptyMonth: 'No entries in the last 30 days.',
     histEmptyRange: 'No entries in this date range.',
     // --- Trader / Follower ---
     officeTraderTabSubs: 'Subscribers',
