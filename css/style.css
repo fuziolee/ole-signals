@@ -435,7 +435,6 @@ h2, h3 { font-family: "Archivo", "Source Sans 3", system-ui, sans-serif; }
 .empty strong { display: block; color: var(--ink); font-size: 15px; margin-bottom: 4px; }
 
 /* ---- tab & chip ---- */
-.tabs { display: flex; gap: 8px; margin: 4px 0 14px; flex-wrap: wrap; }
 .search-controls { display: flex; gap: 8px; margin: 4px 0 14px; flex-wrap: wrap; }
 #search-controls input {
   flex: 1; min-width: 160px; border: 1px solid var(--line-2); border-radius: 8px;
@@ -446,12 +445,6 @@ h2, h3 { font-family: "Archivo", "Source Sans 3", system-ui, sans-serif; }
   background: var(--panel-2); color: var(--ink); padding: 10px 12px;
 }
 #search-controls input:focus, #search-controls select:focus { border-color: var(--teal); box-shadow: 0 0 0 3px rgba(43, 138, 235, .18); outline: none; }
-.tab {
-  appearance: none; border: 1px solid var(--line); background: var(--panel);
-  color: var(--ink); border-radius: 8px; padding: 7px 14px;
-  font-weight: 600; font-size: 14px; cursor: pointer; min-height: 36px;
-}
-.tab[aria-selected="true"] { background: var(--teal-soft); color: var(--chip-on-ink); border: 1.5px solid var(--teal); }
 .dir-toggle { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .dir-toggle button {
   border: 1px solid var(--line); background: var(--panel); color: var(--muted);
@@ -935,18 +928,30 @@ html[data-theme="dark"] .score-hrow b { color: #38BDF8; }
 .menurow.danger { color: var(--sell-text); }
 .menurow.danger .d { color: var(--sell-text); opacity: .75; }
 
-.subtabs { display: flex; gap: 8px; margin: 4px 0 14px; flex-wrap: wrap; }
-.subtab {
-  appearance: none; border: 1px solid var(--line); background: var(--panel);
-  color: var(--ink); border-radius: 8px; padding: 7px 14px;
-  font-weight: 600; font-size: 13.5px; cursor: pointer; min-height: 36px;
+/* R153: semua subtab segmented control. Wadah abu muda membulat,
+   aktif putih menonjol, nonaktif abu. Web selebar isi rata kiri. */
+.tabs, .subtabs {
+  display: flex; gap: 2px; margin: 4px 0 14px; flex-wrap: nowrap;
+  width: fit-content; max-width: 100%; overflow-x: auto; overflow-y: hidden;
+  scrollbar-width: none; background: var(--panel-2);
+  border-radius: 14px; padding: 4px;
 }
-.subtab[aria-selected="true"] { background: var(--teal-soft); color: var(--chip-on-ink); border: 1.5px solid var(--teal); }
-/* R114: 4 subtab ruang kerja di HP sempit (label terpanjang EN
-   "Connect Account") tetap muat tanpa overflow horizontal. */
+.tabs::-webkit-scrollbar, .subtabs::-webkit-scrollbar { display: none; }
+.tab, .subtab {
+  appearance: none; border: 0; background: transparent; flex: none;
+  color: var(--muted); border-radius: 10px; padding: 8px 18px;
+  font-weight: 700; font-size: 13.5px; cursor: pointer; min-height: 36px;
+  white-space: nowrap; box-shadow: none;
+}
+.tab[aria-selected="true"], .subtab[aria-selected="true"] {
+  background: var(--panel); color: var(--ink);
+  box-shadow: 0 2px 8px rgba(20, 20, 30, .10);
+}
+/* HP: wadah selebar konten, tab berbagi ruang mengikuti panjang
+   label supaya label terpanjang tetap muat satu baris. */
 @media (max-width: 560px) {
-  .subtabs { gap: 6px; }
-  .subtab { padding: 7px 8px; font-size: 12.5px; }
+  .tabs, .subtabs { width: 100%; }
+  .tab, .subtab { flex: 1 1 auto; min-width: 0; padding: 7px 6px; font-size: 12.5px; }
 }
 
 /* Chip status (KYC, syarat level) */
