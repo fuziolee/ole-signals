@@ -1249,6 +1249,9 @@ html[data-theme="dark"] .score-hrow b { color: #38BDF8; }
 .wal-status-value { font-weight: 500; color: var(--muted); }
 .wal-status-line { display: block; }
 .wal-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 12px; }
+.wd-admin-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; align-items: start; }
+.wd-admin-grid .section { margin-top: 0; }
+@media (max-width: 720px) { .wd-admin-grid { grid-template-columns: 1fr; } }
 .section { font-size: 15.5px; font-weight: 800; margin: 18px 0 10px; }
 .setrow { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 12px 0; border-bottom: 1px solid var(--line); }
 .setrow:last-child { border-bottom: 0; }
