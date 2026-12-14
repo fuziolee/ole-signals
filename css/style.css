@@ -1191,7 +1191,7 @@ html[data-theme="dark"] .score-hrow b { color: #38BDF8; }
 .trader-profile-head .followbox { margin: 3px 0 0 auto; display: flex; align-items: center; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
 .profile-head .followbox:empty { display: none; }
 .profile-head .followers { white-space: nowrap; }
-.profile-subtabs { margin-top: 14px; }
+.profile-subtabs { margin-top: 22px; }
 .profile-head .profile-id { flex: 1; min-width: 0; }
 .profile-name { font-size: 20px; font-weight: 800; }
 
