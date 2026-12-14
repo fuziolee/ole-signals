@@ -459,8 +459,8 @@ h2, h3 { font-family: "Archivo", "Source Sans 3", system-ui, sans-serif; }
 .dir-toggle button[aria-pressed="true"] { background: var(--teal); border-color: var(--teal); color: var(--teal-ink); }
 
 /* ---- kartu sinyal ---- */
-.sig, .tcard, .board-card, .stat-cell { transition: transform .2s ease, box-shadow .2s ease, border-color .2s ease; }
-.sig:hover, .tcard:hover, .board-card:hover { transform: translateY(-2px); border-color: color-mix(in srgb, var(--teal) 45%, var(--line)); }
+.sig, .tcard, .stat-cell { transition: transform .2s ease, box-shadow .2s ease, border-color .2s ease; }
+.sig:hover, .tcard:hover { transform: translateY(-2px); border-color: color-mix(in srgb, var(--teal) 45%, var(--line)); }
 .sig { background: var(--panel); border: 1px solid var(--line); border-radius: 10px; box-shadow: var(--shadow); padding: 20px; margin-bottom: 12px; cursor: pointer; }
 /* Ronde 22b: garis kiri hijau/merah dihapus — kartu sudah berpinggiran
    biru muda; arah tetap terlihat dari pil BUY/SELL di samping pair. */
@@ -980,10 +980,7 @@ html[data-theme="dark"] .score-hrow b { color: #38BDF8; }
 .pill.demo { background: var(--panel-2); color: var(--muted); }
 
 /* Kartu peringkat (tab Peringkat) */
-.board-card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); padding: 20px; margin-bottom: 12px; cursor: pointer; }
 .board-top { display: flex; gap: 10px; align-items: center; }
-.board-rank { font-family: "Archivo", "Source Sans 3", system-ui, sans-serif; font-size: 22px; font-weight: 800; color: var(--muted); min-width: 34px; text-align: center; }
-.board-rank.top { color: var(--gold); }
 .tcard .board-stats { margin-top: 0; }
 .board-stats { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-top: 12px; }
 .board-stats .bs { background: var(--panel-2); border-radius: var(--radius-sm); padding: 8px 10px; }
@@ -1044,12 +1041,11 @@ html[data-theme="dark"] .score-hrow b { color: #38BDF8; }
 @media (min-width: 900px) and (max-width: 1179px) {
   .traders { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
-/* R39b: kartu Peringkat (.board-card) 1 kolom di semua lebar — atas
+/* R39b: kartu Peringkat 1 kolom di semua lebar, atas
    perintah user 2026-11-26 "Peringkat di web 1 kolom aja" (bukan 2 kolom
    seperti aturan global R39). Margin bawah kartu dimatikan di dalam grid
    (gap 16px sudah mengatur jarak antarbaris). */
 .board-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
-.board-grid .board-card { margin-bottom: 0; }
 .tcard { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); padding: 18px; display: flex; flex-direction: column; gap: 8px; cursor: pointer; }
 .tcard .head { display: flex; gap: 10px; align-items: center; }
 .tcard .avatar { width: 40px; height: 40px; font-size: 14px; }
@@ -1246,7 +1242,6 @@ html[data-theme="dark"] .score-hrow b { color: #38BDF8; }
 .wal-actions .btn { background: var(--hero-btn-bg); border-color: var(--hero-btn-border); color: var(--hero-btn-ink); }
 .wal-actions .btn:disabled { background: var(--hero-btn-bg-dis); color: var(--hero-btn-ink-dis); border-color: var(--hero-btn-border); }
 .linkbtn { appearance: none; background: none; border: 0; padding: 0; color: var(--teal); font-weight: 700; font-size: inherit; cursor: pointer; text-decoration: underline; }
-.kyc-note { color: var(--gold); font-weight: 600; }
 /* R133: info wallet di dalam kartu saldo, bertumpuk rata kiri. */
 .wal-info { margin-top: 14px; border-top: 1px solid var(--line); }
 .wal-info-row { display: flex; flex-direction: column; align-items: flex-start; gap: 3px; padding: 10px 0; border-bottom: 1px solid var(--line); text-align: left; }
@@ -1410,7 +1405,7 @@ details.more .more-body p { margin: 8px 0 0; color: var(--muted); font-size: 13.
 .btn, .tab, .subtab, .fchip, .chip, .seg button, .dir-toggle button,
 .bellbtn, .iconbtn, .menurow, .side-nav button,
 .bottom-nav button, .date-filter-btn, .df-preset, .df-day, .avatar-btn,
-.sig, .tcard, .board-card, .board-pager .btn, .notif-item {
+.sig, .tcard, .board-pager .btn, .notif-item {
   transition: transform .18s ease, background-color .3s ease, border-color .3s ease,
     color .3s ease, box-shadow .3s ease, filter .18s ease;
   -webkit-tap-highlight-color: transparent;
@@ -1425,7 +1420,7 @@ details.more .more-body p { margin: 8px 0 0; color: var(--muted); font-size: 13.
 .bellbtn:active, .iconbtn:active { transform: scale(.94); }
 .side-nav button:active { transform: scale(.97); }
 .bottom-nav button:active { transform: scale(.94); }
-.sig:active, .tcard:active, .board-card:active { transform: scale(.97); box-shadow: var(--shadow-press); }
+.sig:active, .tcard:active { transform: scale(.97); box-shadow: var(--shadow-press); }
 .menurow:active, .notif-item:active { background: var(--panel-2); }
 .df-day:active { transform: scale(.94); }
 .avatar-btn:active { transform: scale(.92); }
@@ -1457,7 +1452,7 @@ details.more .more-body p { margin: 8px 0 0; color: var(--muted); font-size: 13.
   .btn, .tab, .subtab, .fchip, .chip, .seg button, .dir-toggle button,
   .bellbtn, .iconbtn, .menurow, .side-nav button,
   .bottom-nav button, .date-filter-btn, .df-preset, .df-day, .avatar-btn,
-  .sig, .tcard, .board-card, .board-pager .btn, .notif-item, .prow, .dd-btn, .dd-chev, .r91-fade-out { transition: none; }
+  .sig, .tcard, .board-pager .btn, .notif-item, .prow, .dd-btn, .dd-chev, .r91-fade-out { transition: none; }
   .view.active, .overlay.open, .overlay.open .sheet,
   .overlay.closing, .overlay.closing .sheet,
   .fchip[aria-pressed="true"], .chip[aria-pressed="true"],
@@ -1504,7 +1499,7 @@ details.more .more-body p { margin: 8px 0 0; color: var(--muted); font-size: 13.
 /* --- Sidebar: Keluar di bawah Profil --- */
 
 /* R101: pinggiran kartu R22 (teal 1.5px) diganti garis netral 1px ala Gemini. */
-.card, .tcard, .board-card, .subcard, .balance-card, .auth-card, .chart-card, .verify-card { border: 1px solid var(--line); }
+.card, .tcard, .subcard, .balance-card, .auth-card, .chart-card, .verify-card { border: 1px solid var(--line); }
 /* R41: kolom tabel statistik per pair: garis pinggir biru muda 1.5px,
    sama seperti kartu (R22). Hanya tabel per pair (hook .pair-board di
    pairTableHtml); tabel Profit Per Month tidak berubah. */
