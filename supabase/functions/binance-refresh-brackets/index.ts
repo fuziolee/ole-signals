@@ -11,6 +11,7 @@
 // Gagal refresh TIDAK mengubah apa pun di DB (brackets lama dibiarkan).
 
 import { createClient } from "jsr:@supabase/supabase-js@2";
+import { cronSecretOk } from "../_shared/cron-auth.ts";
 import {
   BINANCE_TESTNET_BASE_URL,
   parseLeverageBracket,
@@ -40,12 +41,15 @@ Deno.serve(async (req) => {
       headers: {
         "Access-Control-Allow-Origin": "*",
         "Access-Control-Allow-Methods": "POST, OPTIONS",
-        "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+        "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type, x-cron-secret",
       },
     });
   }
   if (req.method !== "POST") {
     return json({ ok: false, code: "method", error: "method harus POST" }, 405);
+  }
+  if (!(await cronSecretOk(req))) {
+    return json({ ok: false, code: "unauthorized" }, 401);
   }
 
   const supabaseUrl = Deno.env.get("SUPABASE_URL");
