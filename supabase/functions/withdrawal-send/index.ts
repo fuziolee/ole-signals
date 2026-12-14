@@ -76,11 +76,19 @@ Deno.serve(async (req: Request) => {
         401,
       );
     }
-    const { data: profile } = await serviceClient
+    const { data: profile, error: profileError } = await serviceClient
       .from("profiles")
       .select("is_admin")
       .eq("id", user.id)
       .maybeSingle();
+    if (profileError) {
+      // Galat baca profil (mis. grant service_role belum ada) bukan
+      // bukti bukan admin; jangan samarkan jadi 403.
+      return json(
+        { ok: false, code: "network", message: "Server tidak bisa memeriksa admin. Coba lagi nanti." },
+        502,
+      );
+    }
     if (!profile?.is_admin) {
       return json(
         { ok: false, code: "forbidden", message: "Hanya admin yang bisa mengirim penarikan." },
