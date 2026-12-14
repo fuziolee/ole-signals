@@ -9268,13 +9268,14 @@ function renderWalletAdmin(body) {
     S.wdAdminRows = [...(adm.queue || []), ...(adm.history || [])];
     inner = (S.wdHot
       ? `<p class="lead-sm">${esc(t('wdHotWallet', { amount: fmtUsdtAmount(S.wdHot.balance_usdt) }))}</p>` : '')
-      + `<h3 class="section">${esc(t('wdQueue'))}</h3>`
-      + wdAdminRowsHtml(adm.queue || [], 'wdQueueEmpty')
-      + `<h3 class="section">${esc(t('wdHistory'))}</h3>`
-      + wdAdminRowsHtml(adm.history || [], 'wdHistoryEmpty');
+      + `<div class="wd-admin-grid">`
+      + `<div class="card"><h3 class="section">${esc(t('wdQueue'))}</h3>`
+      + wdAdminRowsHtml(adm.queue || [], 'wdQueueEmpty') + `</div>`
+      + `<div class="card"><h3 class="section">${esc(t('wdHistory'))}</h3>`
+      + wdAdminRowsHtml(adm.history || [], 'wdHistoryEmpty') + `</div></div>`;
   } else inner = `<div class="empty">${esc(t('wdAdminLoading'))}</div>`;
   body.innerHTML = walletPageTabsHtml()
-    + `<div class="card">${inner}</div>`;
+    + (adm ? inner : `<div class="card">${inner}</div>`);
   bindWalletPageTabs(body);
   const retry = $('#wd-admin-retry');
   if (retry) retry.addEventListener('click', () => {
