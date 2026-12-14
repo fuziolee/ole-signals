@@ -1,5 +1,5 @@
 // OLE Signals - Edge Function fetch-binance-prices (Ronde 98, diubah R99).
-// Dipanggil pg_cron tiap 1 menit (anon key). Mengambil mark price +
+// Dipanggil pg_cron tiap 1 menit, gerbang secret cron (R158). Mengambil mark price +
 // last price 10 pair crypto dari Binance Futures TESTNET (endpoint
 // publik, tanpa API key), menulis ke tabel binance_prices, lalu memanggil
 // settle-signals (R99: settlement crypto memakai mark price yang baru
@@ -29,6 +29,7 @@
 //    panggilan UniRateAPI / XAUS. Tabel prices forex TIDAK disentuh.
 
 import { createClient } from "jsr:@supabase/supabase-js@2";
+import { cronSecretOk } from "../_shared/cron-auth.ts";
 import {
   BINANCE_TESTNET_BASE_URL,
   checkBand,
@@ -72,12 +73,15 @@ Deno.serve(async (req) => {
       headers: {
         "Access-Control-Allow-Origin": "*",
         "Access-Control-Allow-Methods": "POST, OPTIONS",
-        "Access-Control-Allow-Headers": "authorization, content-type",
+        "Access-Control-Allow-Headers": "authorization, content-type, x-cron-secret",
       },
     });
   }
   if (req.method !== "POST") {
     return json({ ok: false, error: "method harus POST" }, 405);
+  }
+  if (!(await cronSecretOk(req))) {
+    return json({ ok: false, code: "unauthorized" }, 401);
   }
 
   const supabaseUrl = Deno.env.get("SUPABASE_URL");
@@ -228,6 +232,7 @@ Deno.serve(async (req) => {
       headers: {
         Authorization: `Bearer ${serviceRoleKey}`,
         "Content-Type": "application/json",
+        "x-cron-secret": Deno.env.get("CRON_SECRET") ?? "",
       },
       body: "{}",
       signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
