@@ -1,6 +1,6 @@
 // OLE Signals - Edge Function settle-signals (Fase 3, diubah R103b).
-// Dipanggil fetch-binance-prices tiap harga baru masuk (anon key), dan bisa
-// dipanggil manual untuk pengujian. Seluruh logika ada di fungsi database
+// Dipanggil fetch-binance-prices tiap harga baru masuk dengan header
+// secret cron (R158); panggilan manual wajib header yang sama. Seluruh logika ada di fungsi database
 // settle_signals() (SECURITY DEFINER, hanya service_role): kedaluwarsa,
 // aktivasi, penutupan, notifikasi, audit, recalc level.
 //
@@ -21,6 +21,7 @@
 //
 // Key/secret TIDAK PERNAH ditulis ke log / dikembalikan.
 import { createClient } from "jsr:@supabase/supabase-js@2";
+import { cronSecretOk } from "../_shared/cron-auth.ts";
 import {
   BinanceClient,
   cancelOrdersForEndedSignals,
@@ -41,12 +42,15 @@ Deno.serve(async (req) => {
       headers: {
         "Access-Control-Allow-Origin": "*",
         "Access-Control-Allow-Methods": "POST, OPTIONS",
-        "Access-Control-Allow-Headers": "authorization, content-type",
+        "Access-Control-Allow-Headers": "authorization, content-type, x-cron-secret",
       },
     });
   }
   if (req.method !== "POST") {
     return json({ ok: false, error: "method harus POST" }, 405);
+  }
+  if (!(await cronSecretOk(req))) {
+    return json({ ok: false, code: "unauthorized" }, 401);
   }
 
   const supabaseUrl = Deno.env.get("SUPABASE_URL");
