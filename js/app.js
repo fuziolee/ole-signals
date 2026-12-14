@@ -2045,11 +2045,11 @@ function paintTraderFollowbox() {
   if (!tr) return;
   // R115: jumlah pengikut kini di baris sub bawah username, di luar
   // followbox, jadi membangun ulang tombol tidak menyentuhnya.
-  box.innerHTML = `${followBtnHtml(S.traderProfileId)}${subscribeBtnHtml(S.traderProfileId)}<button class="iconbtn" id="tp-share" type="button" aria-label="${esc(t('shareTrader'))}">${ICONS.share}</button>`;
+  // R151: bagikan kini di baris username, di luar followbox, jadi
+  // membangun ulang tombol Ikuti/Langganan tidak menyentuhnya.
+  box.innerHTML = `${followBtnHtml(S.traderProfileId)}${subscribeBtnHtml(S.traderProfileId)}`;
   const root = document.querySelector('#trader-profile');
   if (root) bindFollowSubscribe(root);
-  const tpShare = document.querySelector('#tp-share');
-  if (tpShare) tpShare.addEventListener('click', async () => { await downloadPortfolioCard(tr); });
 }
 
 // R83: repaint sesudah pemuat latar selesai, hanya konten di dalam #app,
@@ -5417,15 +5417,15 @@ async function renderTraderProfile() {
   const name = traderHandle(tr); // publik: hanya @username (ronde 5)
   box.innerHTML = `
     ${iconBtnHtml('id="tp-back"', ICONS.chevL, t('back'), 'backbtn')}
-    <div class="profile-head">
+    <div class="profile-head trader-profile-head">
       ${avatarImg(name, traderId, tr.trader_avatar_url, 'avatar-lg')}
-      <div style="min-width:0; flex:1;">
-        <h2>${esc(name)}${verifiedBadge(level)}</h2>
+      <div class="profile-id">
+        <h2 class="profile-name-row"><span>${esc(name)}</span>${verifiedBadge(level)}${iconBtnHtml('id="tp-share"', ICONS.share, t('shareTrader'))}</h2>
         <div class="sub"><span>Level ${level} · ${esc(levelName(level, getLang()))} · <span class="followers" id="tp-followers">\u2014</span></span>${demoBadge(traderId)}</div>
       </div>
-      <div class="followbox">${followBtnHtml(traderId)}${subscribeBtnHtml(traderId)}</div><button class="iconbtn" id="tp-share" type="button" aria-label="${esc(t('shareTrader'))}">${ICONS.share}</button>
+      <div class="followbox">${followBtnHtml(traderId)}${subscribeBtnHtml(traderId)}</div>
     </div>
-    <div class="subtabs" role="tablist" style="margin-top:14px;">
+    <div class="subtabs profile-subtabs" role="tablist">
       <button class="subtab" role="tab" data-ptab="sinyal" aria-selected="${S.traderProfileTab === 'sinyal'}">${esc(t('profTabSignals'))}</button>
       <button class="subtab" role="tab" data-ptab="profil" aria-selected="${S.traderProfileTab === 'profil'}">${esc(t('profTabProfile'))}</button>
       <button class="subtab" role="tab" data-ptab="statistik" aria-selected="${S.traderProfileTab === 'statistik'}">${esc(t('profTabStats'))}</button>
