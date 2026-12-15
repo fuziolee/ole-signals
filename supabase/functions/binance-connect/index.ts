@@ -1,4 +1,4 @@
-// OLE Signals - Edge Function binance-connect (Ronde 102, fix6).
+// OLE Signals - Edge Function binance-connect (Ronde 102, fix6; R163 batas laju).
 // Dipanggil client dari sub-tab Binance (Office Follower) saat user
 // menekan "Tes Koneksi" dengan API Key + Secret Key testnet-nya.
 // Alur: verifikasi dulu ke Binance Futures TESTNET (GET
@@ -109,6 +109,24 @@ Deno.serve(async (req) => {
     return json({ ok: false, code: "invalid", error: "API key atau secret tidak valid." }, 400);
   }
 
+  // R163: maks 5 percobaan hubungkan per jam per akun, dihitung
+  // sebelum panggilan Binance supaya endpoint ini tidak jadi
+  // oracle key dan IP egress tidak kena ban. Gagal hitung =
+  // gagal tertutup.
+  const serviceClient = createClient(supabaseUrl, serviceRoleKey);
+  const { data: rate, error: rateError } = await serviceClient.rpc(
+    "consume_rate_attempt",
+    { p_user_id: user.id, p_action: "binance_connect" },
+  );
+  if (rateError || !rate) {
+    return json({ ok: false, code: "network", error: "Server tidak bisa memproses. Coba lagi nanti." }, 502);
+  }
+  if (!rate.ok) {
+    return json({ ok: false, code: "rate_limited",
+      error: "Terlalu banyak percobaan. Coba lagi nanti.",
+      retry_after: rate.retry_after ?? null }, 429);
+  }
+
   const signedGet = async (url: string): Promise<unknown> => {
     const qs = `timestamp=${Date.now()}&recvWindow=5000`;
     const sig = await signBinance(apiSecret, qs);
@@ -168,7 +186,6 @@ Deno.serve(async (req) => {
   // yang SAMA, berdampingan dengan parse lama. Bila parse penuh gagal
   // (bukan array), max_leverage tetap diisi dari parse lama;
   // brackets dibiarkan apa adanya + brackets_error dicatat.
-  const serviceClient = createClient(supabaseUrl, serviceRoleKey);
   let leverage: Record<string, number> = {};
   let leverageUpdated: string[] = [];
   let leverageError: string | null = null;
