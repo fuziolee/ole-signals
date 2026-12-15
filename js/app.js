@@ -95,6 +95,17 @@ function resetSecretEye(input) {
   input.type = 'password';
   refreshSecretEyes();
 }
+// R164: satu helper kosongkan semua kolom rahasia (kata sandi + secret
+// API, termasuk yang sedang ditampilkan ikon mata sebagai teks).
+// Dipanggil saat logout, kembali ke layar masuk, masuk aplikasi, dan
+// sesudah kirim berhasil, supaya rahasia tidak menetap di DOM.
+function clearSecrets(root = document) {
+  $$('.secret-input input, input[type="password"]', root).forEach((input) => {
+    input.value = '';
+    input.type = 'password';
+  });
+  refreshSecretEyes();
+}
 document.addEventListener('click', (e) => {
   const btn = e.target.closest && e.target.closest('[data-secret-eye]');
   if (!btn) return;
@@ -1199,7 +1210,9 @@ export function confirmDialog(title, body, yesLabel) {
 async function doLogout() {
   const yes = await confirmDialog(t('confirmLogoutTitle'), '', t('yesLogout'));
   if (!yes) return;
+  clearSecrets();
   try { await api.signOut(); } catch (e) { /* tetap lanjut */ }
+  clearSecrets();
   toast(t('toastSignedOut'));
 }
 
@@ -1387,6 +1400,7 @@ function hideSplash() {
   }, 260);
 }
 function showAuth() {
+  clearSecrets();
   hideSplash();
   $('#app').hidden = true;
   $('#auth-view').hidden = false;
@@ -1394,6 +1408,7 @@ function showAuth() {
   showAuthScreen('login'); // Ronde 63: keluar / gagal boot selalu kembali ke layar masuk.
 }
 function showApp() {
+  clearSecrets();
   hideSplash();
   const authView = $('#auth-view');
   const app = $('#app');
@@ -1499,6 +1514,7 @@ $('#auth-form').addEventListener('submit', async (e) => {
         return;
       }
       const data = await api.signUp(email, password);
+      clearSecrets();
       if (data.session) authed = true;
       else {
         noteBox.textContent = t('authCheckEmail');
@@ -1507,6 +1523,7 @@ $('#auth-form').addEventListener('submit', async (e) => {
       // Bila ada sesi langsung, onAuthStateChange yang mengurus sisanya.
     } else {
       const data = await api.signIn(email, password);
+      clearSecrets();
       if (data && data.session) authed = true;
     }
   } catch (err) {
@@ -2017,6 +2034,7 @@ $('#reset-form').addEventListener('submit', async (e) => {
   btn.setAttribute('aria-label', t('loading'));
   try {
     await api.updatePassword(pw);
+    clearSecrets();
     showAuthScreen('resetDone');
   } catch (err) {
     errBox.textContent = resetErrorMessage(err);
@@ -7531,8 +7549,7 @@ async function renderBinanceTab(box) {
     // Kosongkan field segera sesudah terkirim (apa pun hasilnya) -
     // nilai key tidak pernah menetap di DOM.
     $('#bin-api-key', box).value = '';
-    secretInput.value = '';
-    resetSecretEye(secretInput);
+    clearSecrets(box);
     testBtn.disabled = false;
     testBtn.textContent = t('binTestBtn');
     if (res && res.ok) {
@@ -8010,6 +8027,7 @@ function renderSettingsWithdraw(body) {
     if (!passwordValid(pw)) { toast(t('authErrWeak'), true); return; }
     try {
       await api.updatePassword(pw);
+      clearSecrets();
       toast(t('walPwChanged'));
       await loadWalletState();
     } catch (err) {
@@ -8676,6 +8694,7 @@ function renderSettingsPwForm(body) {
       const res = await api.confirmPasswordChange(
         requestId, $('#pw-code').value.trim(), pwNew.value);
       if (res && res.ok) {
+        clearSecrets();
         S.walletState = null;
         S.secPage = null;
         toast(t('secPwChanged'));
@@ -8783,6 +8802,7 @@ function renderSettingsEmailForm(body) {
       const res = await api.confirmEmailChange(
         requestId, $('#em-code').value.trim(), $('#em-password').value);
       if (res && res.ok) {
+        clearSecrets();
         if (S.user) S.user.email = res.new_email || em;
         try { await api.refreshSession(); } catch (err) { /* email sudah berubah */ }
         S.walletState = null;
