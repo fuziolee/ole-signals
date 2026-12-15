@@ -1083,6 +1083,20 @@ function saveReports() {
   try { localStorage.setItem('ole-reports', JSON.stringify(S.reports)); } catch (e) { /* abaikan */ }
 }
 
+// R172: satu pemicu animasi masuk panel (ganti subtab/subhalaman).
+// Kelas dilepas sesudah animasi supaya refresh data tidak berkedip.
+function enterAnim(el) {
+  if (!el) return;
+  el.classList.remove('r172-enter');
+  void el.offsetWidth;
+  el.classList.add('r172-enter');
+  el.addEventListener('animationend', () => el.classList.remove('r172-enter'), { once: true });
+}
+// R172: status memuat satu pola, spinner yang sama dengan tombol.
+function loadingHtml(text) {
+  return `<div class="loading-box" role="status"><span class="r91-spinner" aria-hidden="true"></span><span>${esc(text)}</span></div>`;
+}
+
 // ---------------------------------------------------------------- toast ---
 export function toast(msg, isErr = false) {
   const box = $('#toasts');
@@ -1090,7 +1104,10 @@ export function toast(msg, isErr = false) {
   el.className = 'toast' + (isErr ? ' err' : '');
   el.textContent = msg;
   box.appendChild(el);
-  setTimeout(() => el.remove(), 4200);
+  setTimeout(() => {
+    el.classList.add('r172-out');
+    setTimeout(() => el.remove(), 200);
+  }, 4000);
 }
 function toastNetwork() { toast(t('errNetwork'), true); }
 function setMyCopies(rows) { S.myCopies = rows; S.copiedIds = new Set(rows.map((c) => c.signal_id)); }
@@ -1364,6 +1381,7 @@ $$('#search-tabs [data-stab]').forEach((b) => {
   b.addEventListener('click', () => {
     S.searchTab = b.dataset.stab;
     renderSearch();
+    enterAnim($('#search-list'));
   });
 });
 $('#btn-helpguide-back').addEventListener('click', () => {
@@ -5548,6 +5566,7 @@ async function renderTraderProfile() {
       S.traderProfileTab = b.dataset.ptab;
       $$('#trader-profile [data-ptab]').forEach((x) => x.setAttribute('aria-selected', String(x.dataset.ptab === S.traderProfileTab)));
       renderTraderProfileBody(traderId);
+      enterAnim($('#trader-profile-body'));
     });
   });
   try {
@@ -5798,7 +5817,7 @@ function scoreGaugeSvg(score) {
     + '<stop offset="0" stop-color="#0369A1"/><stop offset="1" stop-color="#38BDF8"/>'
     + '</linearGradient></defs>'
     + '<path d="M 50 160 A 120 120 0 0 1 290 160" fill="none" stroke="rgba(255,255,255,.14)" stroke-width="16" stroke-linecap="round"/>'
-    + `<path d="M 50 160 A 120 120 0 0 1 290 160" fill="none" stroke="url(#score-grad)" stroke-width="16" stroke-linecap="round" stroke-dasharray="${filled.toFixed(1)} ${len.toFixed(1)}"/>`
+    + `<path class="gauge-arc" style="--gauge-len:${len.toFixed(1)}" d="M 50 160 A 120 120 0 0 1 290 160" fill="none" stroke="url(#score-grad)" stroke-width="16" stroke-linecap="round" stroke-dasharray="${filled.toFixed(1)} ${len.toFixed(1)}"/>`
     + `<circle cx="${nx.toFixed(1)}" cy="${ny.toFixed(1)}" r="11" fill="#fff" stroke="#38BDF8" stroke-width="5"/>`
     + ticks + '</svg>';
 }
@@ -6917,6 +6936,7 @@ async function renderOfficeTrader(box) {
     b.addEventListener('click', () => {
       S.officeTraderTab = b.dataset.otab;
       renderOfficeTraderTab();
+      enterAnim($('#office-trader-body'));
     });
   });
   renderOfficeTraderTab(editing);
@@ -7004,7 +7024,7 @@ function renderOfficeTraderTab(editing = null) {
       + scoreSubmenuHtml(S.user.id, true, levelOfProgress(progressOf(tr)))
       + `<div class="subcard"><h3>${esc(t('officeTraderTabSubs'))}</h3>`
       + `<div id="subs-price-slot"><p class="note">${esc(t('scoreLoading'))}</p></div>`
-      + `<div id="subs-list"><div class="empty">${esc(t('dompetLoading'))}</div></div></div>`
+      + `<div id="subs-list">${loadingHtml(t('dompetLoading'))}</div></div>`
       + `</div>`;
     loadScoreSubmenu(box);
     loadSubscriptionPriceForm(box, levelOfProgress(progressOf(tr)));
@@ -7186,6 +7206,7 @@ async function renderOfficeFollower(box) {
     b.addEventListener('click', () => {
       S.followerTab = b.dataset.ftab;
       renderOfficeFollowerTab();
+      enterAnim($('#office-follower-body'));
     });
   });
   renderOfficeFollowerTab();
@@ -7348,7 +7369,7 @@ function acPctText(pct) {
 // hanya diikuti tidak pernah masuk. Sinyal sendiri selalu bisa auto
 // salin tanpa paywall (keputusan 5).
 async function renderAutoCopyTab(box) {
-  box.innerHTML = `<div class="empty">${esc(t('loading'))}</div>`;
+  box.innerHTML = loadingHtml(t('loading'));
   let subs = [];
   let ownTrader = null;
   let settings = [];
@@ -7497,7 +7518,7 @@ function openAutoCopyRiskEditor(traderId, username, refDefault, pctDefault) {
 // binance_connections (RLS owner-only). Dialog Salin (R103a) +
 // kirim order (R103b) memanggil Edge Function binance-send-order.
 async function renderBinanceTab(box) {
-  box.innerHTML = `<div class="empty">${esc(t('loading'))}</div>`;
+  box.innerHTML = loadingHtml(t('loading'));
   let status = null;
   try {
     status = await api.getBinanceStatus();
@@ -7705,7 +7726,7 @@ async function renderProfile() {
     body.innerHTML = iconBtnHtml('id="profile-sub-back"', ICONS.chevL, t('backProfile'), 'backbtn')
       + `<div class="page-head"><h2>${esc(isKyc ? t('kycTitle') : t('accountDetail'))}</h2></div>`
       + `<div class="subcard">${isKyc ? kycBody : detailBody}</div>`;
-    $('#profile-sub-back').addEventListener('click', () => { S.profileSub = null; renderProfile(); });
+    $('#profile-sub-back').addEventListener('click', () => { S.profileSub = null; renderProfile(); enterAnim($('#profile-body')); });
     const kycBtn = $('#kyc-start-btn');
     if (kycBtn) kycBtn.addEventListener('click', () => openKycFlow());
     return;
@@ -7794,15 +7815,15 @@ async function renderProfile() {
   $('#menu-helpguide').addEventListener('click', () => { S.guideSub = null; S.helpGuideTab = 'guide'; showView('helpguide'); });
   $('#menu-logout').addEventListener('click', doLogout);
   const prowKyc = $('#prow-kyc');
-  if (prowKyc) prowKyc.addEventListener('click', () => { S.profileSub = 'kyc'; renderProfile(); });
+  if (prowKyc) prowKyc.addEventListener('click', () => { S.profileSub = 'kyc'; renderProfile(); enterAnim($('#profile-body')); });
   const prowDetail = $('#prow-detail');
-  if (prowDetail) prowDetail.addEventListener('click', () => { S.profileSub = 'detail'; renderProfile(); });
+  if (prowDetail) prowDetail.addEventListener('click', () => { S.profileSub = 'detail'; renderProfile(); enterAnim($('#profile-body')); });
   const prowAppearance = $('#prow-appearance');
-  if (prowAppearance) prowAppearance.addEventListener('click', () => { S.profileSub = 'appearance'; renderProfile(); });
+  if (prowAppearance) prowAppearance.addEventListener('click', () => { S.profileSub = 'appearance'; renderProfile(); enterAnim($('#profile-body')); });
   const prowNotifications = $('#prow-notifications');
-  if (prowNotifications) prowNotifications.addEventListener('click', () => { S.profileSub = 'notifications'; renderProfile(); });
+  if (prowNotifications) prowNotifications.addEventListener('click', () => { S.profileSub = 'notifications'; renderProfile(); enterAnim($('#profile-body')); });
   const prowLanguage = $('#prow-language');
-  if (prowLanguage) prowLanguage.addEventListener('click', () => { S.profileSub = 'language'; renderProfile(); });
+  if (prowLanguage) prowLanguage.addEventListener('click', () => { S.profileSub = 'language'; renderProfile(); enterAnim($('#profile-body')); });
 }
 
 
@@ -7903,7 +7924,7 @@ function renderSettingsWithdraw(body) {
   // R123: kepala kartu, teks Wallet kiri dan ikon tambah kanan sejajar.
   let addBtn = '';
   if (S.walletLoading && !st) {
-    inner = `<div class="empty">${esc(t('walLoading'))}</div>`;
+    inner = loadingHtml(t('walLoading'));
   } else if (S.walletError && !st) {
     inner = `<div class="empty">${esc(t('walLoadError'))}</div>`
       + `<div class="detail-actions"><button type="button" class="btn" id="wal-retry">${esc(t('walRetry'))}</button></div>`;
@@ -8195,7 +8216,7 @@ function paintPayDialog() {
   const tr = S.traders.find((x) => x.profile_id === pay.traderId);
   const name = traderHandle(tr || { profile_id: pay.traderId });
   if (pay.loading && !pay.state) {
-    body.innerHTML = `<div class="empty">${esc(t('payLoading'))}</div>`;
+    body.innerHTML = loadingHtml(t('payLoading'));
     return;
   }
   if (pay.error && !pay.state) {
@@ -8384,7 +8405,7 @@ function renderSettings() {
   ).join('') + `</div>`;
   $('#set-back-profile').addEventListener('click', () => showView('profile'));
   $$('[data-setsub]', body).forEach((b) => {
-    b.addEventListener('click', () => { S.settingsSub = b.dataset.setsub; S.settingsOrigin = 'settings'; S.secPage = null; S.acctPage = null; renderSettings(); });
+    b.addEventListener('click', () => { S.settingsSub = b.dataset.setsub; S.settingsOrigin = 'settings'; S.secPage = null; S.acctPage = null; renderSettings(); enterAnim($('#settings-body')); });
   });
 }
 function settingsBackButton() {
@@ -8396,12 +8417,12 @@ function bindSettingsBack() {
   // Di sub-halaman Kata sandi, tombol kembali menutup halaman Ubah
   // (Kata Sandi / Email) dulu; di sub-halaman lain kembali ke daftar.
   b.addEventListener('click', () => {
-    if (S.settingsSub === 'security' && S.secPage) { S.secPage = null; renderSettings(); return; }
-    if (S.settingsSub === 'account' && S.acctPage) { S.acctPage = null; renderSettings(); return; }
+    if (S.settingsSub === 'security' && S.secPage) { S.secPage = null; renderSettings(); enterAnim($('#settings-body')); return; }
+    if (S.settingsSub === 'account' && S.acctPage) { S.acctPage = null; renderSettings(); enterAnim($('#settings-body')); return; }
     // R41: sub-halaman yang dibuka dari Profil (Tampilan / Notifikasi /
     // Bahasa) kembali ke Profil, bukan ke daftar Pengaturan.
-    if (S.settingsOrigin === 'profile') { S.profileSub = null; S.settingsOrigin = 'settings'; renderProfile(); return; }
-    S.settingsSub = null; renderSettings();
+    if (S.settingsOrigin === 'profile') { S.profileSub = null; S.settingsOrigin = 'settings'; renderProfile(); enterAnim($('#profile-body')); return; }
+    S.settingsSub = null; renderSettings(); enterAnim($('#settings-body'));
   });
 }
 // R41: render ulang sub-halaman Pengaturan yang sedang terbuka, di wadah
@@ -9366,7 +9387,7 @@ function renderWalletAdmin(body) {
   const adm = S.wdAdmin;
   let inner;
   if (S.wdAdminLoading && !adm) {
-    inner = `<div class="empty">${esc(t('wdAdminLoading'))}</div>`;
+    inner = loadingHtml(t('wdAdminLoading'));
   } else if (S.wdAdminError && !adm) {
     inner = `<div class="empty">${esc(t('wdAdminError'))}</div>`
       + `<div class="detail-actions"><button type="button" class="btn" id="wd-admin-retry">${esc(t('walRetry'))}</button></div>`;
@@ -9379,7 +9400,7 @@ function renderWalletAdmin(body) {
       + wdAdminRowsHtml(adm.queue || [], 'wdQueueEmpty') + `</div>`
       + `<div class="card"><h3 class="section">${esc(t('wdHistory'))}</h3>`
       + wdAdminRowsHtml(adm.history || [], 'wdHistoryEmpty') + `</div></div>`;
-  } else inner = `<div class="empty">${esc(t('wdAdminLoading'))}</div>`;
+  } else inner = loadingHtml(t('wdAdminLoading'));
   body.innerHTML = walletPageTabsHtml()
     + (adm ? inner : `<div class="card">${inner}</div>`);
   bindWalletPageTabs(body);
@@ -9408,6 +9429,7 @@ function bindWalletPageTabs(body) {
     b.addEventListener('click', () => {
       S.walletPage = b.dataset.walpage;
       renderWallet();
+      enterAnim($('#wallet-body'));
     });
   });
 }
@@ -9422,7 +9444,7 @@ function renderWallet() {
   const range = S.walletRange;
   const st = S.dompet;
   let listHtml;
-  if (S.dompetLoading && !st) listHtml = `<div class="empty">${esc(t('dompetLoading'))}</div>`;
+  if (S.dompetLoading && !st) listHtml = loadingHtml(t('dompetLoading'));
   else if (S.dompetError && !st) {
     listHtml = `<div class="empty">${esc(t('dompetLoadError'))}</div>`
       + `<div class="detail-actions"><button type="button" class="btn" id="dompet-retry">${esc(t('walRetry'))}</button></div>`;
@@ -9473,7 +9495,7 @@ function renderWallet() {
   const waltxAll = $('[data-waltx="all"]', body);
   if (waltxAll) waltxAll.addEventListener('click', () => { S.walletRange = 'ALL'; renderWallet(); });
   $$('[data-waltab]', body).forEach((b) => {
-    b.addEventListener('click', () => { S.walletTab = b.dataset.waltab; renderWallet(); });
+    b.addEventListener('click', () => { S.walletTab = b.dataset.waltab; renderWallet(); enterAnim($('#wallet-body')); });
   });
   bindDateFilter(body, 'wallet', () => renderWallet());
   $$('[data-txdetail]', body).forEach((b) => {
@@ -9504,7 +9526,7 @@ function renderHelpGuide() {
       <button class="subtab" role="tab" data-hgtab="help" aria-selected="${S.helpGuideTab === 'help'}">${esc(t('helpGuideTabHelp'))}</button>
     </div>`;
     $$('[data-hgtab]', tabs).forEach((b) => {
-      b.addEventListener('click', () => { S.helpGuideTab = b.dataset.hgtab; renderHelpGuide(); });
+      b.addEventListener('click', () => { S.helpGuideTab = b.dataset.hgtab; renderHelpGuide(); enterAnim($('#helpguide-guide')); enterAnim($('#helpguide-help')); });
     });
   }
   // R30: label tombol kembali mengikuti konteks — di halaman detail
@@ -9697,7 +9719,7 @@ function renderGuide() {
   // Daftar 9 baris seksi (gaya .prow seperti menu Profil).
   secs.innerHTML = GUIDE_SECS.map((s) => `<button type="button" class="prow" data-guide-sec="${s.id}"><span class="lbl">${esc(t(s.titleKey))}</span><span class="ch">${ICONS.chevR}</span></button>`).join('');
   $$('#guide-sections [data-guide-sec]').forEach((b) => {
-    b.addEventListener('click', () => { S.guideSub = b.dataset.guideSec; renderGuide(); });
+    b.addEventListener('click', () => { S.guideSub = b.dataset.guideSec; renderGuide(); enterAnim($('#guide-sections')); });
   });
 }
 
