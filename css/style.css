@@ -1408,6 +1408,60 @@ details.more .more-body p { margin: 8px 0 0; color: var(--muted); font-size: 13.
 .feed-grid .skel-card { margin-bottom: 0; }
 .skel-verify { padding: 8px 0; }
 .skel-verify .skel-line { margin-left: auto; margin-right: auto; }
+/* R173: potongan skeleton mengikuti ukuran asli tiap halaman.
+   Kartu/barisnya memakai kelas asli (.subcard, .bin-perm-row,
+   .menurow, .wal-hero, .score-card), di sini hanya batang data. */
+.skel-lines2 { display: flex; flex-direction: column; gap: 6px; min-width: 0; }
+.skel-lines2 .skel-line { margin-bottom: 0; }
+.skel-line.md { height: 13px; }
+.skel-line.sm { height: 11px; }
+/* Baris menu asli: judul 14,5px + keterangan 12,5px, tinggi isi 42px. */
+.skel-lines2.menu { gap: 8px; }
+.skel-lines2.menu .skel-line.md { height: 17px; }
+.skel-lines2.menu .skel-line.sm { height: 14px; }
+.subcard > .skel-line, .bin-safety .skel-line { margin-bottom: 8px; }
+.skel-side { display: flex; align-items: center; gap: 10px; flex: none; }
+.skel-iconbtn { width: 40px; height: 40px; border-radius: 50%; flex: none; }
+.skel-switch { width: 48px; height: 28px; border-radius: 13px; flex: none; }
+.skel-binpill { width: 58px; height: 23px; border-radius: 999px; flex: none; }
+.skel-amt { width: 76px; height: 15px; flex: none; }
+.skel-chev { width: 16px; height: 16px; border-radius: 4px; flex: none; }
+.skel-check { width: 20px; height: 20px; border-radius: 5px; flex: none; }
+/* Tombol asli: .btn min-height 36 radius 8, primary penuh di HP dan
+   fit-content min 160 di web, compact seukuran isi, ghost 96. */
+.skel-btn2 { display: block; width: 160px; height: 36px; border-radius: 8px; flex: none; }
+.skel-btn2.sm { width: 112px; height: 34px; }
+.skel-btn2.compact { width: 132px; }
+.skel-btn2.ghost { width: 96px; }
+.skel-btn2.primary { width: 100%; }
+@media (min-width: 900px) { .skel-btn2.primary { width: 176px; } }
+.bin-reg .skel-btn2 { margin: 4px 0 10px; }
+/* Pasangan aksi dialog asli seukuran isi, bukan penuh. */
+.detail-actions .skel-btn2.primary { width: 160px; }
+.subs-price-row .skel-btn2.compact { width: 96px; }
+.skel-toggle2 { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; margin-bottom: 12px; }
+.skel-toggle2 .skel { height: 64px; border-radius: 8px; }
+.skel-field2 { height: 38px; border-radius: var(--radius-sm); }
+.skel-field2.tall { height: 44px; }
+.skel-pay-summary { margin: 12px 0; }
+.skel-pay-summary .skel-line { margin-bottom: 0; }
+.skel-notice2 { height: 41px; border-radius: 12px; margin-bottom: 12px; }
+.skel-badge { display: block; width: 86px; height: 25px; border-radius: 8px; }
+.skel-bal2 { height: 50px; width: 240px; max-width: 72%; margin: 2px 0 12px; }
+.skel-chip2 { width: 72px; height: 36px; border-radius: 8px; flex: none; }
+.skel-chip2.wide { width: 150px; }
+/* Skor: kepala navy asli dipertahankan, batang di atasnya terang. */
+.score-hero .skel { background-color: rgba(255, 255, 255, .16); background-image: linear-gradient(100deg, transparent 30%, rgba(255, 255, 255, .22) 50%, transparent 70%); }
+.skel-band { display: block; width: 110px; height: 26px; border-radius: 999px; margin: 0 auto; }
+.skel-gauge2 { position: relative; width: min(300px, 86%); aspect-ratio: 2 / 1; margin: 14px auto 0; border: 16px solid rgba(125, 211, 252, .35); border-bottom: 0; border-radius: 999px 999px 0 0; }
+.skel-score-num { position: absolute; left: 50%; bottom: 4px; transform: translateX(-50%); width: 96px; height: 52px; }
+.skel-score-sub { display: flex; justify-content: center; margin-top: 6px; }
+.skel-score-sub .skel-line { margin-bottom: 0; }
+.skel-score-range { margin-top: 6px; }
+.skel-score-range .skel-line, .score-valid .skel-line,
+.score-comp .skel-line, .score-range .skel-line,
+.score-hrow .skel-line { margin-bottom: 0; }
+.skel-score-val { margin-top: 6px; }
 /* Stagger kartu saat pertama muncul (masuk/boot). Fill backwards supaya
    :hover lift tetap jalan sesudah animasi selesai. */
 #home-list .sig.sig-enter { animation: r91-feed-in var(--dur-bar) ease backwards; }
@@ -1670,7 +1724,7 @@ details.more .more-body p { margin: 8px 0 0; color: var(--muted); font-size: 13.
    pola sama dengan Beranda. Hanya saat .r172-enter dipasang JS
    pada ganti subtab, jadi refresh data tidak berkedip. */
 .r172-enter > .sig, .r172-enter > .tcard, .r172-enter > .card,
-.r172-enter > .notif-item, .r172-enter > .empty {
+.r172-enter > .subcard, .r172-enter > .notif-item, .r172-enter > .empty {
   animation: r91-feed-in var(--dur-bar) ease backwards;
 }
 .r172-enter > :nth-child(2) { animation-delay: 40ms; }
@@ -1713,9 +1767,6 @@ details.more[open] .more-body, .guide-sec[open] .more-body { animation: r21-view
 @keyframes r172-gauge-fill { from { stroke-dasharray: 0 var(--gauge-len); } }
 .score-gauge .gauge-arc { animation: r172-gauge-fill var(--dur-bar) ease both; }
 
-/* Memuat: spinner satu pola di tengah kotak kosong. */
-.loading-box { display: flex; align-items: center; justify-content: center; gap: 10px; padding: 24px 12px; color: var(--muted); font-size: 14px; }
-
 /* Gerak minimal: semua pola R172 dan sisa lama ikut mati.
    Spinner tetap berputar lambat supaya status memuat terbaca,
    skeleton berhenti berkilau. */
@@ -1725,7 +1776,8 @@ details.more[open] .more-body, .guide-sec[open] .more-body { animation: r21-view
   .toast, .notice, details.more[open] .more-body,
   .guide-sec[open] .more-body, .score-gauge .gauge-arc,
   .r172-enter > .sig, .r172-enter > .tcard, .r172-enter > .card,
-  .r172-enter > .notif-item, .r172-enter > .empty { animation: none; }
+  .r172-enter > .subcard, .r172-enter > .notif-item,
+  .r172-enter > .empty { animation: none; }
   .linkbtn, .secret-eye, .code-input-btn, .dd-opt, .dd-btn,
   details.more summary, details.more summary span,
   .guide-sec > summary, .guide-sec > summary span,
