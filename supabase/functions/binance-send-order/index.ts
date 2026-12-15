@@ -42,7 +42,7 @@
 // -2022 tetap kegagalan 'reduce_only_rejected'.
 // Error Binance terakhir disimpan di copies.order_error.
 // Key/secret TIDAK PERNAH ditulis ke log / dikembalikan ke klien.
-import { createClient } from "jsr:@supabase/supabase-js@2";
+import { createClient } from "jsr:@supabase/supabase-js@2.120.0";
 import {
   BinanceClient,
   buildEntryParams,
