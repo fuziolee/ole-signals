@@ -13,6 +13,7 @@
 import { createClient } from "jsr:@supabase/supabase-js@2";
 import { cronSecretOk } from "../_shared/cron-auth.ts";
 import { runScanner } from "./scanner.ts";
+import { ALLOWED_ORIGIN, foreignOriginResponse, supabaseFetch, timedFetch } from "../_shared/http.ts";
 
 const DEFAULT_RPC_URL =
   "https://bsc-testnet-rpc.publicnode.com,https://bnb-testnet.api.onfinality.io/public";
@@ -22,16 +23,18 @@ function json(body: unknown, status = 200): Response {
     status,
     headers: {
       "Content-Type": "application/json",
-      "Access-Control-Allow-Origin": "*",
+      "Access-Control-Allow-Origin": ALLOWED_ORIGIN,
     },
   });
 }
 
 Deno.serve(async (req: Request) => {
+  const foreign = foreignOriginResponse(req);
+  if (foreign) return foreign;
   if (req.method === "OPTIONS") {
     return new Response(null, {
       status: 204,
-      headers: { "Access-Control-Allow-Origin": "*" },
+      headers: { "Access-Control-Allow-Origin": ALLOWED_ORIGIN },
     });
   }
   if (req.method !== "POST") {
@@ -43,10 +46,11 @@ Deno.serve(async (req: Request) => {
   const supabase = createClient(
     Deno.env.get("SUPABASE_URL") ?? "",
     Deno.env.get("SUPABASE_SERVICE_ROLE_KEY") ?? "",
+    { global: { fetch: supabaseFetch } },
   );
   const summary = await runScanner({
     rpcUrl: Deno.env.get("BSC_RPC_URL") ?? DEFAULT_RPC_URL,
-    fetchFn: fetch,
+    fetchFn: timedFetch,
     rpc: async (fn, args) => {
       const { data, error } = await supabase.rpc(fn, args);
       return { data, error: error ? { message: error.message } : null };
