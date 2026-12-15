@@ -29,7 +29,7 @@
 // -2015 IP/izin tidak valid, -1021 timestamp. Lainnya -> 'unknown'
 // (kode Binance ikut dikembalikan, pesan mentahnya tidak).
 
-import { createClient } from "jsr:@supabase/supabase-js@2";
+import { createClient } from "jsr:@supabase/supabase-js@2.120.0";
 import {
   BINANCE_TESTNET_BASE_URL,
   parseLeverageBracket,
