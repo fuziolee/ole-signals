@@ -20,6 +20,7 @@
 // BSC_RPC_URL. Bawaan RPC sama dengan payment-scanner testnet.
 import { createClient } from "jsr:@supabase/supabase-js@2";
 import { runHotWalletCheck, runWithdrawalSend } from "./sender.ts";
+import { ALLOWED_ORIGIN, foreignOriginResponse, supabaseFetch, timedFetch } from "../_shared/http.ts";
 
 const DEFAULT_RPC_URL =
   "https://bsc-testnet-rpc.publicnode.com,https://bnb-testnet.api.onfinality.io/public";
@@ -29,17 +30,19 @@ function json(body: unknown, status = 200): Response {
     status,
     headers: {
       "Content-Type": "application/json",
-      "Access-Control-Allow-Origin": "*",
+      "Access-Control-Allow-Origin": ALLOWED_ORIGIN,
     },
   });
 }
 
 Deno.serve(async (req: Request) => {
+  const foreign = foreignOriginResponse(req);
+  if (foreign) return foreign;
   if (req.method === "OPTIONS") {
     return new Response(null, {
       status: 204,
       headers: {
-        "Access-Control-Allow-Origin": "*",
+        "Access-Control-Allow-Origin": ALLOWED_ORIGIN,
         "Access-Control-Allow-Methods": "POST, OPTIONS",
         "Access-Control-Allow-Headers":
           "authorization, x-client-info, apikey, content-type",
@@ -58,7 +61,7 @@ Deno.serve(async (req: Request) => {
       500,
     );
   }
-  const serviceClient = createClient(supabaseUrl, serviceRoleKey);
+  const serviceClient = createClient(supabaseUrl, serviceRoleKey, { global: { fetch: supabaseFetch } });
   const authHeader = req.headers.get("Authorization") ?? "";
   const bearer = authHeader.replace(/^Bearer\s+/i, "");
 
@@ -66,7 +69,7 @@ Deno.serve(async (req: Request) => {
   // pengguna selalu dari JWT, tidak pernah dari body.
   if (bearer !== serviceRoleKey) {
     const userClient = createClient(supabaseUrl, anonKey, {
-      global: { headers: { Authorization: authHeader } },
+      global: { fetch: supabaseFetch, headers: { Authorization: authHeader } },
     });
     const { data: { user }, error: authError } =
       await userClient.auth.getUser();
@@ -106,7 +109,7 @@ Deno.serve(async (req: Request) => {
   const deps = {
     privateKey: Deno.env.get("PLATFORM_WALLET_PRIVATE_KEY") ?? null,
     rpcUrl: Deno.env.get("BSC_RPC_URL") ?? DEFAULT_RPC_URL,
-    fetchFn: fetch,
+    fetchFn: timedFetch,
     rpc: async (fn: string, args: Record<string, unknown>) => {
       const { data, error } = await serviceClient.rpc(fn, args);
       return { data, error: error ? { message: error.message } : null };
