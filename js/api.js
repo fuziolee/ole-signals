@@ -18,13 +18,13 @@ export function onAuthChange(cb) {
   return supabase.auth.onAuthStateChange((event, session) => cb(event, session));
 }
 
-export async function signUp(email, password) {
+export async function signUp(email, password, region) {
   // Arahkan link konfirmasi kembali ke asal pendaftaran (produksi maupun
   // localhost) — tanpa ini Supabase selalu memakai Site URL.
   const { data, error } = await supabase.auth.signUp({
     email,
     password,
-    options: { emailRedirectTo: window.location.origin },
+    options: { emailRedirectTo: window.location.origin, data: { region } },
   });
   if (error) throw error;
   return data; // data.session null bila konfirmasi email diwajibkan

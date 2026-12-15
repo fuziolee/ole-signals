@@ -1231,6 +1231,30 @@ function setThemePref(pref) {
   applyTheme();
 }
 
+
+// R170: Wilayah daftar = kode negara ISO 3166-1 alpha-2 (249 kode),
+// nama tampil dari Intl.DisplayNames bahasa aktif, tersimpan sebagai
+// kode di profiles.region lewat metadata pendaftaran (sql/88).
+const REGION_CODES = 'AD AE AF AG AI AL AM AO AQ AR AS AT AU AW AX AZ BA BB BD BE BF BG BH BI BJ BL BM BN BO BQ BR BS BT BV BW BY BZ CA CC CD CF CG CH CI CK CL CM CN CO CR CU CV CW CX CY CZ DE DJ DK DM DO DZ EC EE EG EH ER ES ET FI FJ FK FM FO FR GA GB GD GE GF GG GH GI GL GM GN GP GQ GR GS GT GU GW GY HK HM HN HR HT HU ID IE IL IM IN IO IQ IR IS IT JE JM JO JP KE KG KH KI KM KN KP KR KW KY KZ LA LB LC LI LK LR LS LT LU LV LY MA MC MD ME MF MG MH MK ML MM MN MO MP MQ MR MS MT MU MV MW MX MY MZ NA NC NE NF NG NI NL NO NP NR NU NZ OM PA PE PF PG PH PK PL PM PN PR PS PT PW PY QA RE RO RS RU RW SA SB SC SD SE SG SH SI SJ SK SL SM SN SO SR SS ST SV SX SY SZ TC TD TF TG TH TJ TK TL TM TN TO TR TT TV TW TZ UA UG UM US UY UZ VA VC VE VG VI VN VU WF WS YE YT ZA ZM ZW'.split(' ');
+function regionName(code) {
+  const c = String(code || '').trim().toUpperCase();
+  if (!/^[A-Z]{2}$/.test(c)) return c || 'Indonesia';
+  try { return new Intl.DisplayNames([getLang()], { type: 'region' }).of(c) || c; }
+  catch (e) { return c; }
+}
+function fillRegionOptions() {
+  const sel = $('#auth-region');
+  if (!sel) return;
+  const current = sel.value || 'ID';
+  const names = new Intl.DisplayNames([getLang()], { type: 'region' });
+  sel.innerHTML = REGION_CODES
+    .map((c) => [c, names.of(c) || c])
+    .sort((a, b) => a[1].localeCompare(b[1], getLang()))
+    .map(([c, n]) => `<option value="${c}">${esc(n)}</option>`)
+    .join('');
+  sel.value = REGION_CODES.includes(current) ? current : 'ID';
+}
+
 function applyI18n() {
   $$('[data-i18n]').forEach((el) => { el.textContent = t(el.dataset.i18n); });
   $$('[data-i18n-html]').forEach((el) => { el.innerHTML = t(el.dataset.i18nHtml); });
@@ -1249,7 +1273,12 @@ function applyI18n() {
   // bahasa/mode); removeAttribute pada atribut yang tak ada tidak apa-apa.
   $('#auth-submit').removeAttribute('aria-label');
   $('#auth-toggle').hidden = !REGISTRATION_OPEN;
-  $('#auth-toggle').textContent = S.authMode === 'login' ? t('noAccount') : t('haveAccount');
+  $('#auth-toggle-q').hidden = !REGISTRATION_OPEN;
+  $('#auth-toggle-q').textContent = S.authMode === 'login' ? t('noAccountQ') : t('haveAccountQ');
+  $('#auth-toggle').textContent = S.authMode === 'login' ? t('signup') : t('login');
+  $('#auth-title').textContent = S.authMode === 'login' ? t('authTitleLogin') : t('authTitleSignup');
+  $('#auth-subtitle').textContent = S.authMode === 'login' ? t('authWelcome') : t('authSubSignup');
+  fillRegionOptions();
   if (!REGISTRATION_OPEN) {
     const note = $('#auth-notice');
     note.textContent = t('authSignupClosed');
@@ -1260,6 +1289,7 @@ function applyI18n() {
   $('#password-hint').hidden = !signup;
   $('#auth-forgot-row').hidden = signup; // Ronde 63: lupa kata sandi hanya di layar masuk.
   $('#auth-confirm-field').hidden = !signup;
+  $('#auth-region-field').hidden = !signup;
   const pw = $('#auth-password');
   pw.setAttribute('autocomplete', signup ? 'new-password' : 'current-password');
   if (signup) pw.setAttribute('minlength', '8'); else pw.removeAttribute('minlength');
@@ -1513,7 +1543,7 @@ $('#auth-form').addEventListener('submit', async (e) => {
         errBox.hidden = false;
         return;
       }
-      const data = await api.signUp(email, password);
+      const data = await api.signUp(email, password, $('#auth-region').value);
       clearSecrets();
       if (data.session) authed = true;
       else {
@@ -1679,6 +1709,7 @@ function showAuthScreen(name) {
   $('#reset-form').hidden = name !== 'reset';
   $('#reset-done').hidden = name !== 'resetDone';
   $('#auth-toggle-row').hidden = name !== 'login';
+  $('#auth-head').hidden = name !== 'login';
   if (name !== 'sent') stopTimer('resend');
   if (name !== 'login') stopTimer('login');
   // Layar masuk tetap memberi tahu pendaftaran belum dibuka, seperti
@@ -7656,7 +7687,7 @@ async function renderProfile() {
     const detailBody = `<div class="menurow"><span class="grow"><span class="t">${esc(t('uid'))}</span><span class="d">${esc(uid)}</span></span></div>`
       + `<div class="menurow"><span class="grow"><span class="t">${esc(t('profileName'))}</span><span class="d">${esc(p.display_name || '—')}</span></span></div>`
       + `<div class="menurow"><span class="grow"><span class="t">${esc(t('username'))}</span><span class="d">${username}</span></span></div>`
-      + `<div class="menurow"><span class="grow"><span class="t">${esc(t('region'))}</span><span class="d">Indonesia</span></span></div>`;
+      + `<div class="menurow"><span class="grow"><span class="t">${esc(t('region'))}</span><span class="d">${esc(regionName(p.region))}</span></span></div>`;
     body.innerHTML = iconBtnHtml('id="profile-sub-back"', ICONS.chevL, t('backProfile'), 'backbtn')
       + `<div class="page-head"><h2>${esc(isKyc ? t('kycTitle') : t('accountDetail'))}</h2></div>`
       + `<div class="subcard">${isKyc ? kycBody : detailBody}</div>`;
