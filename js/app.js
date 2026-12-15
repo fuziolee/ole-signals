@@ -1255,6 +1255,12 @@ function fillRegionOptions() {
   sel.value = REGION_CODES.includes(current) ? current : 'ID';
 }
 
+// R171: peringatan risiko panjang hanya di layar Masuk, bukan Daftar
+// dan bukan layar lupa/atur ulang kata sandi.
+function refreshAuthRisk() {
+  $('#auth-risk').hidden = S.authScreen !== 'login' || S.authMode === 'signup';
+}
+
 function applyI18n() {
   $$('[data-i18n]').forEach((el) => { el.textContent = t(el.dataset.i18n); });
   $$('[data-i18n-html]').forEach((el) => { el.innerHTML = t(el.dataset.i18nHtml); });
@@ -1290,6 +1296,7 @@ function applyI18n() {
   $('#auth-forgot-row').hidden = signup; // Ronde 63: lupa kata sandi hanya di layar masuk.
   $('#auth-confirm-field').hidden = !signup;
   $('#auth-region-field').hidden = !signup;
+  refreshAuthRisk();
   const pw = $('#auth-password');
   pw.setAttribute('autocomplete', signup ? 'new-password' : 'current-password');
   if (signup) pw.setAttribute('minlength', '8'); else pw.removeAttribute('minlength');
@@ -1647,6 +1654,12 @@ function refreshResendLock() {
 function refreshLoginLock() {
   const btn = $('#auth-submit'); if (!btn) return;
   stopTimer('login');
+  // R171: kunci login tidak menimpa label/tombol mode Daftar.
+  if (S.authMode === 'signup') {
+    btn.disabled = false;
+    btn.textContent = t('signup');
+    return;
+  }
   const email = $('#auth-email').value.trim();
   const st = readBackoff('login', email);
   const remain = Math.ceil((st.nextAllowedAt - Date.now()) / 1000);
@@ -1710,6 +1723,7 @@ function showAuthScreen(name) {
   $('#reset-done').hidden = name !== 'resetDone';
   $('#auth-toggle-row').hidden = name !== 'login';
   $('#auth-head').hidden = name !== 'login';
+  refreshAuthRisk();
   if (name !== 'sent') stopTimer('resend');
   if (name !== 'login') stopTimer('login');
   // Layar masuk tetap memberi tahu pendaftaran belum dibuka, seperti
