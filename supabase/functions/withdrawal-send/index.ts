@@ -18,7 +18,7 @@
 // isi secret PLATFORM_WALLET_PRIVATE_KEY (kunci wallet platform
 // testnet yang alamatnya ada di payment_config) dan bila perlu
 // BSC_RPC_URL. Bawaan RPC sama dengan payment-scanner testnet.
-import { createClient } from "jsr:@supabase/supabase-js@2";
+import { createClient } from "jsr:@supabase/supabase-js@2.120.0";
 import { runHotWalletCheck, runWithdrawalSend } from "./sender.ts";
 import { ALLOWED_ORIGIN, foreignOriginResponse, supabaseFetch, timedFetch } from "../_shared/http.ts";
 
