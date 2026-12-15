@@ -79,6 +79,7 @@ import {
   type ReplaceAttemptResult,
   type ReplaceCopyInput,
 } from "../_shared/binance-orders.ts";
+import { ALLOWED_ORIGIN, foreignOriginResponse, supabaseFetch } from "../_shared/http.ts";
 
 const BATCH_LIMIT = 50;
 const STALE_SENDING_MINUTES = 5;
@@ -121,11 +122,13 @@ interface SignalRow {
 }
 
 Deno.serve(async (req) => {
+  const foreign = foreignOriginResponse(req);
+  if (foreign) return foreign;
   if (req.method === "OPTIONS") {
     return new Response(null, {
       status: 204,
       headers: {
-        "Access-Control-Allow-Origin": "*",
+        "Access-Control-Allow-Origin": ALLOWED_ORIGIN,
         "Access-Control-Allow-Methods": "POST, OPTIONS",
         "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type, x-cron-secret",
       },
@@ -143,7 +146,7 @@ Deno.serve(async (req) => {
   if (!supabaseUrl || !serviceRoleKey) {
     return json({ ok: false, code: "config", error: "secret Supabase belum tersedia" }, 500);
   }
-  const serviceClient = createClient(supabaseUrl, serviceRoleKey);
+  const serviceClient = createClient(supabaseUrl, serviceRoleKey, { global: { fetch: supabaseFetch } });
 
   const result = {
     ok: true,
