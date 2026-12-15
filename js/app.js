@@ -1092,10 +1092,6 @@ function enterAnim(el) {
   el.classList.add('r172-enter');
   el.addEventListener('animationend', () => el.classList.remove('r172-enter'), { once: true });
 }
-// R172: status memuat satu pola, spinner yang sama dengan tombol.
-function loadingHtml(text) {
-  return `<div class="loading-box" role="status"><span class="r91-spinner" aria-hidden="true"></span><span>${esc(text)}</span></div>`;
-}
 
 // ---------------------------------------------------------------- toast ---
 export function toast(msg, isErr = false) {
@@ -4996,6 +4992,151 @@ function skelProfileTabHtml() {
 function skelVerifyHtml() {
   return '<div class="skel-verify" aria-hidden="true"><div class="skel skel-line w60"></div><div class="skel skel-line w80"></div><div class="skel skel-line w45"></div></div>';
 }
+// R173: skeleton semua permukaan memuat halaman. Bentuknya mengikuti
+// halaman aslinya persis: kelas kartu/baris yang sama dengan render
+// aslinya, judul dan label statis asli tetap tampil, batang .skel
+// hanya mengganti data yang belum datang. Ukuran batang mengikuti
+// teks/tombol/kolom aslinya, bukan satu pola generik untuk semua.
+function skelBar(w, cls) {
+  return `<div class="skel skel-line ${cls || ''}" style="width:${w}px;max-width:100%"></div>`;
+}
+function skelLines2(w1, w2, cls) {
+  return `<div class="skel-lines2 ${cls || ''}">${skelBar(w1, 'md')}${skelBar(w2, 'sm')}</div>`;
+}
+// Baris .bin-perm-row asli (Auto Salin, izin Binance): teks kiri,
+// kanan ikon edit 40px + switch 48x28, atau pill izin.
+function skelPermRowsHtml(n, side) {
+  let h = '';
+  for (let i = 0; i < n; i++) {
+    h += '<div class="bin-perm-row">' + skelLines2(118, 176)
+      + (side === 'switch'
+        ? '<div class="skel-side"><span class="skel skel-iconbtn"></span>'
+          + '<span class="skel skel-switch"></span></div>'
+        : '<span class="skel skel-binpill"></span>')
+      + '</div>';
+  }
+  return h;
+}
+// Baris .menurow asli (Dompet, Admin, Pelanggan, Wallet): judul +
+// keterangan kiri, jumlah mono + chevron kanan, padding 13px.
+function skelMenuRowsHtml(n, side) {
+  let h = '';
+  for (let i = 0; i < n; i++) {
+    h += '<div class="menurow" style="cursor:default;"><span class="grow">'
+      + skelLines2(150, 190, 'menu') + '</span>'
+      + (side === 'icons'
+        ? '<span class="skel skel-iconbtn"></span><span class="skel skel-iconbtn"></span>'
+        : '<span class="skel skel-amt"></span><span class="skel skel-chev"></span>')
+      + '</div>';
+  }
+  return h;
+}
+function skelAutoCopyHtml() {
+  const logRow = '<div class="bin-perm-row">' + skelLines2(128, 210)
+    + '<span class="skel skel-btn2 sm"></span></div>';
+  return `<div class="subcard" aria-hidden="true"><h3>${esc(t('acTitle'))}</h3>`
+    + skelPermRowsHtml(3, 'switch') + '</div>'
+    + `<div class="subcard" aria-hidden="true"><h3>${esc(t('acLogTitle'))}</h3>`
+    + logRow + logRow + '</div>';
+}
+function skelBinanceHtml() {
+  const permLabels = [
+    ['binPermTrading', 'binPermTradingSub'],
+    ['binPermWithdraw', 'binPermWithdrawSub'],
+    ['binPermIp', 'binPermIpSub'],
+  ];
+  const perm = `<div class="bin-perm"><div class="bin-perm-title">${esc(t('binPermTitle'))}</div>`
+    + permLabels.map(([a, b]) => `<div class="bin-perm-row"><div><b>${esc(t(a))}</b>`
+      + `<span>${esc(t(b))}</span></div><span class="skel skel-binpill"></span></div>`).join('')
+    + '</div>';
+  const field = (labelKey, secret) => `<div class="field"><label>${esc(t(labelKey))}</label>`
+    + `<div class="skel skel-field2${secret ? ' tall' : ''}"></div></div>`;
+  return `<div class="subcard bin-reg" aria-hidden="true"><h3>${esc(t('binReferralTitle'))}</h3>`
+    + skelBar(420, 'md') + skelBar(300, 'md')
+    + '<div class="skel skel-btn2 compact"></div>'
+    + skelBar(210, 'sm') + '</div>'
+    + `<div class="subcard" aria-hidden="true"><h3>${esc(t('binConnectTitle'))}</h3>`
+    + skelBar(460, 'md') + skelBar(260, 'md')
+    + '<div class="skel-toggle2"><span class="skel"></span><span class="skel"></span></div>'
+    + field('binApiKeyLbl', false)
+    + field('binApiSecretLbl', true)
+    + skelBar(300, 'sm')
+    + perm
+    + '<div class="skel skel-btn2 primary"></div>'
+    + '<div class="bin-safety">' + skelBar(150, 'md') + skelBar(380, 'sm') + '</div>'
+    + '</div>';
+}
+function skelWalletHtml() {
+  return skelMenuRowsHtml(2, 'icons');
+}
+function skelPayHtml() {
+  const setRow = (w1, w2, right) => '<div class="setrow"><span class="grow">'
+    + skelLines2(w1, w2) + '</span>' + right + '</div>';
+  return '<div aria-hidden="true">'
+    + '<div class="skel-pay-summary">' + skelBar(300, 'md') + '</div>'
+    + '<div class="skel skel-notice2"></div>'
+    + setRow(170, 150, '<span class="skel skel-check"></span>')
+    + setRow(110, 150, '')
+    + '<div class="detail-actions"><span class="skel skel-btn2 ghost"></span>'
+    + '<span class="skel skel-btn2 primary"></span></div></div>';
+}
+function skelAdminHtml() {
+  const col = (titleKey) => `<div class="card" aria-hidden="true">`
+    + `<h3 class="section">${esc(t(titleKey))}</h3>`
+    + skelMenuRowsHtml(3, 'amount') + '</div>';
+  return '<div class="wd-admin-grid">' + col('wdQueue') + col('wdHistory') + '</div>';
+}
+function skelDompetHtml() {
+  const infoRow = (labelKey, w) => '<div class="wal-info-row">'
+    + `<span class="wal-info-label">${esc(t(labelKey))}</span>`
+    + skelBar(w, 'md') + '</div>';
+  return '<div class="cols cols-wallet"><div>'
+    + '<div class="wal-hero" aria-hidden="true">'
+    + '<span class="skel skel-badge"></span>'
+    + `<div class="wal-bal-label">${esc(t('walletBalLabel'))}</div>`
+    + '<div class="skel skel-bal2"></div>'
+    + '<div class="wal-actions"><span class="skel skel-btn2 compact"></span></div>'
+    + '<div class="wal-info">'
+    + infoRow('walletMain', 170)
+    + infoRow('walletWithdrawLabel', 300)
+    + infoRow('walletStatus', 220)
+    + '</div></div></div>'
+    + '<div class="card" aria-hidden="true">'
+    + `<div class="subtabs" role="tablist"><button type="button" class="subtab" aria-selected="true" disabled>${esc(t('walletHistTx'))}</button>`
+    + `<button type="button" class="subtab" aria-selected="false" disabled>${esc(t('walletHistSubs'))}</button></div>`
+    + `<h3 class="section">${esc(t('walletHistTx'))}</h3>`
+    + '<div class="row df-row" style="margin-bottom:12px;">'
+    + '<span class="skel skel-chip2"></span><span class="skel skel-chip2 wide"></span></div>'
+    + skelMenuRowsHtml(3, 'amount')
+    + '</div></div>';
+}
+function skelPriceHtml() {
+  return '<div class="subs-price" aria-hidden="true"><div class="subs-price-row">'
+    + '<div class="subs-price-now">' + skelBar(190, 'md') + '</div>'
+    + '<span class="skel skel-btn2 compact"></span></div></div>';
+}
+function skelSubsHtml() {
+  return skelMenuRowsHtml(3, 'amount');
+}
+function skelScoreHtml() {
+  const comp = '<div class="score-comp"><div class="score-comp-row">'
+    + skelBar(120, 'sm') + skelBar(52, 'md') + '</div>'
+    + '<div class="skel-score-val">' + skelBar(86, 'md') + '</div>'
+    + '<div class="score-bar"></div></div>';
+  const hist = '<div class="score-hrow">' + skelBar(130, 'md')
+    + skelBar(34, 'md') + '</div>';
+  return '<div class="score-card" aria-hidden="true">'
+    + '<div class="score-hero"><span class="skel skel-band"></span>'
+    + '<div class="skel-gauge2"><span class="skel skel-score-num"></span></div>'
+    + '<div class="skel-score-sub">' + skelBar(190, 'sm') + '</div></div>'
+    + '<div class="score-range"><div>' + skelBar(110, 'sm')
+    + '<div class="skel-score-range">' + skelBar(170, 'md') + '</div></div>'
+    + skelBar(70, 'sm') + '</div>'
+    + '<div class="score-valid">' + skelBar(300, 'sm') + '</div>'
+    + '<div class="score-comps">' + comp.repeat(5) + '</div>'
+    + `<div class="score-hist"><h4>${esc(t('scoreHistory'))}</h4>`
+    + hist + hist + '</div></div>';
+}
 function homeSkeletonHtml() {
   return '<div class="skel-wrap"><div class="skel skel-title"></div><div class="skel-chips"><span class="skel skel-chip"></span><span class="skel skel-chip"></span><span class="skel skel-chip"></span></div>' + skelSignalCardsHtml(2) + '</div>';
 }
@@ -5930,7 +6071,7 @@ function scoreSubmenuHtml(traderId, own, level) {
       + `<p>${esc(t(own ? 'scoreLockedNote' : 'scoreLockedNotePublic'))}</p></div>`;
   }
   return `<div class="score-slot" data-score-for="${esc(traderId)}" data-score-own="${own ? '1' : ''}">`
-    + `<div class="subcard"><p>${esc(t('scoreLoading'))}</p></div></div>`;
+    + skelScoreHtml() + `</div>`;
 }
 async function loadScoreSubmenu(root) {
   const slot = root ? root.querySelector('[data-score-for]') : null;
@@ -7023,8 +7164,8 @@ function renderOfficeTraderTab(editing = null) {
       // R113: submenu Skor tepat di bawah kartu Saldo, sebelum Langganan.
       + scoreSubmenuHtml(S.user.id, true, levelOfProgress(progressOf(tr)))
       + `<div class="subcard"><h3>${esc(t('officeTraderTabSubs'))}</h3>`
-      + `<div id="subs-price-slot"><p class="note">${esc(t('scoreLoading'))}</p></div>`
-      + `<div id="subs-list">${loadingHtml(t('dompetLoading'))}</div></div>`
+      + `<div id="subs-price-slot">${skelPriceHtml()}</div>`
+      + `<div id="subs-list">${skelSubsHtml()}</div></div>`
       + `</div>`;
     loadScoreSubmenu(box);
     loadSubscriptionPriceForm(box, levelOfProgress(progressOf(tr)));
@@ -7206,7 +7347,12 @@ async function renderOfficeFollower(box) {
     b.addEventListener('click', () => {
       S.followerTab = b.dataset.ftab;
       renderOfficeFollowerTab();
-      enterAnim($('#office-follower-body'));
+      // R173: tab async (Auto Salin, Hubungkan Akun) tidak di-fade
+      // saat klik, fade itu menenggelamkan skeleton memuat.
+      // Animasi masuknya dipasang render tab sesudah data datang.
+      if (S.followerTab !== 'auto' && S.followerTab !== 'binance') {
+        enterAnim($('#office-follower-body'));
+      }
     });
   });
   renderOfficeFollowerTab();
@@ -7369,7 +7515,7 @@ function acPctText(pct) {
 // hanya diikuti tidak pernah masuk. Sinyal sendiri selalu bisa auto
 // salin tanpa paywall (keputusan 5).
 async function renderAutoCopyTab(box) {
-  box.innerHTML = loadingHtml(t('loading'));
+  box.innerHTML = skelAutoCopyHtml();
   let subs = [];
   let ownTrader = null;
   let settings = [];
@@ -7383,6 +7529,7 @@ async function renderAutoCopyTab(box) {
     ]);
   } catch (e) {
     box.innerHTML = emptyNetErrHtml();
+    enterAnim(box);
     return;
   }
   const activeSubs = (subs || []).filter(isActiveSubscription);
@@ -7420,6 +7567,7 @@ async function renderAutoCopyTab(box) {
   box.innerHTML = `<div class="subcard"><h3>${esc(t('acTitle'))}</h3>`
     + (listHtml || `<div class="empty"><strong>${esc(t('acEmpty'))}</strong></div>`)
     + `</div><div class="subcard"><h3>${esc(t('acLogTitle'))}</h3>${logHtml}</div>`;
+  enterAnim(box);
   $$('[data-ac-toggle]', box).forEach((el) => {
     el.addEventListener('change', async () => {
       const traderId = el.dataset.acToggle;
@@ -7518,12 +7666,13 @@ function openAutoCopyRiskEditor(traderId, username, refDefault, pctDefault) {
 // binance_connections (RLS owner-only). Dialog Salin (R103a) +
 // kirim order (R103b) memanggil Edge Function binance-send-order.
 async function renderBinanceTab(box) {
-  box.innerHTML = loadingHtml(t('loading'));
+  box.innerHTML = skelBinanceHtml();
   let status = null;
   try {
     status = await api.getBinanceStatus();
   } catch (e) {
     box.innerHTML = emptyNetErrHtml();
+    enterAnim(box);
     return;
   }
   // R103a: simpan status koneksi untuk label status salinan.
@@ -7562,6 +7711,7 @@ async function renderBinanceTab(box) {
       <button class="btn" type="button" id="bin-disconnect">${esc(t('binDisconnect'))}</button>
       ${safetyHtml}
     </div>`;
+    enterAnim(box);
     $('#bin-disconnect', box).addEventListener('click', async () => {
       try {
         await api.disconnectBinance();
@@ -7593,6 +7743,7 @@ async function renderBinanceTab(box) {
     <div class="bin-result" id="bin-result" aria-live="polite"></div>
     ${safetyHtml}
   </div>`;
+  enterAnim(box);
   const secretInput = $('#bin-api-secret', box);
   const testBtn = $('#bin-test', box);
   testBtn.addEventListener('click', async () => {
@@ -7924,7 +8075,7 @@ function renderSettingsWithdraw(body) {
   // R123: kepala kartu, teks Wallet kiri dan ikon tambah kanan sejajar.
   let addBtn = '';
   if (S.walletLoading && !st) {
-    inner = loadingHtml(t('walLoading'));
+    inner = skelWalletHtml();
   } else if (S.walletError && !st) {
     inner = `<div class="empty">${esc(t('walLoadError'))}</div>`
       + `<div class="detail-actions"><button type="button" class="btn" id="wal-retry">${esc(t('walRetry'))}</button></div>`;
@@ -8216,7 +8367,7 @@ function paintPayDialog() {
   const tr = S.traders.find((x) => x.profile_id === pay.traderId);
   const name = traderHandle(tr || { profile_id: pay.traderId });
   if (pay.loading && !pay.state) {
-    body.innerHTML = loadingHtml(t('payLoading'));
+    body.innerHTML = skelPayHtml();
     return;
   }
   if (pay.error && !pay.state) {
@@ -9387,7 +9538,7 @@ function renderWalletAdmin(body) {
   const adm = S.wdAdmin;
   let inner;
   if (S.wdAdminLoading && !adm) {
-    inner = loadingHtml(t('wdAdminLoading'));
+    inner = skelAdminHtml();
   } else if (S.wdAdminError && !adm) {
     inner = `<div class="empty">${esc(t('wdAdminError'))}</div>`
       + `<div class="detail-actions"><button type="button" class="btn" id="wd-admin-retry">${esc(t('walRetry'))}</button></div>`;
@@ -9400,9 +9551,9 @@ function renderWalletAdmin(body) {
       + wdAdminRowsHtml(adm.queue || [], 'wdQueueEmpty') + `</div>`
       + `<div class="card"><h3 class="section">${esc(t('wdHistory'))}</h3>`
       + wdAdminRowsHtml(adm.history || [], 'wdHistoryEmpty') + `</div></div>`;
-  } else inner = loadingHtml(t('wdAdminLoading'));
+  } else inner = skelAdminHtml();
   body.innerHTML = walletPageTabsHtml()
-    + (adm ? inner : `<div class="card">${inner}</div>`);
+    + (adm || !S.wdAdminError ? inner : `<div class="card">${inner}</div>`);
   bindWalletPageTabs(body);
   const retry = $('#wd-admin-retry');
   if (retry) retry.addEventListener('click', () => {
@@ -9443,9 +9594,13 @@ function renderWallet() {
   const tab = S.walletTab === 'subs' ? 'subs' : 'tx';
   const range = S.walletRange;
   const st = S.dompet;
+  if (S.dompetLoading && !st) {
+    body.innerHTML = walletPageTabsHtml() + skelDompetHtml();
+    bindWalletPageTabs(body);
+    return;
+  }
   let listHtml;
-  if (S.dompetLoading && !st) listHtml = loadingHtml(t('dompetLoading'));
-  else if (S.dompetError && !st) {
+  if (S.dompetError && !st) {
     listHtml = `<div class="empty">${esc(t('dompetLoadError'))}</div>`
       + `<div class="detail-actions"><button type="button" class="btn" id="dompet-retry">${esc(t('walRetry'))}</button></div>`;
   } else listHtml = dompetRowsHtml(tab, range, S.walletCustom);
