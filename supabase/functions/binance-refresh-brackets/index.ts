@@ -10,7 +10,7 @@
 // {ok:false} (bukan error keras); cron berikutnya mencoba lagi.
 // Gagal refresh TIDAK mengubah apa pun di DB (brackets lama dibiarkan).
 
-import { createClient } from "jsr:@supabase/supabase-js@2";
+import { createClient } from "jsr:@supabase/supabase-js@2.120.0";
 import { cronSecretOk } from "../_shared/cron-auth.ts";
 import {
   BINANCE_TESTNET_BASE_URL,
