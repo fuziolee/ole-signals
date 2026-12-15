@@ -29,7 +29,7 @@
   <!-- R52/R61/R63/R64/R65: ?v=NN di-bump tiap ronde supaya CDN/browser tidak menyajikan
        bundle lama ≤5 menit setelah deploy (header live s-maxage=300).
        Bila lupa bump, kegagalan jinak: kembali ke jendela 5 menit. -->
-  <link rel="stylesheet" href="/css/style.css?v=208" />
+  <link rel="stylesheet" href="/css/style.css?v=209" />
 </head>
 <body>
   <div id="boot-splash" role="status" aria-live="polite">
@@ -164,9 +164,21 @@
 
   <!-- Auth (tampil bila belum masuk) -->
   <div class="app auth-wrap" id="auth-view" hidden>
-    <div class="logo" style="text-align:center; margin-bottom: 4px;">OLE <em>Signals</em></div>
-    <p class="sub" style="text-align:center;" data-i18n="authWelcome"></p>
+    <div class="auth-shell">
+    <div class="auth-hero">
+      <div class="logo">OLE <em>Signals</em></div>
+      <p class="auth-hero-text" data-i18n="authHero"></p>
+      <ul class="auth-points">
+        <li data-i18n="authPoint1"></li>
+        <li data-i18n="authPoint2"></li>
+        <li data-i18n="authPoint3"></li>
+      </ul>
+    </div>
     <div class="auth-card">
+      <div class="auth-head" id="auth-head">
+        <h1 id="auth-title"></h1>
+        <p class="sub" id="auth-subtitle"></p>
+      </div>
       <div class="notice err" id="auth-error" hidden></div>
       <div class="notice" id="auth-notice" hidden></div>
       <form id="auth-form">
@@ -187,6 +199,10 @@
           <label for="auth-password-confirm" data-i18n="passwordConfirm"></label>
           <div class="secret-input"><input id="auth-password-confirm" type="password" autocomplete="new-password" /><button class="secret-eye" type="button" data-secret-eye data-show-key="pwShow" data-hide-key="pwHide" aria-pressed="false"></button></div>
           <div class="hint match-hint" id="password-match-hint"></div>
+        </div>
+        <div class="field" id="auth-region-field" hidden>
+          <label for="auth-region" data-i18n="region"></label>
+          <select id="auth-region" autocomplete="country"></select>
         </div>
         <button class="btn primary" type="submit" id="auth-submit"></button>
       </form>
@@ -251,11 +267,13 @@
         <div class="notice" data-i18n="resetDone"></div>
         <button class="btn primary" type="button" id="reset-done-back" data-i18n="backToLogin"></button>
       </div>
-      <div class="row" id="auth-toggle-row" style="justify-content:center; margin-top: 12px;">
-        <button class="btn ghost" type="button" id="auth-toggle"></button>
+      <div class="auth-toggle-row" id="auth-toggle-row">
+        <span id="auth-toggle-q"></span>
+        <button class="linkbtn" type="button" id="auth-toggle"></button>
       </div>
+      <p class="auth-risk" data-i18n="authRisk"></p>
     </div>
-    <p class="foot" data-i18n-html="riskWarn"></p>
+    </div>
   </div>
 
   <!-- Verifikasi kartu bagikan (/v/SM-...?code=...) -->
@@ -270,6 +288,6 @@
 
   <script src="/js/qrcode.js"></script>
   <script src="/js/vendor/supabase-2.120.0.js"></script>
-  <script type="module" src="/js/app.js?v=208"></script>
+  <script type="module" src="/js/app.js?v=209"></script>
 </body>
 </html>
