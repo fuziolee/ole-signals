@@ -23,7 +23,7 @@
 //
 // Gerbang secret cron x-cron-secret (R158, _shared/cron-auth.ts). Kembalian hanya hitungan, tanpa data follower. Key/secret
 // TIDAK PERNAH ditulis ke log / dikembalikan ke klien.
-import { createClient } from "jsr:@supabase/supabase-js@2";
+import { createClient } from "jsr:@supabase/supabase-js@2.120.0";
 import { cronSecretOk } from "../_shared/cron-auth.ts";
 import {
   BinanceClient,
