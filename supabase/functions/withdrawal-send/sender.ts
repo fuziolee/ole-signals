@@ -499,6 +499,40 @@ async function platformTokenBalance(deps, cfg) {
   return BigInt(result);
 }
 
+// R159: batas atas gas. Transfer ERC20 biasa jauh di bawah ini;
+// RPC bohong yang menaikkan gasPrice/gasLimit ditolak sebelum
+// broadcast, BNB gas platform tidak terkuras.
+export const MAX_GAS_PRICE_WEI = 10n * 10n ** 9n; // 10 gwei
+export const MAX_GAS_LIMIT = 200000;
+const TRANSFER_TOPIC =
+  "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
+
+// Receipt status sukses saja tidak cukup: wajib tx hash sama,
+// kontrak token sama, dan log Transfer platform -> penerima dengan
+// jumlah persis. Receipt karangan tanpa log cocok tidak menandai
+// terkirim.
+export function receiptMatchesWithdrawal(receipt, cfg, w, amountWei, txHash) {
+  if (!receipt || receipt.status !== "0x1") return false;
+  if (String(receipt.transactionHash ?? "").toLowerCase()
+    !== String(txHash).toLowerCase()) return false;
+  if (String(receipt.to ?? "").toLowerCase()
+    !== cfg.token_contract.toLowerCase()) return false;
+  if (String(receipt.from ?? "").toLowerCase()
+    !== cfg.platform_address.toLowerCase()) return false;
+  const topic = (addr) => "0x" + addr.slice(2).toLowerCase().padStart(64, "0");
+  return (receipt.logs ?? []).some((log) =>
+    !log.removed
+    && String(log.address ?? "").toLowerCase()
+      === cfg.token_contract.toLowerCase()
+    && Array.isArray(log.topics) && log.topics.length >= 3
+    && log.topics[0].toLowerCase() === TRANSFER_TOPIC
+    && log.topics[1].toLowerCase() === topic(cfg.platform_address)
+    && log.topics[2].toLowerCase() === topic(w.destination_address)
+    && (() => {
+      try { return BigInt(log.data) === amountWei; } catch { return false; }
+    })());
+}
+
 async function loadConfig(deps) {
   const cfg = await rpcCall(deps, "get_withdrawal_send_config", {});
   if (!cfg || cfg.mode !== "testnet" || cfg.chain_id !== 97
@@ -559,12 +593,23 @@ export async function runWithdrawalSend(deps, withdrawalId) {
     return { ok: false, code: "chain_mismatch", withdrawal: w };
   }
 
+  const amountWei = decimalToWei(loaded.amount_usdt_text, 18);
   // Attempt sebelumnya: receipt dicek dulu sebelum kirim ulang.
   let reuseNonce = null;
   if (w.tx_hash) {
     const receipt = await ethRpc(deps, "eth_getTransactionReceipt", [w.tx_hash]);
     if (receipt) {
       if (receipt.status === "0x1") {
+        if (!receiptMatchesWithdrawal(receipt, cfg, w, amountWei, w.tx_hash)) {
+          const failed = await rpcCall(deps, "mark_withdrawal_failed", {
+            p_withdrawal_id: withdrawalId,
+            p_failure_kind: "unknown",
+            p_failure_detail: "receipt sukses tetapi log transfer tidak cocok",
+            p_tx_hash: w.tx_hash,
+            p_nonce: w.nonce,
+          });
+          return { ok: false, code: "unknown", withdrawal: failed.withdrawal };
+        }
         const sent = await rpcCall(deps, "mark_withdrawal_sent", {
           p_withdrawal_id: withdrawalId,
           p_tx_hash: w.tx_hash,
@@ -596,7 +641,6 @@ export async function runWithdrawalSend(deps, withdrawalId) {
     }
   }
 
-  const amountWei = decimalToWei(loaded.amount_usdt_text, 18);
   const tokenBalance = await platformTokenBalance(deps, cfg);
   if (tokenBalance < amountWei) {
     const failed = await rpcCall(deps, "mark_withdrawal_failed", {
@@ -640,6 +684,10 @@ export async function runWithdrawalSend(deps, withdrawalId) {
       data,
     }]));
     gasLimit = Number((estimate * 120n + 99n) / 100n);
+    if (gasPriceWei <= 0n || gasPriceWei > MAX_GAS_PRICE_WEI
+      || gasLimit <= 0 || gasLimit > MAX_GAS_LIMIT) {
+      throw new Error("gas_melebihi_batas");
+    }
     nonce = reuseNonce ?? parseInt(
       await ethRpc(deps, "eth_getTransactionCount", [cfg.platform_address, "pending"]),
       16,
@@ -715,6 +763,18 @@ export async function runWithdrawalSend(deps, withdrawalId) {
     ).catch(() => null);
     if (receipt) {
       if (receipt.status === "0x1") {
+        if (!receiptMatchesWithdrawal(
+          receipt, cfg, w, amountWei, signed.txHash,
+        )) {
+          const failed = await rpcCall(deps, "mark_withdrawal_failed", {
+            p_withdrawal_id: withdrawalId,
+            p_failure_kind: "unknown",
+            p_failure_detail: "receipt sukses tetapi log transfer tidak cocok",
+            p_tx_hash: signed.txHash,
+            p_nonce: nonce,
+          });
+          return { ok: false, code: "unknown", withdrawal: failed.withdrawal };
+        }
         const sent = await rpcCall(deps, "mark_withdrawal_sent", {
           p_withdrawal_id: withdrawalId,
           p_tx_hash: signed.txHash,
