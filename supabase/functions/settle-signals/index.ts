@@ -20,7 +20,7 @@
 // backstop). Kegagalan cancel TIDAK menggagalkan hasil settle.
 //
 // Key/secret TIDAK PERNAH ditulis ke log / dikembalikan.
-import { createClient } from "jsr:@supabase/supabase-js@2";
+import { createClient } from "jsr:@supabase/supabase-js@2.120.0";
 import { cronSecretOk } from "../_shared/cron-auth.ts";
 import {
   BinanceClient,
