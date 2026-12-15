@@ -16,16 +16,16 @@ import {
   BINANCE_TESTNET_BASE_URL,
   signBinance,
 } from "../_shared/binance.ts";
+import { ALLOWED_ORIGIN, foreignOriginResponse, supabaseFetch, timedFetch } from "../_shared/http.ts";
 
 const ACCOUNT_URL = `${BINANCE_TESTNET_BASE_URL}/fapi/v2/account`;
-const FETCH_TIMEOUT_MS = 10_000;
 
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
     status,
     headers: {
       "Content-Type": "application/json",
-      "Access-Control-Allow-Origin": "*",
+      "Access-Control-Allow-Origin": ALLOWED_ORIGIN,
     },
   });
 }
@@ -40,11 +40,13 @@ function mapBinanceCode(code: unknown): string {
 }
 
 Deno.serve(async (req) => {
+  const foreign = foreignOriginResponse(req);
+  if (foreign) return foreign;
   if (req.method === "OPTIONS") {
     return new Response(null, {
       status: 204,
       headers: {
-        "Access-Control-Allow-Origin": "*",
+        "Access-Control-Allow-Origin": ALLOWED_ORIGIN,
         "Access-Control-Allow-Methods": "POST, OPTIONS",
         "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
       },
@@ -64,7 +66,7 @@ Deno.serve(async (req) => {
   // (0) Auth: identitas pemanggil dari JWT, bukan dari body.
   const authHeader = req.headers.get("Authorization") ?? "";
   const userClient = createClient(supabaseUrl, anonKey, {
-    global: { headers: { Authorization: authHeader } },
+    global: { fetch: supabaseFetch, headers: { Authorization: authHeader } },
   });
   const { data: { user }, error: authError } = await userClient.auth.getUser();
   if (authError || !user) {
@@ -72,7 +74,7 @@ Deno.serve(async (req) => {
   }
 
   // (1) Key MILIK pemanggil sendiri via Vault (service_role saja).
-  const serviceClient = createClient(supabaseUrl, serviceRoleKey);
+  const serviceClient = createClient(supabaseUrl, serviceRoleKey, { global: { fetch: supabaseFetch } });
   const { data: keyRows, error: keyError } = await serviceClient
     .rpc("read_binance_key", { p_follower_id: user.id });
   if (keyError || !keyRows || (keyRows as unknown[]).length === 0) {
@@ -85,9 +87,8 @@ Deno.serve(async (req) => {
   try {
     const qs = `timestamp=${Date.now()}&recvWindow=5000`;
     const sig = await signBinance(keyRow.api_secret, qs);
-    const res = await fetch(`${ACCOUNT_URL}?${qs}&signature=${sig}`, {
+    const res = await timedFetch(`${ACCOUNT_URL}?${qs}&signature=${sig}`, {
       headers: { "X-MBX-APIKEY": keyRow.api_key, Accept: "application/json" },
-      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
     });
     const data: unknown = await res.json().catch(() => ({}));
     if (!res.ok) {
