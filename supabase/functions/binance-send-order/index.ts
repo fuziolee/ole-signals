@@ -60,13 +60,14 @@ import {
   placeCloseLegsBestEffort,
   type BinanceError,
 } from "../_shared/binance-orders.ts";
+import { ALLOWED_ORIGIN, foreignOriginResponse, supabaseFetch } from "../_shared/http.ts";
 
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
     status,
     headers: {
       "Content-Type": "application/json",
-      "Access-Control-Allow-Origin": "*",
+      "Access-Control-Allow-Origin": ALLOWED_ORIGIN,
     },
   });
 }
@@ -107,11 +108,13 @@ interface SignalRow {
 }
 
 Deno.serve(async (req) => {
+  const foreign = foreignOriginResponse(req);
+  if (foreign) return foreign;
   if (req.method === "OPTIONS") {
     return new Response(null, {
       status: 204,
       headers: {
-        "Access-Control-Allow-Origin": "*",
+        "Access-Control-Allow-Origin": ALLOWED_ORIGIN,
         "Access-Control-Allow-Methods": "POST, OPTIONS",
         "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
       },
@@ -130,7 +133,7 @@ Deno.serve(async (req) => {
 
   const authHeader = req.headers.get("Authorization") ?? "";
   const userClient = createClient(supabaseUrl, anonKey, {
-    global: { headers: { Authorization: authHeader } },
+    global: { fetch: supabaseFetch, headers: { Authorization: authHeader } },
   });
   const { data: { user }, error: authError } = await userClient.auth.getUser();
   if (authError || !user) {
@@ -152,7 +155,7 @@ Deno.serve(async (req) => {
     return json({ ok: false, code: "invalid", error: "action tidak dikenal." }, 400);
   }
 
-  const serviceClient = createClient(supabaseUrl, serviceRoleKey);
+  const serviceClient = createClient(supabaseUrl, serviceRoleKey, { global: { fetch: supabaseFetch } });
 
   const markFailed = async (code: string, httpStatus = 400) => {
     // R103b-fix2: jejak kegagalan di log fungsi (kode akhir + copyId;
@@ -196,7 +199,11 @@ Deno.serve(async (req) => {
       return json({ ok: false, code: "signal_active", error: "Sinyal sudah aktif; tutup posisi di Binance." }, 400);
     }
     if (!c.binance_order_id) {
-      await serviceClient.from("copies").delete().eq("id", copyId);
+      // R104f: cek hasil delete, gagal hapus jangan dilaporkan sukses.
+      const { error: delError } = await serviceClient.from("copies").delete().eq("id", copyId);
+      if (delError) {
+        return json({ ok: false, code: "cancel_failed", error: "Gagal menghapus salinan." }, 400);
+      }
       return json({ ok: true, cancelled: true, manual: true });
     }
     const { data: keyRows, error: keyError } = await serviceClient
@@ -263,7 +270,11 @@ Deno.serve(async (req) => {
         : "network";
       return json({ ok: false, code, error: "Gagal membatalkan order di Binance." }, code === "network" ? 502 : 400);
     }
-    await serviceClient.from("copies").delete().eq("id", copyId);
+    // R104f: cek hasil delete, gagal hapus jangan dilaporkan sukses.
+    const { error: delError } = await serviceClient.from("copies").delete().eq("id", copyId);
+    if (delError) {
+      return json({ ok: false, code: "cancel_failed", error: "Gagal menghapus salinan." }, 400);
+    }
     return json({ ok: true, cancelled: true });
   }
 
@@ -272,9 +283,20 @@ Deno.serve(async (req) => {
     return json({ ok: false, code: "signal_not_pending", error: "Sinyal sudah tidak PENDING." }, 400);
   }
   // (5) Tidak terkunci (paywall L5): mirror signal_locked_for.
+  // R104f: kirim p_reader_id eksplisit (3 argumen). sql/62 menambah
+  // overload 3-arg di samping versi 2-arg sql/30; panggilan 2-arg
+  // lewat PostgREST ambigu (300 PGRST203) dan mematikan SEMUA kirim
+  // manual sejak R104d. p_reader_id = follower pemilik salinan
+  // (cermin guard_copy_locked yang memakai new.follower_id).
   const { data: locked, error: lockError } = await userClient
-    .rpc("signal_locked_for", { p_trader_id: s.trader_id, p_status: s.status });
-  if (lockError || locked === true) {
+    .rpc("signal_locked_for", { p_trader_id: s.trader_id, p_status: s.status, p_reader_id: c.follower_id });
+  if (lockError) {
+    // R104f: galat RPC BUKAN terkunci, jangan samarkan sebagai
+    // paywall (itulah yang menyembunyikan PGRST203). Fail-closed
+    // dengan kode network supaya klien ber-toast jaringan.
+    return json({ ok: false, code: "network", error: "Tidak bisa memeriksa status langganan." }, 502);
+  }
+  if (locked === true) {
     return json({ ok: false, code: "locked", error: "Sinyal terkunci (langganan)." }, 403);
   }
   // (6) Tidak duplicate_flagged.
