@@ -10,7 +10,7 @@
 // mainnet yang mendukung eth_getLogs sebelum alamat diisi.
 // Gerbang secret cron x-cron-secret (R158, _shared/cron-auth.ts).
 // Kembalian hanya ringkasan hitungan.
-import { createClient } from "jsr:@supabase/supabase-js@2";
+import { createClient } from "jsr:@supabase/supabase-js@2.120.0";
 import { cronSecretOk } from "../_shared/cron-auth.ts";
 import { runScanner } from "./scanner.ts";
 import { ALLOWED_ORIGIN, foreignOriginResponse, supabaseFetch, timedFetch } from "../_shared/http.ts";
