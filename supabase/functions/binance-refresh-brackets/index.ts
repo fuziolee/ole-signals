@@ -18,10 +18,10 @@ import {
   parseLeverageBracketsFull,
   signBinance,
 } from "../_shared/binance.ts";
+import { ALLOWED_ORIGIN, foreignOriginResponse, supabaseFetch, timedFetch } from "../_shared/http.ts";
 
 const LEVERAGE_BRACKET_URL =
   `${BINANCE_TESTNET_BASE_URL}/fapi/v1/leverageBracket`;
-const FETCH_TIMEOUT_MS = 10_000;
 const MAX_KEY_TRIES = 3;
 
 function json(body: unknown, status = 200): Response {
@@ -29,17 +29,19 @@ function json(body: unknown, status = 200): Response {
     status,
     headers: {
       "Content-Type": "application/json",
-      "Access-Control-Allow-Origin": "*",
+      "Access-Control-Allow-Origin": ALLOWED_ORIGIN,
     },
   });
 }
 
 Deno.serve(async (req) => {
+  const foreign = foreignOriginResponse(req);
+  if (foreign) return foreign;
   if (req.method === "OPTIONS") {
     return new Response(null, {
       status: 204,
       headers: {
-        "Access-Control-Allow-Origin": "*",
+        "Access-Control-Allow-Origin": ALLOWED_ORIGIN,
         "Access-Control-Allow-Methods": "POST, OPTIONS",
         "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type, x-cron-secret",
       },
@@ -57,7 +59,7 @@ Deno.serve(async (req) => {
   if (!supabaseUrl || !serviceRoleKey) {
     return json({ ok: false, code: "config", error: "secret Supabase belum tersedia" }, 500);
   }
-  const serviceClient = createClient(supabaseUrl, serviceRoleKey);
+  const serviceClient = createClient(supabaseUrl, serviceRoleKey, { global: { fetch: supabaseFetch } });
 
   // (1) 3 follower terbaru yang terhubung (kunci pinjaman untuk dibaca).
   const { data: conns, error: connError } = await serviceClient
@@ -90,9 +92,8 @@ Deno.serve(async (req) => {
     try {
       const qs = `timestamp=${Date.now()}&recvWindow=5000`;
       const sig = await signBinance(keyRow.api_secret, qs);
-      const res = await fetch(`${LEVERAGE_BRACKET_URL}?${qs}&signature=${sig}`, {
+      const res = await timedFetch(`${LEVERAGE_BRACKET_URL}?${qs}&signature=${sig}`, {
         headers: { "X-MBX-APIKEY": keyRow.api_key, Accept: "application/json" },
-        signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
       });
       const data: unknown = await res.json().catch(() => ({}));
       if (!res.ok) {
