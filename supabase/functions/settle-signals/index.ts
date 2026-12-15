@@ -27,6 +27,7 @@ import {
   cancelOrdersForEndedSignals,
   type EndedCopyRow,
 } from "../_shared/binance-orders.ts";
+import { ALLOWED_ORIGIN, foreignOriginResponse, supabaseFetch } from "../_shared/http.ts";
 
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -36,11 +37,13 @@ function json(body: unknown, status = 200): Response {
 }
 
 Deno.serve(async (req) => {
+  const foreign = foreignOriginResponse(req);
+  if (foreign) return foreign;
   if (req.method === "OPTIONS") {
     return new Response(null, {
       status: 204,
       headers: {
-        "Access-Control-Allow-Origin": "*",
+        "Access-Control-Allow-Origin": ALLOWED_ORIGIN,
         "Access-Control-Allow-Methods": "POST, OPTIONS",
         "Access-Control-Allow-Headers": "authorization, content-type, x-cron-secret",
       },
@@ -59,7 +62,7 @@ Deno.serve(async (req) => {
     return json({ ok: false, error: "secret Supabase belum tersedia" }, 500);
   }
 
-  const supabase = createClient(supabaseUrl, serviceRoleKey);
+  const supabase = createClient(supabaseUrl, serviceRoleKey, { global: { fetch: supabaseFetch } });
   const { data, error } = await supabase.rpc("settle_signals");
   // R103b-fix14 (D3): cancel pass di bawah adalah jalur primer Q6 dan
   // TIDAK BOLEH bergantung pada suksesnya RPC settle. Dulu satu error
