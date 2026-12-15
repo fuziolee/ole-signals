@@ -719,7 +719,7 @@ function bindFollowSubscribe(root) {
       e.stopPropagation();
       const traderId = b.dataset.follow;
       const followed = isFollowing(traderId);
-      b.disabled = true;
+      if (!setBtnBusy(b, true)) return;
       try {
         if (followed) {
           await api.unfollowTrader(S.user.id, traderId);
@@ -753,7 +753,7 @@ function bindFollowSubscribe(root) {
         if (err && err.code === '42501') toast(t('usernameWarnFollower'), true);
         else toastNetwork();
       } finally {
-        b.disabled = false;
+        setBtnBusy(b, false);
       }
     });
   });
@@ -773,7 +773,9 @@ function bindFollowSubscribe(root) {
       if (!sub && !(subPriceOfTrader(traderId) > 0)) { toast(t('subscribeSoon')); return; }
       if (!S.user) { toast(t('subscribeSoon')); return; }
       if (!S.profile?.username) {
+        if (!setBtnBusy(b, true)) return;
         const ok = await ensureFollowerUsername();
+        setBtnBusy(b, false);
         if (!ok) return;
       }
       openPayDialog(traderId);
@@ -969,7 +971,7 @@ function bindNotifItems(container) {
     btn.addEventListener('click', async (e) => {
       e.stopPropagation();
       const yes = await confirmDialog(t('walNotMe'), t('walNotMeConfirm'), t('walNotMe'));
-      if (!yes) return;
+      if (!yes || !setBtnBusy(btn, true)) return;
       try {
         const res = await api.reportWalletNotMe(btn.dataset.walletNotme || null);
         if (res && res.ok) {
@@ -982,6 +984,8 @@ function bindNotifItems(container) {
         }
       } catch (err) {
         toastNetwork();
+      } finally {
+        setBtnBusy(btn, false);
       }
     });
   });
@@ -1022,6 +1026,7 @@ function renderNotifPanel() {
   if (markAll) {
     markAll.addEventListener('click', async (e) => {
       e.stopPropagation();
+      if (!setBtnBusy(markAll, true)) return;
       try {
         await api.markAllNotificationsRead(S.user.id);
         await loadNotifications();
@@ -1029,6 +1034,8 @@ function renderNotifPanel() {
         toast(t('toastNotifRead'));
       } catch (err) {
         toastNetwork();
+      } finally {
+        setBtnBusy(markAll, false);
       }
     });
   }
@@ -1091,6 +1098,40 @@ function enterAnim(el) {
   void el.offsetWidth;
   el.classList.add('r172-enter');
   el.addEventListener('animationend', () => el.classList.remove('r172-enter'), { once: true });
+}
+
+// R174: satu helper spinner tombol menunggu server. Isi, aria-label,
+// dan ukuran tombol disimpan lalu dipulihkan persis; tombol nonaktif
+// selama menunggu sehingga klik ganda tidak terkirim. Mengembalikan
+// false bila tombol sudah sibuk/nonaktif (pemanggil berhenti).
+const btnBusyPrev = new WeakMap();
+function setBtnBusy(btn, busy) {
+  if (!btn) return false;
+  if (busy) {
+    if (btnBusyPrev.has(btn) || btn.disabled) return false;
+    btnBusyPrev.set(btn, {
+      html: btn.innerHTML, aria: btn.getAttribute('aria-label'),
+      minWidth: btn.style.minWidth, minHeight: btn.style.minHeight,
+    });
+    btn.style.minWidth = btn.offsetWidth + 'px';
+    btn.style.minHeight = btn.offsetHeight + 'px';
+    btn.disabled = true;
+    btn.setAttribute('aria-busy', 'true');
+    btn.setAttribute('aria-label', t('loading'));
+    btn.innerHTML = '<span class="r91-spinner" aria-hidden="true"></span>';
+    return true;
+  }
+  const prev = btnBusyPrev.get(btn);
+  if (!prev) return false;
+  btnBusyPrev.delete(btn);
+  btn.innerHTML = prev.html;
+  btn.style.minWidth = prev.minWidth;
+  btn.style.minHeight = prev.minHeight;
+  btn.removeAttribute('aria-busy');
+  if (prev.aria === null) btn.removeAttribute('aria-label');
+  else btn.setAttribute('aria-label', prev.aria);
+  btn.disabled = false;
+  return true;
 }
 
 // ---------------------------------------------------------------- toast ---
@@ -1220,11 +1261,12 @@ export function confirmDialog(title, body, yesLabel) {
 
 // Ronde 22: satu jalur keluar dipakai sidebar dan Profil (HP).
 // (R25: jalur keluar dari dalam Pengaturan dihapus.)
-async function doLogout() {
+async function doLogout(btn) {
   const yes = await confirmDialog(t('confirmLogoutTitle'), '', t('yesLogout'));
-  if (!yes) return;
+  if (!yes || !setBtnBusy(btn, true)) return;
   clearSecrets();
   try { await api.signOut(); } catch (e) { /* tetap lanjut */ }
+  setBtnBusy(btn, false);
   clearSecrets();
   toast(t('toastSignedOut'));
 }
@@ -1407,7 +1449,7 @@ $$('#notif-badge, #notif-badge-hp').forEach((b) => {
     setNotifPanel(!S.notifOpen);
   });
 });
-$('#side-logout').addEventListener('click', () => doLogout());
+$('#side-logout').addEventListener('click', (e) => doLogout(e.currentTarget));
 // Ronde 22: ripple saat ditekan (preview) — satu span .ripple yang
 // mengembang dari titik tekan, lalu dihapus; tanpa setPointerCapture.
 document.addEventListener('pointerdown', (e) => {
@@ -1541,12 +1583,7 @@ $('#auth-form').addEventListener('submit', async (e) => {
     if (Date.now() < st.nextAllowedAt) { refreshLoginLock(); return; }
   }
   const btn = $('#auth-submit');
-  const btnLabel = btn.textContent;
-  btn.disabled = true;
-  // Ronde 91: login V2, tombol hanya spinner (tanpa teks "Memuat…").
-  // Tinggi tombol tetap 48px (min-height .btn.primary), tidak menciut.
-  btn.innerHTML = '<span class="r91-spinner" aria-hidden="true"></span>';
-  btn.setAttribute('aria-label', t('loading'));
+  if (!setBtnBusy(btn, true)) return;
   // R82: masuk BERHASIL = sesi sudah di tangan (data.session); tombol
   // JANGAN diaktifkan lagi di finally, rantai handleSession masih
   // berjalan dan form akan diganti showApp. Mengaktifkan lagi mengundang
@@ -1591,11 +1628,7 @@ $('#auth-form').addEventListener('submit', async (e) => {
     // R82: hanya aktifkan lagi bila TIDAK ada sesi (gagal / daftar
     // tanpa sesi). Masuk berhasil = tetap nonaktif "Memuat…" sampai
     // showApp mengganti form.
-    if (!authed) {
-      btn.disabled = false;
-      btn.textContent = btnLabel;
-      btn.removeAttribute('aria-label');
-    }
+    if (!authed) setBtnBusy(btn, false);
   }
   // Ronde 63 (amandemen): kunci (bila ada) diterapkan SETELAH finally
   // mengembalikan tombol. R82: lewati bila sudah masuk (authed).
@@ -1969,7 +2002,8 @@ function enterRecovery(session, opts = {}) {
 // Kembali ke layar masuk dari layar reset/berhasil: hapus dulu sesi
 // recovery yang tersimpan, supaya sesi itu tidak langsung memasukkan
 // pengguna saat boot berikutnya.
-async function exitRecoveryToLogin() {
+async function exitRecoveryToLogin(btn) {
+  if (!setBtnBusy(btn, true)) return;
   // Ronde 66: simpan dulu sesi recovery saat ini. signOut memancarkan
   // SIGNED_OUT dan handleSession men-null-kan S.session sebelum baris
   // unmark tercapai; bila unmark memakai S.session sesudah signOut, id
@@ -1987,6 +2021,7 @@ async function exitRecoveryToLogin() {
   disarmRecoveryPagehide();
   S.session = null;
   S.user = null;
+  setBtnBusy(btn, false);
   showAuthScreen('login');
 }
 
@@ -2002,11 +2037,12 @@ $('#sent-resend').addEventListener('click', async () => {
   const st = readBackoff('reset', email);
   if (Date.now() < st.nextAllowedAt) { refreshResendLock(); return; } // pengaman ganda
   const btn = $('#sent-resend');
-  btn.disabled = true;
+  if (!setBtnBusy(btn, true)) return;
   try {
     await api.requestPasswordReset(email);
     recordResend(email);
     toast(t('resendToast'));
+    setBtnBusy(btn, false);
     refreshResendLock();
   } catch (err) {
     const m = String(err?.message || '');
@@ -2014,16 +2050,18 @@ $('#sent-resend').addEventListener('click', async () => {
       const errBox = $('#auth-error');
       showNetErr(errBox);
       errBox.hidden = false;
+      setBtnBusy(btn, false);
       refreshResendLock();
     } else {
       recordResend(email);
       toast(t('resendToast'));
+      setBtnBusy(btn, false);
       refreshResendLock();
     }
   }
 });
-$('#reset-back').addEventListener('click', () => { exitRecoveryToLogin(); });
-$('#reset-done-back').addEventListener('click', () => { exitRecoveryToLogin(); });
+$('#reset-back').addEventListener('click', (e) => { exitRecoveryToLogin(e.currentTarget); });
+$('#reset-done-back').addEventListener('click', (e) => { exitRecoveryToLogin(e.currentTarget); });
 
 $('#forgot-form').addEventListener('submit', async (e) => {
   e.preventDefault();
@@ -2046,11 +2084,7 @@ $('#forgot-form').addEventListener('submit', async (e) => {
     return;
   }
   const btn = $('#forgot-submit');
-  const btnLabel = btn.textContent;
-  btn.disabled = true;
-  // Ronde 94: tombol hanya spinner (tanpa teks "Memuat…"), pola Masuk R91.
-  btn.innerHTML = '<span class="r91-spinner" aria-hidden="true"></span>';
-  btn.setAttribute('aria-label', t('loading'));
+  if (!setBtnBusy(btn, true)) return;
   try {
     await api.requestPasswordReset(email);
     recordResend(email); // percobaan #1, kunci 60 detik
@@ -2069,9 +2103,7 @@ $('#forgot-form').addEventListener('submit', async (e) => {
       showAuthScreen('sent');
     }
   } finally {
-    btn.disabled = false;
-    btn.textContent = btnLabel;
-    btn.removeAttribute('aria-label');
+    setBtnBusy(btn, false);
   }
 });
 
@@ -2086,11 +2118,7 @@ $('#reset-form').addEventListener('submit', async (e) => {
   if (pw !== $('#reset-confirm').value) { errBox.textContent = t('passwordMismatch'); errBox.hidden = false; return; }
   if (!S.session) { errBox.textContent = t('resetLinkInvalid'); errBox.hidden = false; return; }
   const btn = $('#reset-submit');
-  const btnLabel = btn.textContent;
-  btn.disabled = true;
-  // Ronde 94: tombol hanya spinner (tanpa teks "Memuat…"), pola Masuk R91.
-  btn.innerHTML = '<span class="r91-spinner" aria-hidden="true"></span>';
-  btn.setAttribute('aria-label', t('loading'));
+  if (!setBtnBusy(btn, true)) return;
   try {
     await api.updatePassword(pw);
     clearSecrets();
@@ -2099,9 +2127,7 @@ $('#reset-form').addEventListener('submit', async (e) => {
     errBox.textContent = resetErrorMessage(err);
     errBox.hidden = false;
   } finally {
-    btn.disabled = false;
-    btn.textContent = btnLabel;
-    btn.removeAttribute('aria-label');
+    setBtnBusy(btn, false);
   }
 });
 
@@ -2642,7 +2668,10 @@ function bindSignalCards(root) {
       if (act === 'detail') { openSignalDetail(id); return; }
       if (act === 'share') { const sg = findSignal(id); if (sg) downloadShareCard(sg); return; }
       if (act === 'copy') {
-        if (await copySignalText(id)) paintCopyButtons(id);
+        if (!setBtnBusy(btn, true)) return;
+        const copied = await copySignalText(id);
+        setBtnBusy(btn, false);
+        if (copied) paintCopyButtons(id);
         return;
       }
       if (act === 'edit') {
@@ -2654,7 +2683,7 @@ function bindSignalCards(root) {
         const sig = findSignal(id);
         if (!sig) return;
         const yes = await confirmDialog(t('confirmCancelTitle'), t('confirmCancelBody'), t('yesCancel'));
-        if (!yes) return;
+        if (!yes || !setBtnBusy(btn, true)) return;
         try {
           const res = await api.cancelSignal(sig.id);
           if (!res.ok) { toast(rpcErrorMessage(res), true); return; }
@@ -2664,6 +2693,8 @@ function bindSignalCards(root) {
           await renderHome();
         } catch (err) {
           toastNetwork();
+        } finally {
+          setBtnBusy(btn, false);
         }
       }
     });
@@ -3052,7 +3083,7 @@ async function openCopyForm(sig, o) {
     const inp = readInputs();
     const v = validateCopySignal({ entry, stopLoss: sl, notional: inp.notional, leverage: inp.leverage, refBalanceUsd: inp.ref, stepSize, minNotional, maxLeverage: maxLev, leverageBrackets: brackets, bracketsUpdatedAt });
     if (!v.ok) { submitErr = ''; paint(); return; }
-    btn.disabled = true;
+    if (!setBtnBusy(btn, true)) return;
     try {
       // Ronde 103a-fix1: mode edit memanggil update_copy (sql/51),
       // bukan copy_signal (yang idempoten dan mengembalikan baris lama).
@@ -3065,8 +3096,8 @@ async function openCopyForm(sig, o) {
         // R103b-fix55: lewat submitErr + paint(), bukan tulis
         // langsung ke #cp-errors (paint() asinkron menimpanya).
         submitErr = res.message || rpcErrorMessage(res) || t('errInvalid');
+        setBtnBusy(btn, false);
         paint();
-        btn.disabled = false;
         return;
       }
       // Sukses (atau duplikat idempoten): muat ulang salinan dari server
@@ -3092,8 +3123,8 @@ async function openCopyForm(sig, o) {
           if (!sendRes || !sendRes.ok) {
             // R103b-fix55: lewat submitErr + paint() (lihat di atas).
             submitErr = sendErrorMessage(sendRes);
+            setBtnBusy(btn, false);
             paint();
-            btn.disabled = false;
             return;
           }
           try {
@@ -3131,8 +3162,8 @@ async function openCopyForm(sig, o) {
     } catch (e) {
       // R103b-fix55: lewat submitErr + paint() (lihat di atas).
       submitErr = t('errNetwork');
+      setBtnBusy(btn, false);
       paint();
-      btn.disabled = false;
     }
   });
 }
@@ -3169,7 +3200,7 @@ function openCopySuccess(sig, res, connected, copiedText, sendRes = null) {
   $('#cp-close').onclick = closeOverlay;
   const retryBtn = $('#cp-retry');
   if (retryBtn && copy) retryBtn.onclick = async () => {
-    retryBtn.disabled = true;
+    if (!setBtnBusy(retryBtn, true)) return;
     let r2 = null;
     try { r2 = await api.sendCopyOrder(copy.id, {}); } catch (e) { r2 = { ok: false, code: 'network' }; }
     if (r2 && r2.ok) {
@@ -3179,7 +3210,7 @@ function openCopySuccess(sig, res, connected, copiedText, sendRes = null) {
       } catch (e) { /* abaikan */ }
       openCopySuccess(sig, res, connected, copiedText, r2);
     } else {
-      retryBtn.disabled = false;
+      setBtnBusy(retryBtn, false);
       toast(sendErrorMessage(r2), true);
     }
   };
@@ -3238,7 +3269,7 @@ async function openCopySummary(signalId) {
   // selesai. 'replacing' memakai action replace (klaim idempotensi).
   const retryBtn = $('#cp-retry');
   if (retryBtn) retryBtn.onclick = async () => {
-    retryBtn.disabled = true;
+    if (!setBtnBusy(retryBtn, true)) return;
     let r2 = null;
     try { r2 = await api.sendCopyOrder(copy.id, { replace: copy.order_status === 'replacing' }); } catch (e) { r2 = { ok: false, code: 'network' }; }
     if (r2 && r2.ok) {
@@ -3248,7 +3279,7 @@ async function openCopySummary(signalId) {
       } catch (e) { /* abaikan */ }
       openCopySummary(signalId);
     } else {
-      retryBtn.disabled = false;
+      setBtnBusy(retryBtn, false);
       toast(sendErrorMessage(r2), true);
     }
   };
@@ -3261,7 +3292,7 @@ async function openCopySummary(signalId) {
   if (uncopyBtn) uncopyBtn.onclick = async () => {
     const sigLabel = (isLockedOrHidden(sig) || isHistoryLockedForMe(sig)) ? t('lockedTitle') : `${sig.pair} ${sig.direction} ${sig.entry}`;
     const yes = await confirmDialog(t('confirmUncopyTitle'), t('confirmUncopyBody', { sig: sigLabel }), t('yesDelete'));
-    if (!yes) return;
+    if (!yes || !setBtnBusy(uncopyBtn, true)) return;
     try {
       // Ronde 103b: bila ada order Binance, batalkan ordernya dulu.
       await uncopyCopy(copy.id);
@@ -3274,6 +3305,8 @@ async function openCopySummary(signalId) {
       renderHomeList();
     } catch (e) {
       toast(sendErrorMessage({ ok: false, code: String(e.message || '') }), true);
+    } finally {
+      setBtnBusy(uncopyBtn, false);
     }
   };
 }
@@ -4188,7 +4221,10 @@ async function openSignalDetail(id) {
   const copyBtn = $('#ov-copy');
   if (copyBtn) {
     copyBtn.onclick = async () => {
-      if (await copySignalText(sig.id)) { copyBtn.innerHTML = ICONS.check + ' ' + t('copied'); paintCopyButtons(sig.id); }
+      if (!setBtnBusy(copyBtn, true)) return;
+      const copied = await copySignalText(sig.id);
+      setBtnBusy(copyBtn, false);
+      if (copied) { copyBtn.innerHTML = ICONS.check + ' ' + t('copied'); paintCopyButtons(sig.id); }
     };
   }
   const shareBtn = $('#ov-share');
@@ -4824,7 +4860,7 @@ function bindJournalRows(root) {
         const eff = sig || snap;
         const sigLabel = !eff ? '' : ((isLockedOrHidden(eff) || isHistoryLockedForMe(eff)) ? t('lockedTitle') : `${eff.pair} ${eff.direction} ${eff.entry}`); // Ronde 84: baris riwayat terkunci memakai judul terkunci
         const yes = await confirmDialog(t('confirmUncopyTitle'), t('confirmUncopyBody', { sig: sigLabel }), t('yesDelete'));
-        if (!yes) return;
+        if (!yes || !setBtnBusy(b, true)) return;
         // Ronde 8b (a): hapus salinan dari state lokal SEBELUM render
         // ulang — kalau tidak, kartu sinyal tetap menampilkan
         // "Sudah disalin" karena S.copiedIds masih berisi id sinyalnya.
@@ -4841,6 +4877,8 @@ function bindJournalRows(root) {
         renderHomeList(); // kartu feed ikut diperbarui tanpa reload
       } catch (e) {
         toast(sendErrorMessage({ ok: false, code: String(e.message || '') }), true);
+      } finally {
+        setBtnBusy(b, false);
       }
     });
   });
@@ -6148,7 +6186,7 @@ function bindSubscriptionPriceForm(slot, row, editing) {
       return;
     }
     const saveBtn = slot.querySelector('#subs-price-save');
-    if (saveBtn) saveBtn.disabled = true;
+    if (saveBtn && !setBtnBusy(saveBtn, true)) return;
     try {
       const res = await api.setSubscriptionPrice(price);
       if (!res.ok) { toast(rpcErrorMessage(res), true); return; }
@@ -6159,7 +6197,7 @@ function bindSubscriptionPriceForm(slot, row, editing) {
     } catch (err) {
       toastNetwork();
     } finally {
-      if (saveBtn) saveBtn.disabled = false;
+      if (saveBtn) setBtnBusy(saveBtn, false);
     }
   });
 }
@@ -6698,13 +6736,7 @@ function bindSignalForm(editing) {
     if (code === 'pair') { errBox.textContent = t('errPair'); return; }
     if (code === 'invalid') { errBox.textContent = t('errInvalid'); return; }
     const btn = $('#sf-submit');
-    btn.disabled = true;
-    // Ronde 103a-fix1: status loading pola tombol Masuk R91 (hanya
-    // spinner, tanpa teks); isi tombol dikembalikan persis di finally
-    // (termasuk ikon kunci saat perlu username).
-    const prevBtnHtml = btn.innerHTML;
-    btn.innerHTML = '<span class="r91-spinner" aria-hidden="true"></span>';
-    btn.setAttribute('aria-label', t('loading'));
+    if (!setBtnBusy(btn, true)) return;
     try {
       let res;
       if (editing) {
@@ -6747,9 +6779,8 @@ function bindSignalForm(editing) {
     } catch (err) {
       showNetErr(errBox);
     } finally {
-      btn.innerHTML = prevBtnHtml;
-      btn.removeAttribute('aria-label');
-      btn.disabled = false;
+      setBtnBusy(btn, false);
+      refreshRiskBox();
     }
   });
 }
@@ -6898,6 +6929,8 @@ function bindUsernameForm(root, kind, onDone) {
       // pengaman bila form tersubmit lewat jalan lain).
       const cur = kind === 'trader' ? (S.trader?.username || '') : (S.profile?.username || '');
       if (ui.draft === cur) return;
+      const submitBtn = form.querySelector('button[type="submit"]');
+      if (!setBtnBusy(submitBtn, true)) return;
       try {
         const r = await api.checkUsername(kind, ui.draft);
         if (!r.ok) {
@@ -6911,6 +6944,8 @@ function bindUsernameForm(root, kind, onDone) {
         onDone();
       } catch (err) {
         toastNetwork();
+      } finally {
+        setBtnBusy(submitBtn, false);
       }
     });
   }
@@ -6919,7 +6954,7 @@ function bindUsernameForm(root, kind, onDone) {
     confirmBtn.addEventListener('click', async () => {
       const value = ui.pending;
       ui.pending = null;
-      confirmBtn.disabled = true;
+      if (!setBtnBusy(confirmBtn, true)) return;
       try {
         let res;
         if (kind === 'trader') {
@@ -6945,6 +6980,8 @@ function bindUsernameForm(root, kind, onDone) {
       } catch (err) {
         toastNetwork();
         onDone();
+      } finally {
+        setBtnBusy(confirmBtn, false);
       }
     });
   }
@@ -7133,7 +7170,7 @@ function renderOfficeTraderTab(editing = null) {
       resetBtn.addEventListener('click', async () => {
         const yes = await confirmDialog(t('resetConfirmTitle'), t('resetConfirmBody'), t('resetConfirmYes'));
         if (!yes) return;
-        resetBtn.disabled = true;
+        if (!setBtnBusy(resetBtn, true)) return;
         try {
           const res = await api.resetTraderStats();
           if (!res.ok) { toast(rpcErrorMessage(res), true); return; }
@@ -7144,7 +7181,7 @@ function renderOfficeTraderTab(editing = null) {
         } catch (err) {
           toastNetwork();
         } finally {
-          resetBtn.disabled = false;
+          setBtnBusy(resetBtn, false);
         }
       });
     }
@@ -7186,6 +7223,7 @@ function renderOfficeTraderTab(editing = null) {
     const trDone = $('#trader-photo-done');
     if (trDone) {
       trDone.addEventListener('click', async () => {
+        if (!setBtnBusy(trDone, true)) return;
         try {
           if (S.photoUploadDraft.trader) {
             // Terapkan foto yang di-stage (hapus file lama setelah
@@ -7205,6 +7243,8 @@ function renderOfficeTraderTab(editing = null) {
           renderOfficeTraderTab();
         } catch (e) {
           toast(t('photoError'), true);
+        } finally {
+          setBtnBusy(trDone, false);
         }
       });
     }
@@ -7573,6 +7613,7 @@ async function renderAutoCopyTab(box) {
       const traderId = el.dataset.acToggle;
       const want = el.checked;
       el.disabled = true;
+      el.setAttribute('aria-busy', 'true');
       let res = null;
       try { res = await api.setAutoCopyEnabled(traderId, want); } catch (e) { res = null; }
       if (!res || res.ok !== true) {
@@ -7580,6 +7621,7 @@ async function renderAutoCopyTab(box) {
         toast((res && res.message) || t('errNetwork'), true);
       }
       el.disabled = false;
+      el.removeAttribute('aria-busy');
     });
   });
   $$('[data-ac-edit]', box).forEach((b) => {
@@ -7640,14 +7682,14 @@ function openAutoCopyRiskEditor(traderId, username, refDefault, pctDefault) {
   saveBtn.addEventListener('click', async () => {
     const v = paint();
     if (!v.ok) return;
-    saveBtn.disabled = true;
+    if (!setBtnBusy(saveBtn, true)) return;
     let res = null;
     try {
       res = await api.setAutoCopyRisk(traderId, Number(refInput.value), Number(pctInput.value));
     } catch (e) { res = null; }
     if (!res || res.ok !== true) {
       submitErr = (res && res.message) || t('errNetwork');
-      saveBtn.disabled = false;
+      setBtnBusy(saveBtn, false);
       paint();
       return;
     }
@@ -7712,7 +7754,8 @@ async function renderBinanceTab(box) {
       ${safetyHtml}
     </div>`;
     enterAnim(box);
-    $('#bin-disconnect', box).addEventListener('click', async () => {
+    $('#bin-disconnect', box).addEventListener('click', async (e) => {
+      if (!setBtnBusy(e.currentTarget, true)) return;
       try {
         await api.disconnectBinance();
         toast(t('binDisconnectDone'));
@@ -7754,8 +7797,7 @@ async function renderBinanceTab(box) {
       result.innerHTML = `<div class="bin-result-err"><b>${esc(t('binTestIncomplete'))}</b><span>${esc(t('binTestIncompleteSub'))}</span></div>`;
       return;
     }
-    testBtn.disabled = true;
-    testBtn.textContent = t('binTestBusy');
+    if (!setBtnBusy(testBtn, true)) return;
     result.innerHTML = '';
     let res = null;
     try {
@@ -7767,8 +7809,7 @@ async function renderBinanceTab(box) {
     // nilai key tidak pernah menetap di DOM.
     $('#bin-api-key', box).value = '';
     clearSecrets(box);
-    testBtn.disabled = false;
-    testBtn.textContent = t('binTestBtn');
+    setBtnBusy(testBtn, false);
     if (res && res.ok) {
       // Sukses: muat ulang tab sebagai kartu Tersambung.
       renderBinanceTab(box);
@@ -7930,6 +7971,7 @@ async function renderProfile() {
   const photoDone = $('#profile-photo-done');
   if (photoDone) {
     photoDone.addEventListener('click', async () => {
+      if (!setBtnBusy(photoDone, true)) return;
       try {
         if (S.photoUploadDraft.profile) {
           const oldUrl = S.profile?.avatar_url || null;
@@ -7947,6 +7989,8 @@ async function renderProfile() {
         renderProfile();
       } catch (e) {
         toast(t('photoError'), true);
+      } finally {
+        setBtnBusy(photoDone, false);
       }
     });
   }
@@ -7964,7 +8008,7 @@ async function renderProfile() {
   if (photoBtn) photoBtn.addEventListener('click', () => { const inp = $('#profile-photo-input'); if (inp) inp.click(); });
   $('#menu-settings').addEventListener('click', () => { S.settingsSub = null; S.settingsOrigin = 'settings'; showView('settings'); });
   $('#menu-helpguide').addEventListener('click', () => { S.guideSub = null; S.helpGuideTab = 'guide'; showView('helpguide'); });
-  $('#menu-logout').addEventListener('click', doLogout);
+  $('#menu-logout').addEventListener('click', (e) => doLogout(e.currentTarget));
   const prowKyc = $('#prow-kyc');
   if (prowKyc) prowKyc.addEventListener('click', () => { S.profileSub = 'kyc'; renderProfile(); enterAnim($('#profile-body')); });
   const prowDetail = $('#prow-detail');
@@ -8150,7 +8194,7 @@ function renderSettingsWithdraw(body) {
   refreshCodeCooldowns();
   if (!st && !S.walletLoading) loadWalletState();
   const retry = $('#wal-retry');
-  if (retry) retry.addEventListener('click', () => { loadWalletState(); renderSettings(); });
+  if (retry) retry.addEventListener('click', () => { if (setBtnBusy(retry, true)) { loadWalletState(); renderSettings(); } });
   const addOpen = $('#wal-add-open');
   if (addOpen) addOpen.addEventListener('click', () => {
     S.walletAddOpen = true;
@@ -8188,8 +8232,9 @@ function renderSettingsWithdraw(body) {
       opts = { walletId: (pending && pending.wallet_id)
         || (S.walletCodeAction && S.walletCodeAction.walletId) };
     }
-    getCode.disabled = true;
+    if (!setBtnBusy(getCode, true)) return;
     const res = await api.requestWalletChange(kind, opts);
+    setBtnBusy(getCode, false);
     if (res && res.ok) {
       S.walletCodeAction = { kind, walletId: opts.walletId || null };
       startCodeCooldown('wallet-' + kind);
@@ -8198,13 +8243,14 @@ function renderSettingsWithdraw(body) {
     } else {
       errBox.textContent = walletErrText(res);
       errBox.hidden = false;
-      getCode.disabled = false;
       refreshCodeCooldowns();
     }
   });
   $$('[data-wal-main]', body).forEach((btn) => {
     btn.addEventListener('click', async () => {
+      if (!setBtnBusy(btn, true)) return;
       const res = await api.setMainWallet(btn.dataset.walMain);
+      setBtnBusy(btn, false);
       if (res && res.ok) { toast(t('walMainChanged')); await loadWalletState(); }
       else toast(walletErrText(res), true);
     });
@@ -8225,7 +8271,10 @@ function renderSettingsWithdraw(body) {
       errBox.hidden = false;
       return;
     }
+    const submitBtn = codeForm.querySelector('button[type="submit"]');
+    if (!setBtnBusy(submitBtn, true)) return;
     const res = await api.confirmWalletChange(pending.id, $('#wal-code').value.trim());
+    setBtnBusy(submitBtn, false);
     if (res && res.ok) {
       S.walletAddOpen = false;
       S.walletCodeAction = null;
@@ -8242,6 +8291,8 @@ function renderSettingsWithdraw(body) {
     e.preventDefault();
     const pw = $('#wal-pw').value;
     if (!passwordValid(pw)) { toast(t('authErrWeak'), true); return; }
+    const submitBtn = pwForm.querySelector('button[type="submit"]');
+    if (!setBtnBusy(submitBtn, true)) return;
     try {
       await api.updatePassword(pw);
       clearSecrets();
@@ -8249,6 +8300,8 @@ function renderSettingsWithdraw(body) {
       await loadWalletState();
     } catch (err) {
       toastNetwork();
+    } finally {
+      setBtnBusy(submitBtn, false);
     }
   });
   const reqUnfreeze = $('#wal-request-unfreeze');
@@ -8258,7 +8311,9 @@ function renderSettingsWithdraw(body) {
   });
   const cancelUnfreeze = $('#wal-cancel-unfreeze');
   if (cancelUnfreeze) cancelUnfreeze.addEventListener('click', async () => {
+    if (!setBtnBusy(cancelUnfreeze, true)) return;
     const res = await api.cancelUnfreezeWallet();
+    setBtnBusy(cancelUnfreeze, false);
     if (res && res.ok) { toast(t('walUnfreezeCancelled')); await loadWalletState(); }
     else toast(walletErrText(res), true);
   });
@@ -8375,7 +8430,7 @@ function paintPayDialog() {
       + `<div class="detail-actions"><button type="button" class="btn ghost" id="pay-close">${esc(t('close'))}</button>`
       + `<button type="button" class="btn primary" id="pay-retry">${esc(t('walRetry'))}</button></div>`;
     $('#pay-close').onclick = closeOverlay;
-    $('#pay-retry').onclick = () => { pay.loading = true; pay.error = false; paintPayDialog(); loadPayState(); };
+    $('#pay-retry').onclick = (e) => { if (!setBtnBusy(e.currentTarget, true)) return; pay.loading = true; pay.error = false; paintPayDialog(); loadPayState(); };
     return;
   }
   const st = pay.state;
@@ -8428,12 +8483,13 @@ function paintPayDialog() {
     };
     $('#pay-copy-address').onclick = () => copyText(ticket.platform_address);
     $('#pay-copy-amount').onclick = () => copyText(String(ticket.amount_due_usdt));
-    $('#pay-cancel-ticket').onclick = async () => {
-      if (pay.busy) return;
+    $('#pay-cancel-ticket').onclick = async (e) => {
+      if (pay.busy || !setBtnBusy(e.currentTarget, true)) return;
       pay.busy = true;
       pay.cancelled = true;
       const res = await api.cancelPaymentTicket(ticket.id).catch(() => null);
       pay.busy = false;
+      setBtnBusy(e.currentTarget, false);
       if (res && res.ok) { pay.expired = false; await loadPayState(); }
       else toast((res && res.message) || t('errNetwork'), true);
     };
@@ -8471,23 +8527,23 @@ function paintPayDialog() {
   };
   const create = $('#pay-create');
   if (create) create.onclick = async () => {
-    if (pay.busy) return;
+    if (pay.busy || !setBtnBusy(create, true)) return;
     pay.busy = true;
     pay.cancelled = false;
-    paintPayDialog();
     const res = await api.createPaymentTicket(pay.traderId, pay.useDompet).catch(() => null);
     pay.busy = false;
+    setBtnBusy(create, false);
     if (res && res.ok) { pay.expired = false; await loadPayState(); }
     else if (res && res.code === 'dompet_covers') { pay.useDompet = true; paintPayDialog(); }
     else { toast((res && res.message) || t('errNetwork'), true); paintPayDialog(); }
   };
   const fromDompet = $('#pay-from-dompet');
   if (fromDompet) fromDompet.onclick = async () => {
-    if (pay.busy) return;
+    if (pay.busy || !setBtnBusy(fromDompet, true)) return;
     pay.busy = true;
-    paintPayDialog();
     const res = await api.paySubscriptionFromDompet(pay.traderId).catch(() => null);
     pay.busy = false;
+    setBtnBusy(fromDompet, false);
     if (res && res.ok) {
       pay.successEndsAt = res.ends_at;
       try { S.mySubs = await api.listMySubscriptions(S.user.id); } catch (e) { /* abaikan */ }
@@ -8663,12 +8719,13 @@ function renderSettingsAcctNameEdit(body) {
     if (!v || v === cur) return;
     const errBox = $('#acct-name-err');
     errBox.textContent = '';
-    saveBtn.disabled = true;
+    if (!setBtnBusy(saveBtn, true)) return;
     try {
       const res = await api.setProfileName(v);
       if (!res.ok) {
         errBox.textContent = (res && res.message) || rpcErrorMessage(res) || t('errNetwork');
-        saveBtn.disabled = false;
+        setBtnBusy(saveBtn, false);
+        refresh();
         return;
       }
       toast(t('nameSaved'));
@@ -8677,7 +8734,8 @@ function renderSettingsAcctNameEdit(body) {
       renderSettings();
     } catch (err) {
       showNetErr(errBox);
-      saveBtn.disabled = false;
+      setBtnBusy(saveBtn, false);
+      refresh();
     }
   });
 }
@@ -8757,6 +8815,8 @@ function bindAcctUsernameEdit(root, kind, inCooldown) {
       const cur = curOf();
       if (!ui.draft || ui.draft === cur) return;
       const errBox = root.querySelector('[data-username-err]');
+      const submitBtn = form.querySelector('button[type="submit"]');
+      if (!setBtnBusy(submitBtn, true)) return;
       try {
         const r = await api.checkUsername(kind, ui.draft);
         if (!r.ok) {
@@ -8784,6 +8844,9 @@ function bindAcctUsernameEdit(root, kind, inCooldown) {
         renderSettings();
       } catch (err) {
         if (errBox) errBox.textContent = t('errNetwork');
+      } finally {
+        setBtnBusy(submitBtn, false);
+        paint();
       }
     });
   }
@@ -8870,15 +8933,27 @@ function renderSettingsPwForm(body) {
     }
     return true;
   };
-  const setBusy = (v) => {
+  let busyBtn = null;
+  const setBusy = (v, btn) => {
     busy = v;
-    $('#pw-get-code').disabled = v;
-    $('#pw-send').disabled = v;
-    if (!v) refreshCodeCooldowns();
+    if (v) {
+      busyBtn = btn;
+      [$('#pw-get-code'), $('#pw-send')].forEach((b) => {
+        if (b && b !== btn) b.disabled = true;
+      });
+      setBtnBusy(btn, true);
+    } else {
+      setBtnBusy(busyBtn, false);
+      busyBtn = null;
+      [$('#pw-get-code'), $('#pw-send')].forEach((b) => {
+        if (b) b.disabled = false;
+      });
+      refreshCodeCooldowns();
+    }
   };
   $('#pw-get-code').addEventListener('click', async () => {
     if (busy || !readPwForm()) return;
-    setBusy(true);
+    setBusy(true, $('#pw-get-code'));
     try {
       const res = await api.requestPasswordChange();
       if (res && res.ok) {
@@ -8906,7 +8981,7 @@ function renderSettingsPwForm(body) {
       showErr(t('secEmailGetCodeFirst'));
       return;
     }
-    setBusy(true);
+    setBusy(true, $('#pw-send'));
     try {
       const res = await api.confirmPasswordChange(
         requestId, $('#pw-code').value.trim(), pwNew.value);
@@ -8974,17 +9049,29 @@ function renderSettingsEmailForm(body) {
     }
     return em;
   };
-  const setBusy = (v) => {
+  let busyBtn = null;
+  const setBusy = (v, btn) => {
     busy = v;
-    $('#em-get-code').disabled = v;
-    $('#em-send').disabled = v;
-    if (!v) refreshCodeCooldowns();
+    if (v) {
+      busyBtn = btn;
+      [$('#em-get-code'), $('#em-send')].forEach((b) => {
+        if (b && b !== btn) b.disabled = true;
+      });
+      setBtnBusy(btn, true);
+    } else {
+      setBtnBusy(busyBtn, false);
+      busyBtn = null;
+      [$('#em-get-code'), $('#em-send')].forEach((b) => {
+        if (b) b.disabled = false;
+      });
+      refreshCodeCooldowns();
+    }
   };
   $('#em-get-code').addEventListener('click', async () => {
     if (busy) return;
     const em = readEmailForm();
     if (!em) return;
-    setBusy(true);
+    setBusy(true, $('#em-get-code'));
     try {
       const res = await api.requestEmailChange(em, $('#em-password').value);
       if (res && res.ok) {
@@ -9014,7 +9101,7 @@ function renderSettingsEmailForm(body) {
       showErr(t('secEmailGetCodeFirst'));
       return;
     }
-    setBusy(true);
+    setBusy(true, $('#em-send'));
     try {
       const res = await api.confirmEmailChange(
         requestId, $('#em-code').value.trim(), $('#em-password').value);
@@ -9386,13 +9473,13 @@ function openWithdrawalDetail(w, admin) {
   $('#ov-close').addEventListener('click', closeOverlay);
   const approveBtn = $('#wd-approve');
   if (approveBtn) approveBtn.addEventListener('click', async () => {
-    approveBtn.disabled = true;
+    if (!setBtnBusy(approveBtn, true)) return;
     const rejectBtn = $('#wd-reject');
     if (rejectBtn) rejectBtn.disabled = true;
     const approved = await api.approveWithdrawal(w.id).catch(() => null);
     if (!approved || !approved.ok) {
       toast(walletErrText(approved), true);
-      approveBtn.disabled = false;
+      setBtnBusy(approveBtn, false);
       if (rejectBtn) rejectBtn.disabled = false;
       return;
     }
@@ -9406,7 +9493,9 @@ function openWithdrawalDetail(w, admin) {
   });
   const rejectBtn = $('#wd-reject');
   if (rejectBtn) rejectBtn.addEventListener('click', async () => {
-    rejectBtn.disabled = true;
+    if (!setBtnBusy(rejectBtn, true)) return;
+    const approveBtn2 = $('#wd-approve');
+    if (approveBtn2) approveBtn2.disabled = true;
     const res = await api.rejectWithdrawal(w.id).catch(() => null);
     if (res && res.ok) {
       toast(t('wdRejected'));
@@ -9415,7 +9504,8 @@ function openWithdrawalDetail(w, admin) {
       loadDompetState();
     } else {
       toast(walletErrText(res), true);
-      rejectBtn.disabled = false;
+      setBtnBusy(rejectBtn, false);
+      if (approveBtn2) approveBtn2.disabled = false;
     }
   });
 }
@@ -9480,8 +9570,9 @@ function openWithdrawForm() {
       errBox.hidden = false;
       return;
     }
-    btn.disabled = true;
+    if (!setBtnBusy(btn, true)) return;
     const res = await api.requestWithdrawalCode(amount).catch(() => null);
+    setBtnBusy(btn, false);
     if (res && res.ok) {
       requestId = res.request_id;
       amountAtCode = amount;
@@ -9490,7 +9581,6 @@ function openWithdrawForm() {
     } else {
       errBox.textContent = walletErrText(res);
       errBox.hidden = false;
-      btn.disabled = false;
       refreshCodeCooldowns();
     }
   });
@@ -9503,9 +9593,10 @@ function openWithdrawForm() {
       return;
     }
     const submit = $('#wd-submit');
-    submit.disabled = true;
+    if (!setBtnBusy(submit, true)) return;
     const res = await api.confirmWithdrawal(
       requestId, $('#wd-code').value.trim()).catch(() => null);
+    setBtnBusy(submit, false);
     if (res && res.ok) {
       toast(t('wdSubmitted'));
       closeOverlay();
@@ -9514,7 +9605,6 @@ function openWithdrawForm() {
     } else {
       errBox.textContent = walletErrText(res);
       errBox.hidden = false;
-      submit.disabled = false;
     }
   });
 }
@@ -9646,7 +9736,7 @@ function renderWallet() {
     catch (e) { toast(mainWallet); }
   });
   const retry = $('#dompet-retry');
-  if (retry) retry.addEventListener('click', () => { loadDompetState(); renderWallet(); });
+  if (retry) retry.addEventListener('click', () => { if (setBtnBusy(retry, true)) { loadDompetState(); renderWallet(); } });
   const waltxAll = $('[data-waltx="all"]', body);
   if (waltxAll) waltxAll.addEventListener('click', () => { S.walletRange = 'ALL'; renderWallet(); });
   $$('[data-waltab]', body).forEach((b) => {
