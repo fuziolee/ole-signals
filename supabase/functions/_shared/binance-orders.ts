@@ -51,6 +51,7 @@
 //   Gap-close (maybeGapClosePosition) hanya cadangan: tutup market
 //   bila kaki hilang/mati DAN mark sudah menyentuh SL/TP.
 import { signBinance } from "./binance.ts";
+import { timedFetch } from "./http.ts";
 
 // --- Pembulatan harga/kuantitas (cermin risk.js + sql/50 Q10) -------------
 // R103b-fix4 (-1111): aritmetika float mentah menghasilkan ekor
@@ -295,7 +296,7 @@ export class BinanceClient {
   // belum dibaca, null = baca gagal). Lihat getHedgeMode.
   private hedgeMode: boolean | null | undefined;
 
-  constructor(creds: BinanceCredentials, fetchFn: typeof fetch = fetch, baseUrl = "https://testnet.binancefuture.com") {
+  constructor(creds: BinanceCredentials, fetchFn: typeof fetch = timedFetch, baseUrl = "https://testnet.binancefuture.com") {
     this.creds = creds;
     this.fetchFn = fetchFn;
     this.baseUrl = baseUrl;
