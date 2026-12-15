@@ -7550,6 +7550,7 @@ function binanceErrorText(res) {
     withdraw_on: 'binErrWithdrawOn', no_trade: 'binErrNoTrade',
     invalid_key: 'binErrInvalidKey', invalid_permissions: 'binErrInvalidPerm',
     network: 'binErrNetwork', invalid: 'binErrInvalidKey',
+    rate_limited: 'binErrRateLimited',
   };
   if (res && res.code && map[res.code]) return t(map[res.code]);
   return t('binErrUnknown');
