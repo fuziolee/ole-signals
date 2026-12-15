@@ -39,6 +39,7 @@ import {
   placeCloseLegsBestEffort,
   type BinanceError,
 } from "../_shared/binance-orders.ts";
+import { ALLOWED_ORIGIN, foreignOriginResponse, supabaseFetch, timedFetch } from "../_shared/http.ts";
 
 const BATCH_LIMIT = 50;
 const MAX_SEND_ATTEMPTS = 3;
@@ -56,7 +57,7 @@ function json(body: unknown, status = 200): Response {
     status,
     headers: {
       "Content-Type": "application/json",
-      "Access-Control-Allow-Origin": "*",
+      "Access-Control-Allow-Origin": ALLOWED_ORIGIN,
     },
   });
 }
@@ -202,11 +203,13 @@ function binanceCodeOf(e: unknown): string {
 type SupabaseServiceClient = ReturnType<typeof createClient>;
 
 Deno.serve(async (req) => {
+  const foreign = foreignOriginResponse(req);
+  if (foreign) return foreign;
   if (req.method === "OPTIONS") {
     return new Response(null, {
       status: 204,
       headers: {
-        "Access-Control-Allow-Origin": "*",
+        "Access-Control-Allow-Origin": ALLOWED_ORIGIN,
         "Access-Control-Allow-Methods": "POST, OPTIONS",
         "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type, x-cron-secret",
       },
@@ -226,7 +229,7 @@ Deno.serve(async (req) => {
   }
   const binanceBaseUrl = Deno.env.get("BINANCE_BASE_URL") ?? "https://testnet.binancefuture.com";
 
-  const serviceClient = createClient(supabaseUrl, serviceRoleKey);
+  const serviceClient = createClient(supabaseUrl, serviceRoleKey, { global: { fetch: supabaseFetch } });
   const counts = { processed: 0, sent: 0, skipped: 0, dead: 0, retried: 0, deferred: 0, swept: { recovered: 0, inserted: 0 } };
 
   const markDone = async (queueId: string) => {
@@ -566,7 +569,7 @@ async function sendCopy(
   }
 
   // (8) Kunci sudah dibaca di gerbang 5 (dipakai ulang).
-  const bclient = new BinanceClient({ apiKey: keyRow.api_key, apiSecret: keyRow.api_secret }, fetch, binanceBaseUrl);
+  const bclient = new BinanceClient({ apiKey: keyRow.api_key, apiSecret: keyRow.api_secret }, timedFetch, binanceBaseUrl);
 
   // (9) Pre-flight: canTrade + saldo tersedia >= margin.
   let account: { canTrade?: boolean; availableBalance?: number };
