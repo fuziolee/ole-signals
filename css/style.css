@@ -610,8 +610,47 @@ h2, h3 { font-family: "Archivo", "Source Sans 3", system-ui, sans-serif; }
 .toast.err { background: var(--sell); color: #fff; }
 
 /* ---- auth ---- */
-.auth-wrap { max-width: 420px; margin: 32px auto 0; }
-.auth-card { background: var(--panel); border: 1px solid var(--line); border-radius: var(--radius); box-shadow: var(--shadow); padding: 24px; }
+/* R170 varian C2 hero navy (preview disetujui user): kartu lebar,
+   hero navy kiri di web dan di atas di HP, form putih, tombol navy.
+   Navy dan sky adalah identitas merek, bukan dekorasi. */
+#auth-view.auth-wrap { max-width: 1080px; margin: 40px auto; padding: 0; background: transparent; border-radius: 0; box-shadow: none; }
+.auth-shell { display: grid; grid-template-columns: 42% 58%; background: var(--panel); border-radius: 18px; overflow: hidden; box-shadow: var(--shell-shadow); }
+.auth-hero { background: #0A1128; color: #FFFFFF; padding: 56px 48px; display: flex; flex-direction: column; justify-content: center; }
+.auth-hero .logo { font-size: 40px; line-height: 1.1; }
+.auth-hero .logo em { display: block; color: #38BDF8; }
+.auth-hero-text { font-size: 17px; line-height: 1.55; color: #E2E8F0; margin: 22px 0 0; max-width: 34ch; }
+.auth-points { list-style: none; margin: 30px 0 0; padding: 0; display: flex; flex-direction: column; gap: 14px; font-size: 15px; color: #E2E8F0; }
+.auth-points li { display: flex; align-items: center; gap: 12px; }
+.auth-points li::before { content: ""; width: 8px; height: 8px; border-radius: 50%; background: #38BDF8; flex: none; }
+#auth-view .auth-card { background: var(--panel); border: 0; border-radius: 0; box-shadow: none; padding: 52px 56px 40px; }
+.auth-head h1 { font-size: 30px; margin: 0 0 8px; }
+.auth-head .sub { font-size: 15px; margin: 0 0 30px; }
+#auth-view .field { margin-bottom: 20px; }
+#auth-view .field label { font-size: 14px; font-weight: 700; text-transform: none; letter-spacing: 0; color: var(--ink); margin-bottom: 8px; }
+#auth-view .field input, #auth-view .field select { width: 100%; min-height: 52px; border: 1px solid var(--line-2); border-radius: 10px; background: var(--panel-2); color: var(--ink); padding: 12px 16px; font-size: 15px; }
+#auth-view .field input:focus, #auth-view .field select:focus { border-color: #38BDF8; box-shadow: 0 0 0 3px rgba(56, 189, 248, .25); outline: none; }
+#auth-view .secret-input input { padding-right: 52px; }
+#auth-view .btn.primary { width: 100%; min-height: 54px; justify-content: center; background: #0A1128; border-color: #0A1128; color: #FFFFFF; border-radius: 10px; font-size: 16px; font-weight: 700; box-shadow: none; margin-top: 8px; }
+#auth-view .btn.primary:hover, #auth-view .btn.primary:active { background: #16224A; border-color: #16224A; }
+#auth-view .btn.primary:disabled { background: var(--panel-2); border-color: var(--line); color: var(--muted); }
+#auth-view .linkbtn { color: #0284C7; text-decoration: none; }
+html[data-theme="dark"] #auth-view .linkbtn { color: #38BDF8; }
+@media (prefers-color-scheme: dark) { html[data-theme="auto"] #auth-view .linkbtn { color: #38BDF8; } }
+#auth-forgot-row { justify-content: flex-end; margin: -8px 0 18px; }
+.auth-toggle-row { display: flex; justify-content: center; gap: 6px; align-items: center; margin-top: 26px; font-size: 15px; color: var(--muted); }
+.auth-risk { text-align: center; color: var(--muted-2); font-size: 13px; margin: 20px 0 0; }
+@media (max-width: 899px) {
+  #auth-view.auth-wrap { max-width: 440px; margin: 18px auto; padding: 0 14px; }
+  .auth-shell { grid-template-columns: minmax(0, 1fr); }
+  .auth-hero { padding: 30px 28px 28px; }
+  .auth-hero .logo { font-size: 30px; }
+  .auth-hero .logo em { display: inline; }
+  .auth-hero-text { font-size: 16px; margin-top: 14px; }
+  .auth-points { display: none; }
+  #auth-view .auth-card { padding: 30px 28px 28px; }
+  .auth-head h1 { font-size: 26px; }
+  .auth-head .sub { margin-bottom: 24px; }
+}
 /* Ronde 63 (amandemen): chip email, meter kata sandi. */
 .email-chip { background: var(--panel-2); border: 1px solid var(--line); border-radius: 8px; padding: 7px 12px; font-size: 13px; font-weight: 700; text-align: left; word-break: break-all; margin-bottom: 12px; }
 .pw-meter { height: 6px; border-radius: 999px; background: var(--panel-2); border: 1px solid var(--line); overflow: hidden; margin-top: 8px; }
