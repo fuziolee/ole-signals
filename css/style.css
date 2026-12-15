@@ -1372,6 +1372,8 @@ details.more .more-body p { margin: 8px 0 0; color: var(--muted); font-size: 13.
 .boot-box .iconbtn { margin-top: 6px; }
 /* --- Ronde 91: animasi login V2 (spinner + fade) + memuat halaman V2 (skeleton).
    Ikuti preview pratinjau-animasi-login-dan-memuat V2 (durasi dan gerakan sama). --- */
+button[aria-busy="true"] { cursor: wait; }
+button[aria-busy="true"] .r91-spinner { display: inline-block; vertical-align: -3px; }
 .r91-spinner { width: 16px; height: 16px; border-radius: 50%; flex: none; border: 2px solid color-mix(in srgb, currentColor 30%, transparent); border-top-color: currentColor; animation: r91-spin .7s linear infinite; }
 @keyframes r91-spin { to { transform: rotate(360deg); } }
 .r91-fade-out { opacity: 0; transition: opacity var(--dur-notice) ease; }
