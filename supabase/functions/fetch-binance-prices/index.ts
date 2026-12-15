@@ -36,10 +36,10 @@ import {
   parsePremiumIndex,
   parseTicker24h,
 } from "../_shared/binance.ts";
+import { ALLOWED_ORIGIN, foreignOriginResponse, supabaseFetch, timedFetch } from "../_shared/http.ts";
 
 const PREMIUM_INDEX_URL = `${BINANCE_TESTNET_BASE_URL}/fapi/v1/premiumIndex`;
 const TICKER_24H_URL = `${BINANCE_TESTNET_BASE_URL}/fapi/v1/ticker/24hr`;
-const FETCH_TIMEOUT_MS = 10_000;
 
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -49,9 +49,8 @@ function json(body: unknown, status = 200): Response {
 }
 
 async function fetchJson(url: string): Promise<unknown> {
-  const res = await fetch(url, {
+  const res = await timedFetch(url, {
     headers: { Accept: "application/json" },
-    signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
   });
   if (!res.ok) {
     throw new Error(`HTTP ${res.status} dari ${url}`);
@@ -67,11 +66,13 @@ type RegistryRow = {
 };
 
 Deno.serve(async (req) => {
+  const foreign = foreignOriginResponse(req);
+  if (foreign) return foreign;
   if (req.method === "OPTIONS") {
     return new Response(null, {
       status: 204,
       headers: {
-        "Access-Control-Allow-Origin": "*",
+        "Access-Control-Allow-Origin": ALLOWED_ORIGIN,
         "Access-Control-Allow-Methods": "POST, OPTIONS",
         "Access-Control-Allow-Headers": "authorization, content-type, x-cron-secret",
       },
@@ -89,7 +90,7 @@ Deno.serve(async (req) => {
   if (!supabaseUrl || !serviceRoleKey) {
     return json({ ok: false, error: "secret Supabase belum tersedia" }, 500);
   }
-  const supabase = createClient(supabaseUrl, serviceRoleKey);
+  const supabase = createClient(supabaseUrl, serviceRoleKey, { global: { fetch: supabaseFetch } });
 
   // (1) Registry: pair aktif + pita kewajaran (satu sumber kebenaran).
   const { data: registry, error: regError } = await supabase
@@ -227,7 +228,7 @@ Deno.serve(async (req) => {
   // yang baru ditulis.
   let settle: Record<string, unknown> = { invoked: false };
   try {
-    const res = await fetch(`${supabaseUrl}/functions/v1/settle-signals`, {
+    const res = await timedFetch(`${supabaseUrl}/functions/v1/settle-signals`, {
       method: "POST",
       headers: {
         Authorization: `Bearer ${serviceRoleKey}`,
@@ -235,7 +236,6 @@ Deno.serve(async (req) => {
         "x-cron-secret": Deno.env.get("CRON_SECRET") ?? "",
       },
       body: "{}",
-      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
     });
     const body = await res.json().catch(() => ({}));
     settle = { invoked: true, http_status: res.status, result: body };
