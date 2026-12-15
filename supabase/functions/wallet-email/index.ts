@@ -26,6 +26,7 @@
 
 import { createClient } from "jsr:@supabase/supabase-js@2";
 import { SMTPClient } from "https://deno.land/x/denomailer@1.6.0/mod.ts";
+import { ALLOWED_ORIGIN, foreignOriginResponse, supabaseFetch } from "../_shared/http.ts";
 
 const SITE_URL = "https://olesignals.onrender.com";
 const SMTP_HOSTNAME = "smtp.gmail.com";
@@ -39,7 +40,7 @@ function json(body: unknown, status = 200): Response {
     status,
     headers: {
       "Content-Type": "application/json",
-      "Access-Control-Allow-Origin": "*",
+      "Access-Control-Allow-Origin": ALLOWED_ORIGIN,
     },
   });
 }
@@ -89,6 +90,7 @@ async function verifyCurrentPassword(
 ): Promise<boolean> {
   const client = createClient(supabaseUrl, anonKey, {
     auth: { persistSession: false, autoRefreshToken: false },
+    global: { fetch: supabaseFetch },
   });
   const { data, error } = await client.auth.signInWithPassword({ email, password });
   if (error || !data?.user || data.user.id !== userId) return false;
@@ -124,11 +126,13 @@ function esc(s: string): string {
 }
 
 Deno.serve(async (req) => {
+  const foreign = foreignOriginResponse(req);
+  if (foreign) return foreign;
   if (req.method === "OPTIONS") {
     return new Response(null, {
       status: 204,
       headers: {
-        "Access-Control-Allow-Origin": "*",
+        "Access-Control-Allow-Origin": ALLOWED_ORIGIN,
         "Access-Control-Allow-Methods": "POST, OPTIONS",
         "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
       },
@@ -148,13 +152,13 @@ Deno.serve(async (req) => {
 
   const authHeader = req.headers.get("Authorization") ?? "";
   const userClient = createClient(supabaseUrl, anonKey, {
-    global: { headers: { Authorization: authHeader } },
+    global: { fetch: supabaseFetch, headers: { Authorization: authHeader } },
   });
   const { data: { user }, error: authError } = await userClient.auth.getUser();
   if (authError || !user || !user.email) {
     return json({ ok: false, code: "notloggedin", message: "Anda harus masuk terlebih dahulu." }, 401);
   }
-  const serviceClient = createClient(supabaseUrl, serviceRoleKey);
+  const serviceClient = createClient(supabaseUrl, serviceRoleKey, { global: { fetch: supabaseFetch } });
 
   let body: Record<string, unknown>;
   try {
