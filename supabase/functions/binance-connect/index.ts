@@ -36,18 +36,18 @@ import {
   parseLeverageBracketsFull,
   signBinance,
 } from "../_shared/binance.ts";
+import { ALLOWED_ORIGIN, foreignOriginResponse, supabaseFetch, timedFetch } from "../_shared/http.ts";
 
 const ACCOUNT_URL = `${BINANCE_TESTNET_BASE_URL}/fapi/v2/account`;
 const LEVERAGE_BRACKET_URL =
   `${BINANCE_TESTNET_BASE_URL}/fapi/v1/leverageBracket`;
-const FETCH_TIMEOUT_MS = 10_000;
 
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
     status,
     headers: {
       "Content-Type": "application/json",
-      "Access-Control-Allow-Origin": "*",
+      "Access-Control-Allow-Origin": ALLOWED_ORIGIN,
     },
   });
 }
@@ -60,11 +60,13 @@ function mapBinanceCode(code: unknown): string {
 }
 
 Deno.serve(async (req) => {
+  const foreign = foreignOriginResponse(req);
+  if (foreign) return foreign;
   if (req.method === "OPTIONS") {
     return new Response(null, {
       status: 204,
       headers: {
-        "Access-Control-Allow-Origin": "*",
+        "Access-Control-Allow-Origin": ALLOWED_ORIGIN,
         "Access-Control-Allow-Methods": "POST, OPTIONS",
         "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
       },
@@ -85,7 +87,7 @@ Deno.serve(async (req) => {
   // user itu (auth.uid() di dalam SECURITY DEFINER).
   const authHeader = req.headers.get("Authorization") ?? "";
   const userClient = createClient(supabaseUrl, anonKey, {
-    global: { headers: { Authorization: authHeader } },
+    global: { fetch: supabaseFetch, headers: { Authorization: authHeader } },
   });
   const { data: { user }, error: authError } = await userClient.auth.getUser();
   if (authError || !user) {
@@ -113,7 +115,7 @@ Deno.serve(async (req) => {
   // sebelum panggilan Binance supaya endpoint ini tidak jadi
   // oracle key dan IP egress tidak kena ban. Gagal hitung =
   // gagal tertutup.
-  const serviceClient = createClient(supabaseUrl, serviceRoleKey);
+  const serviceClient = createClient(supabaseUrl, serviceRoleKey, { global: { fetch: supabaseFetch } });
   const { data: rate, error: rateError } = await serviceClient.rpc(
     "consume_rate_attempt",
     { p_user_id: user.id, p_action: "binance_connect" },
@@ -130,9 +132,8 @@ Deno.serve(async (req) => {
   const signedGet = async (url: string): Promise<unknown> => {
     const qs = `timestamp=${Date.now()}&recvWindow=5000`;
     const sig = await signBinance(apiSecret, qs);
-    const res = await fetch(`${url}?${qs}&signature=${sig}`, {
+    const res = await timedFetch(`${url}?${qs}&signature=${sig}`, {
       headers: { "X-MBX-APIKEY": apiKey, Accept: "application/json" },
-      signal: AbortSignal.timeout(FETCH_TIMEOUT_MS),
     });
     const data: unknown = await res.json().catch(() => ({}));
     if (!res.ok) {
