@@ -1,0 +1,336 @@
+// OLE Signals R129: logika pemindai pembayaran BSC.
+// Hanya membaca chain. Tidak ada kunci privat, tidak mengirim
+// transaksi. Tiap Transfer token ke alamat platform diserahkan ke
+// settle_verified_payment (sql/70+71), penanda blok hanya maju
+// sesudah semua transfer rentang itu selesai diserahkan.
+
+export const TRANSFER_TOPIC =
+  "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
+export const MAX_BLOCKS_PER_RUN = 500;
+
+export interface ScannerConfig {
+  mode: string;
+  chain_id: number;
+  token_contract: string;
+  token_decimals: number;
+  confirmations: number;
+  platform_address: string | null;
+  last_processed_block: number | null;
+}
+
+export interface RpcLog {
+  address: string;
+  topics: string[];
+  data: string;
+  blockNumber: string;
+  transactionHash: string;
+  logIndex?: string;
+  removed?: boolean;
+}
+
+interface RpcReceipt {
+  status?: string;
+  transactionHash?: string;
+  blockNumber?: string;
+  logs?: RpcLog[];
+}
+
+// R159: log eth_getLogs tidak langsung dipercaya. Receipt tx yang
+// sama wajib status sukses dan memuat log Transfer yang persis sama
+// (kontrak, pengirim, penerima, jumlah, blok). RPC yang mengarang
+// log tanpa receipt cocok ditolak, penanda tidak maju.
+function receiptMatchesLog(
+  receipt: RpcReceipt | null,
+  log: RpcLog,
+  cfg: ScannerConfig,
+): boolean {
+  if (!receipt || receipt.status !== "0x1") return false;
+  if (
+    String(receipt.transactionHash ?? "").toLowerCase() !==
+      log.transactionHash.toLowerCase()
+  ) return false;
+  if (
+    parseInt(String(receipt.blockNumber ?? ""), 16) !==
+      parseInt(log.blockNumber, 16)
+  ) return false;
+  const wantData = (() => {
+    try {
+      return BigInt(log.data);
+    } catch {
+      return null;
+    }
+  })();
+  if (wantData === null) return false;
+  return (receipt.logs ?? []).some((rl) =>
+    !rl.removed
+    && rl.address.toLowerCase() === cfg.token_contract.toLowerCase()
+    && rl.topics?.length >= 3
+    && rl.topics[0].toLowerCase() === TRANSFER_TOPIC
+    && topicAddress(rl.topics[1]) === topicAddress(log.topics[1])
+    && topicAddress(rl.topics[2]) ===
+      String(cfg.platform_address).toLowerCase()
+    && (() => {
+      try {
+        return BigInt(rl.data) === wantData;
+      } catch {
+        return false;
+      }
+    })()
+    && (log.logIndex === undefined || rl.logIndex === undefined
+      || parseInt(rl.logIndex, 16) === parseInt(log.logIndex, 16))
+  );
+}
+
+export type FetchFn = (url: string, init: RequestInit) => Promise<Response>;
+export type RpcCaller = (
+  fn: string,
+  args: Record<string, unknown>,
+) => Promise<{ data: unknown; error: { message: string } | null }>;
+
+export interface ScannerDeps {
+  rpcUrl: string;
+  fetchFn: FetchFn;
+  rpc: RpcCaller;
+}
+
+// uint256 wei (18 desimal) ke string desimal persis, tanpa float.
+export function weiToDecimal(dataHex: string, decimals: number): string {
+  const wei = BigInt(dataHex);
+  const base = 10n ** BigInt(decimals);
+  const whole = wei / base;
+  const frac = (wei % base).toString().padStart(decimals, "0")
+    .replace(/0+$/, "");
+  return frac ? `${whole}.${frac}` : whole.toString();
+}
+
+export function topicAddress(topic: string): string {
+  return "0x" + topic.slice(-40).toLowerCase();
+}
+
+// Alamat EVM wajib 0x + 40 hex. R129-fix2: kontrak testnet typo
+// 39 hex lolos sampai eth_getLogs dan ditolak RPC -32602 tiap
+// menit; kini config rusak berhenti sebelum RPC dengan detail jelas.
+export function isEvmAddress(value: string | null): boolean {
+  return typeof value === "string" && /^0x[0-9a-fA-F]{40}$/.test(value);
+}
+
+// Detail error untuk diagnosis live: tanpa URL atau secret.
+export function safeRpcDetail(err: unknown): string {
+  const raw = err instanceof Error ? err.message : String(err);
+  return raw.replace(/https?:\/\/\S+/g, "[url]").slice(0, 160);
+}
+
+async function ethRpc(
+  deps: ScannerDeps,
+  method: string,
+  params: unknown[],
+): Promise<unknown> {
+  // BSC_RPC_URL boleh daftar dipisah koma: coba berurutan sampai
+  // satu berhasil, kegagalan satu RPC tidak menghentikan pindai.
+  const urls = deps.rpcUrl.split(",").map((u) => u.trim()).filter(Boolean);
+  let lastErr: unknown = new Error("rpc_url_kosong");
+  for (const url of urls) {
+    try {
+      const res = await deps.fetchFn(url, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
+      });
+      if (!res.ok) throw new Error(`rpc_http_${res.status}`);
+      const body = await res.json() as {
+        result?: unknown;
+        error?: { code?: number; message?: string };
+      };
+      if (body.error) {
+        throw new Error(
+          `rpc_error_${body.error.code ?? "?"}:${body.error.message ?? ""}`,
+        );
+      }
+      return body.result;
+    } catch (err) {
+      lastErr = err;
+    }
+  }
+  throw new Error(safeRpcDetail(lastErr));
+}
+
+export interface ScanSummary {
+  ok: boolean;
+  code: string;
+  mode?: string;
+  from_block?: number;
+  to_block?: number;
+  transfers?: number;
+  outcomes?: Record<string, number>;
+  detail?: string;
+}
+
+export async function runScanner(deps: ScannerDeps): Promise<ScanSummary> {
+  const cfgRes = await deps.rpc("get_payment_scanner_state", {});
+  if (cfgRes.error) {
+    return { ok: false, code: "config_error" };
+  }
+  const cfg = cfgRes.data as ScannerConfig;
+  if (!cfg.platform_address) {
+    return { ok: true, code: "platform_not_configured", mode: cfg.mode };
+  }
+  if (!isEvmAddress(cfg.platform_address)) {
+    return {
+      ok: false,
+      code: "config_invalid",
+      mode: cfg.mode,
+      detail: "platform_address_invalid",
+    };
+  }
+  if (!isEvmAddress(cfg.token_contract)) {
+    return {
+      ok: false,
+      code: "config_invalid",
+      mode: cfg.mode,
+      detail: "token_contract_invalid",
+    };
+  }
+  let head: number;
+  try {
+    const chainHex = await ethRpc(deps, "eth_chainId", []) as string;
+    if (parseInt(chainHex, 16) !== cfg.chain_id) {
+      return { ok: false, code: "chain_mismatch", mode: cfg.mode };
+    }
+    head = parseInt(
+      await ethRpc(deps, "eth_blockNumber", []) as string,
+      16,
+    );
+  } catch (err) {
+    return {
+      ok: false,
+      code: "rpc_failed",
+      mode: cfg.mode,
+      detail: safeRpcDetail(err),
+    };
+  }
+  const target = head - cfg.confirmations;
+  const from = cfg.last_processed_block === null
+    ? target
+    : cfg.last_processed_block + 1;
+  if (target < from) {
+    return { ok: true, code: "up_to_date", mode: cfg.mode };
+  }
+  const to = Math.min(target, from + MAX_BLOCKS_PER_RUN - 1);
+  const platformTopic = "0x" +
+    cfg.platform_address.toLowerCase().replace(/^0x/, "").padStart(64, "0");
+  let logs: RpcLog[];
+  try {
+    logs = await ethRpc(deps, "eth_getLogs", [{
+      fromBlock: "0x" + from.toString(16),
+      toBlock: "0x" + to.toString(16),
+      address: cfg.token_contract,
+      topics: [TRANSFER_TOPIC, null, platformTopic],
+    }]) as RpcLog[];
+  } catch (err) {
+    // Penanda tidak maju: rentang yang sama dicoba lagi tick berikut.
+    return {
+      ok: false,
+      code: "rpc_failed",
+      mode: cfg.mode,
+      detail: safeRpcDetail(err),
+    };
+  }
+  const outcomes: Record<string, number> = {};
+  for (const log of logs) {
+    if (
+      log.removed || !Array.isArray(log.topics) || log.topics.length < 3
+      || log.topics[0].toLowerCase() !== TRANSFER_TOPIC
+      || log.address.toLowerCase() !== cfg.token_contract.toLowerCase()
+      || topicAddress(log.topics[2]) !==
+        String(cfg.platform_address).toLowerCase()
+    ) {
+      return {
+        ok: false,
+        code: "receipt_mismatch",
+        mode: cfg.mode,
+        from_block: from,
+        to_block: to,
+        transfers: logs.length,
+        outcomes,
+        detail: "log_invalid",
+      };
+    }
+    let receipt: RpcReceipt | null;
+    try {
+      receipt = await ethRpc(deps, "eth_getTransactionReceipt", [
+        log.transactionHash,
+      ]) as RpcReceipt | null;
+    } catch (err) {
+      return {
+        ok: false,
+        code: "rpc_failed",
+        mode: cfg.mode,
+        from_block: from,
+        to_block: to,
+        transfers: logs.length,
+        outcomes,
+        detail: safeRpcDetail(err),
+      };
+    }
+    if (!receiptMatchesLog(receipt, log, cfg)) {
+      // Jangan settle, jangan majukan penanda: rentang dicoba lagi.
+      return {
+        ok: false,
+        code: "receipt_mismatch",
+        mode: cfg.mode,
+        from_block: from,
+        to_block: to,
+        transfers: logs.length,
+        outcomes,
+      };
+    }
+    const settle = await deps.rpc("settle_verified_payment", {
+      p_tx_hash: log.transactionHash,
+      p_from_address: topicAddress(log.topics[1]),
+      p_to_address: topicAddress(log.topics[2]),
+      p_amount_usdt: weiToDecimal(log.data, cfg.token_decimals),
+      p_contract_address: log.address.toLowerCase(),
+      p_block_number: parseInt(log.blockNumber, 16),
+    });
+    if (settle.error) {
+      // Berhenti tanpa memajukan penanda. Transfer yang sudah
+      // diserahkan idempoten per tx_hash saat dicoba lagi.
+      return {
+        ok: false,
+        code: "settle_failed",
+        mode: cfg.mode,
+        from_block: from,
+        to_block: to,
+        transfers: logs.length,
+        outcomes,
+      };
+    }
+    const outcome = (settle.data as { outcome?: string })?.outcome ??
+      "unknown";
+    outcomes[outcome] = (outcomes[outcome] ?? 0) + 1;
+  }
+  const adv = await deps.rpc("advance_payment_scanner", {
+    p_from_block: from,
+    p_to_block: to,
+  });
+  if (adv.error || !(adv.data as { ok?: boolean })?.ok) {
+    return {
+      ok: false,
+      code: "advance_failed",
+      mode: cfg.mode,
+      from_block: from,
+      to_block: to,
+      transfers: logs.length,
+      outcomes,
+    };
+  }
+  return {
+    ok: true,
+    code: "ok",
+    mode: cfg.mode,
+    from_block: from,
+    to_block: to,
+    transfers: logs.length,
+    outcomes,
+  };
+}
