@@ -28,7 +28,7 @@
 //  * TIDAK ADA secret di fungsi ini (endpoint publik). TIDAK ADA
 //    panggilan UniRateAPI / XAUS. Tabel prices forex TIDAK disentuh.
 
-import { createClient } from "jsr:@supabase/supabase-js@2";
+import { createClient } from "jsr:@supabase/supabase-js@2.120.0";
 import { cronSecretOk } from "../_shared/cron-auth.ts";
 import {
   BINANCE_TESTNET_BASE_URL,
