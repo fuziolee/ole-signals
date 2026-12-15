@@ -9154,7 +9154,8 @@ function openWithdrawalDetail(w, admin) {
         w.failure_kind + (w.failure_detail ? ' · ' + w.failure_detail : '')) : '')
     + txDetailRow(t('txHash'), w.tx_hash, true);
   const canApprove = admin && w.status === 'pending';
-  const canResend = admin && (w.status === 'approved' || w.status === 'failed');
+  const canResend = admin && (w.status === 'approved' || w.status === 'failed'
+    || w.status === 'sending');
   const canReject = admin && (w.status === 'pending' || w.status === 'approved'
     || (w.status === 'failed' && w.failure_kind !== 'unknown'));
   openOverlay(`<div class="overlay-head"><h2>${esc(t('wdDetailTitle'))}</h2><span class="spacer"></span>${iconBtnHtml('id="ov-close"', ICONS.x, t('close'))}</div>`
