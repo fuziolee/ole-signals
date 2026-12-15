@@ -668,6 +668,7 @@ export async function runWithdrawalSend(deps, withdrawalId) {
     return {
       ok: claim && claim.code === "already_sent",
       code: (claim && claim.code) || "claim_failed",
+      message: claim && claim.message,
       withdrawal: claim && claim.withdrawal,
     };
   }
