@@ -11,7 +11,7 @@
 // dikembalikan ke client. Hanya dua angka saldo yang dikembalikan.
 // Verify JWT: ON (default dashboard) - fungsi menolak tanpa token.
 
-import { createClient } from "jsr:@supabase/supabase-js@2";
+import { createClient } from "jsr:@supabase/supabase-js@2.120.0";
 import {
   BINANCE_TESTNET_BASE_URL,
   signBinance,
