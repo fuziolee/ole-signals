@@ -76,8 +76,8 @@ function receiptMatchesLog(
         return false;
       }
     })()
-    && (log.logIndex === undefined || rl.logIndex === undefined
-      || parseInt(rl.logIndex, 16) === parseInt(log.logIndex, 16))
+    && rl.logIndex !== undefined && log.logIndex !== undefined
+    && parseInt(rl.logIndex, 16) === parseInt(log.logIndex, 16)
   );
 }
 
@@ -243,6 +243,8 @@ export async function runScanner(deps: ScannerDeps): Promise<ScanSummary> {
       || log.address.toLowerCase() !== cfg.token_contract.toLowerCase()
       || topicAddress(log.topics[2]) !==
         String(cfg.platform_address).toLowerCase()
+      || log.logIndex === undefined
+      || !Number.isInteger(parseInt(log.logIndex, 16))
     ) {
       return {
         ok: false,
@@ -291,10 +293,14 @@ export async function runScanner(deps: ScannerDeps): Promise<ScanSummary> {
       p_amount_usdt: weiToDecimal(log.data, cfg.token_decimals),
       p_contract_address: log.address.toLowerCase(),
       p_block_number: parseInt(log.blockNumber, 16),
+      // R166: idempoten per log, snapshot tiket dicek mode/chain.
+      p_log_index: parseInt(String(log.logIndex), 16),
+      p_mode: cfg.mode,
+      p_chain_id: cfg.chain_id,
     });
     if (settle.error) {
-      // Berhenti tanpa memajukan penanda. Transfer yang sudah
-      // diserahkan idempoten per tx_hash saat dicoba lagi.
+      // Berhenti tanpa memajukan penanda. Log yang sudah
+      // diserahkan idempoten per (tx_hash, log_index).
       return {
         ok: false,
         code: "settle_failed",
