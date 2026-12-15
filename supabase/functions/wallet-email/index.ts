@@ -1,4 +1,4 @@
-// OLE Signals - Edge Function wallet-email (R117 + R141 + R146 + R150).
+// OLE Signals - Edge Function wallet-email (R117 + R141 + R146 + R150 + R163).
 // Konfirmasi email tambah/hapus wallet + buka beku, email notifikasi
 // tambah/hapus berisi tautan "Ini bukan saya", ubah email akun
 // (kode ke email baru + kata sandi saat ini, R141), ubah kata
@@ -96,6 +96,28 @@ async function verifyCurrentPassword(
   return !outError;
 }
 
+// Batas laju per akun: hitung percobaan di RPC service_role
+// sebelum kerja apa pun. Mengembalikan Response penolakan, atau
+// null bila boleh lanjut. Gagal hitung = gagal tertutup (502),
+// bukan lolos tanpa rem.
+async function consumeRate(
+  serviceClient: ReturnType<typeof createClient>,
+  rpc: string,
+  userId: string,
+  action: string,
+): Promise<Response | null> {
+  const { data: rate, error: rateError } = await serviceClient.rpc(rpc, {
+    p_user_id: userId,
+    p_action: action,
+  });
+  if (rateError || !rate) {
+    return json({ ok: false, code: "network",
+      message: "Server tidak bisa memproses. Coba lagi nanti." }, 502);
+  }
+  if (!rate.ok) return json(rate, 429);
+  return null;
+}
+
 function esc(s: string): string {
   return s.replace(/[&<>"']/g, (c) =>
     ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c] as string));
@@ -153,6 +175,10 @@ Deno.serve(async (req) => {
         message: "Pengiriman email konfirmasi belum dikonfigurasi di server. Hubungi admin.",
       }, 503);
     }
+    // R163: maks 5 ambil kode wallet per jam per akun.
+    const limited = await consumeRate(
+      serviceClient, "consume_rate_attempt", user.id, "wallet_request");
+    if (limited) return limited;
     const { data, error } = await serviceClient.rpc("create_wallet_change_request", {
       p_user_id: user.id,
       p_action: kind,
@@ -194,6 +220,11 @@ Deno.serve(async (req) => {
 
   // --- Konfirmasi kode ---
   if (body.action === "confirm") {
+    // R163: maks 5 konfirmasi wallet per jam per akun, dihitung
+    // sebelum kode dinilai supaya tebakan paralel ikut tertahan.
+    const limited = await consumeRate(
+      serviceClient, "consume_rate_attempt", user.id, "wallet_confirm");
+    if (limited) return limited;
     const { data, error } = await userClient.rpc("confirm_wallet_change", {
       p_request_id: String(body.request_id ?? ""),
       p_code: String(body.code ?? ""),
@@ -243,15 +274,11 @@ Deno.serve(async (req) => {
     }
     const isPassword = String(body.action).startsWith("password_");
     const rateAction = String(body.action).endsWith("_request") ? "request" : "confirm";
-    const { data: rate, error: rateError } = await serviceClient.rpc(
+    const limited = await consumeRate(
+      serviceClient,
       isPassword ? "consume_password_change_attempt" : "consume_email_change_attempt",
-      { p_user_id: user.id, p_action: rateAction },
-    );
-    if (rateError || !rate) {
-      return json({ ok: false, code: "network",
-        message: "Server tidak bisa memproses. Coba lagi nanti." }, 502);
-    }
-    if (!rate.ok) return json(rate, 429);
+      user.id, rateAction);
+    if (limited) return limited;
     const newPassword = typeof body.new_password === "string" ? body.new_password : "";
     if (!isPassword) {
       const password = typeof body.password === "string" ? body.password : "";
@@ -492,15 +519,9 @@ Deno.serve(async (req) => {
     }
     const rateAction = body.action === "withdrawal_request"
       ? "request" : "confirm";
-    const { data: rate, error: rateError } = await serviceClient.rpc(
-      "consume_withdrawal_attempt",
-      { p_user_id: user.id, p_action: rateAction },
-    );
-    if (rateError || !rate) {
-      return json({ ok: false, code: "network",
-        message: "Server tidak bisa memproses. Coba lagi nanti." }, 502);
-    }
-    if (!rate.ok) return json(rate, 429);
+    const limited = await consumeRate(
+      serviceClient, "consume_withdrawal_attempt", user.id, rateAction);
+    if (limited) return limited;
 
     if (body.action === "withdrawal_request") {
       // Jumlah sebagai string desimal persis, tidak lewat float.
