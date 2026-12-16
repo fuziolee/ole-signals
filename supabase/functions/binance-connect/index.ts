@@ -37,6 +37,7 @@ import {
   signBinance,
 } from "../_shared/binance.ts";
 import { ALLOWED_ORIGIN, foreignOriginResponse, supabaseFetch, timedFetch } from "../_shared/http.ts";
+import { consumeRate } from "../_shared/rate-limit.ts";
 
 const ACCOUNT_URL = `${BINANCE_TESTNET_BASE_URL}/fapi/v2/account`;
 const LEVERAGE_BRACKET_URL =
@@ -116,17 +117,14 @@ Deno.serve(async (req) => {
   // oracle key dan IP egress tidak kena ban. Gagal hitung =
   // gagal tertutup.
   const serviceClient = createClient(supabaseUrl, serviceRoleKey, { global: { fetch: supabaseFetch } });
-  const { data: rate, error: rateError } = await serviceClient.rpc(
-    "consume_rate_attempt",
-    { p_user_id: user.id, p_action: "binance_connect" },
-  );
-  if (rateError || !rate) {
-    return json({ ok: false, code: "network", error: "Server tidak bisa memproses. Coba lagi nanti." }, 502);
-  }
+  const rate = await consumeRate(serviceClient, user.id, "binance_connect");
   if (!rate.ok) {
-    return json({ ok: false, code: "rate_limited",
-      error: "Terlalu banyak percobaan. Coba lagi nanti.",
-      retry_after: rate.retry_after ?? null }, 429);
+    return json({ ok: false,
+      code: rate.status === 429 ? "rate_limited" : "network",
+      error: rate.status === 429
+        ? "Terlalu banyak percobaan. Coba lagi nanti."
+        : "Server tidak bisa memproses. Coba lagi nanti.",
+      retry_after: rate.retryAfter }, rate.status);
   }
 
   const signedGet = async (url: string): Promise<unknown> => {
