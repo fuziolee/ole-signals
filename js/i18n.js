@@ -99,6 +99,11 @@ const STR = {
     resetSubmit: 'Simpan kata sandi baru',
     resetDone: 'Kata sandi berhasil diubah. Masuk dengan kata sandi baru.',
     resetLinkInvalid: 'Link tidak valid atau sudah kedaluwarsa. Minta link baru dari halaman masuk.',
+    recoveryConfirmTitle: 'Konfirmasi atur ulang',
+    recoveryConfirmLead: 'Link ini untuk akun di bawah. Lanjutkan hanya bila kamu yang meminta atur ulang kata sandi.',
+    recoveryConfirmLeadNoEmail: 'Lanjutkan hanya bila kamu yang meminta atur ulang kata sandi.',
+    recoveryConfirmYes: 'Ya, lanjutkan',
+    recoveryConfirmMismatch: 'Link atur ulang ini untuk akun lain. Sesi kamu tidak diubah.',
     // Ronde 63 (amandemen): layar sent + meter + backoff.
     sentTitle: 'Cek email kamu',
     sentNoEmail: 'Belum menerima email?',
@@ -1223,6 +1228,11 @@ const STR = {
     resetSubmit: 'Save new password',
     resetDone: 'Password changed. Sign in with your new password.',
     resetLinkInvalid: 'This link is invalid or has expired. Request a new one from the login page.',
+    recoveryConfirmTitle: 'Confirm password reset',
+    recoveryConfirmLead: 'This link is for the account below. Continue only if you requested a password reset.',
+    recoveryConfirmLeadNoEmail: 'Continue only if you requested a password reset.',
+    recoveryConfirmYes: 'Yes, continue',
+    recoveryConfirmMismatch: 'This reset link is for a different account. Your session was not changed.',
     // Ronde 63 (amendment): sent screen + meter + backoff.
     sentTitle: 'Check your email',
     sentNoEmail: "Didn't get the email?",

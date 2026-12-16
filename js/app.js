@@ -220,7 +220,8 @@ const S = {
   settingsOrigin: 'settings',
   authMode: 'login',
   authScreen: 'login', // Ronde 63: layar auth ('login' | 'forgot' | 'sent' | 'reset' | 'resetDone')
-  recoveryExchangePending: false, // Ronde 67: boot sedang menukar token recovery jadi sesi (setSession/exchangeCodeForSession); handleSession menunda enterRecovery(null) selama flag ini true supaya layar reset tidak sempat dirender tidak valid.
+  recoveryExchangePending: false,
+  pendingRecovery: null, // R177: token recovery menunggu konfirmasi identitas; belum ditukar jadi sesi. // Ronde 67: boot sedang menukar token recovery jadi sesi (setSession/exchangeCodeForSession); handleSession menunda enterRecovery(null) selama flag ini true supaya layar reset tidak sempat dirender tidak valid.
   resetEmail: '', // Ronde 63 (amandemen): email yang dikirimi link reset (layar sent + backoff)
   followerCounts: {},
   copiedIds: new Set(),
@@ -1421,6 +1422,7 @@ function applyI18n() {
   // Ronde 63 (amandemen): ganti bahasa jangan menghapus hitungan mundur.
   if (S.authScreen === 'sent') refreshResendLock();
   if (S.authScreen === 'login') refreshLoginLock();
+  if (S.authScreen === 'recoveryConfirm') showAuthScreen('recoveryConfirm');
 }
 
 // Aturan kata sandi saat daftar: minimal 8 karakter, ada angka + huruf kapital.
@@ -1828,6 +1830,7 @@ function showAuthScreen(name) {
   $('#auth-form').hidden = name !== 'login';
   $('#forgot-form').hidden = name !== 'forgot';
   $('#sent-screen').hidden = name !== 'sent';
+  $('#recovery-confirm').hidden = name !== 'recoveryConfirm';
   $('#reset-form').hidden = name !== 'reset';
   $('#reset-done').hidden = name !== 'resetDone';
   $('#auth-toggle-row').hidden = name !== 'login';
@@ -1845,6 +1848,14 @@ function showAuthScreen(name) {
   if (name === 'sent') {
     $('#sent-email').textContent = S.resetEmail || '';
     refreshResendLock();
+  }
+  if (name === 'recoveryConfirm') {
+    const email = S.pendingRecovery?.email || '';
+    const masked = email ? maskEmail(email) : '';
+    $('#recovery-confirm-text').textContent = t(masked ? 'recoveryConfirmLead' : 'recoveryConfirmLeadNoEmail');
+    const chip = $('#recovery-confirm-email');
+    chip.textContent = masked;
+    chip.hidden = !masked;
   }
   if (name === 'reset') {
     // Tanpa sesi recovery, form tidak bisa menyimpan apa-apa: nonaktifkan
@@ -2039,6 +2050,91 @@ $('#reset-confirm').addEventListener('input', refreshResetHint);
 // Ronde 63 (amandemen): meter kekuatan mengikuti aturan passwordValid.
 $('#reset-password').addEventListener('input', () => refreshPwMeter('reset', $('#reset-password').value));
 
+
+// R177: tutup login CSRF tautan recovery (audit Fase 7 K1). Token di URL
+// TIDAK langsung ditukar jadi sesi: pengguna mengonfirmasi dulu akun
+// tujuan (email tersamar dari klaim token, hanya untuk tampilan; token
+// tetap diverifikasi server saat setSession). Sesi aktif akun lain =
+// link ditolak, sesi yang ada tidak disentuh. URL dibersihkan segera,
+// token hanya hidup di memori tab ini selama konfirmasi.
+function clearRecoveryUrl(dropQuery) {
+  try {
+    const url = new URL(window.location.href);
+    url.hash = '';
+    if (dropQuery) url.search = '';
+    history.replaceState(null, '', url.pathname + url.search + url.hash);
+  } catch (e) { /* abaikan */ }
+}
+function recoveryClaims(recovery) {
+  if (recovery?.kind !== 'hash') return null;
+  const json = decodeJwtPayload(recovery.access_token);
+  if (!json) return null;
+  return {
+    sub: typeof json.sub === 'string' ? json.sub : '',
+    email: typeof json.email === 'string' ? json.email : '',
+  };
+}
+async function beginRecovery(recovery) {
+  const claims = recoveryClaims(recovery);
+  let existing = null;
+  try { existing = await withTimeout(api.getSession(), 10000); } catch (e) { existing = null; }
+  clearRecoveryUrl(recovery.kind === 'pkce');
+  if (existing?.user && claims?.sub && existing.user.id !== claims.sub) {
+    S.pendingRecovery = null;
+    await handleSession(existing, 'INITIAL_SESSION');
+    toast(t('recoveryConfirmMismatch'));
+    return;
+  }
+  S.pendingRecovery = { recovery, email: claims?.email || '', sub: claims?.sub || '', existing };
+  showAuth();
+  showAuthScreen('recoveryConfirm');
+}
+async function confirmRecovery(btn) {
+  const pending = S.pendingRecovery;
+  if (!pending) { showAuthScreen('login'); return; }
+  if (!setBtnBusy(btn, true)) return;
+  S.pendingRecovery = null;
+  const { recovery } = pending;
+  S.recoveryExchangePending = true;
+  try {
+    let session = null;
+    if (recovery.kind === 'hash') {
+      // Tandai sebelum setSession menulis localStorage (Ronde 66).
+      markRecoverySession({ access_token: recovery.access_token });
+      const { session: s } = await withTimeout(api.setSession({ access_token: recovery.access_token, refresh_token: recovery.refresh_token }), 10000);
+      session = s;
+    } else if (recovery.kind === 'pkce') {
+      const { session: s } = await withTimeout(api.exchangeCodeForSession(recovery.code), 10000);
+      session = s;
+    }
+    // Klaim token tidak cocok dengan sesi hasil tukar = jangan dipakai.
+    if (session && pending.sub && session.user?.id !== pending.sub) {
+      try { await api.signOut(); } catch (e) { /* abaikan */ }
+      session = null;
+    }
+    if (session) markRecoverySession(session);
+    setBtnBusy(btn, false);
+    enterRecovery(session);
+  } catch (e) {
+    console.error('confirm recovery', e);
+    setBtnBusy(btn, false);
+    enterRecovery(null);
+  } finally {
+    S.recoveryExchangePending = false;
+  }
+}
+async function cancelRecovery(btn) {
+  const pending = S.pendingRecovery;
+  S.pendingRecovery = null;
+  if (pending?.existing?.user) {
+    if (!setBtnBusy(btn, true)) return;
+    await handleSession(pending.existing, 'INITIAL_SESSION');
+    setBtnBusy(btn, false);
+    return;
+  }
+  showAuthScreen('login');
+}
+
 // Masuk ke layar atur ulang dari link email. Sesi recovery dibuat boot
 // secara eksplisit (setSession / exchangeCodeForSession), bukan oleh klien.
 // Parameter recovery dibersihkan dari URL supaya reload tidak memproses
@@ -2122,6 +2218,8 @@ $('#sent-resend').addEventListener('click', async () => {
     }
   }
 });
+$('#recovery-confirm-yes').addEventListener('click', (e) => { confirmRecovery(e.currentTarget); });
+$('#recovery-confirm-no').addEventListener('click', (e) => { cancelRecovery(e.currentTarget); });
 $('#reset-back').addEventListener('click', (e) => { exitRecoveryToLogin(e.currentTarget); });
 $('#reset-done-back').addEventListener('click', (e) => { exitRecoveryToLogin(e.currentTarget); });
 
@@ -2344,10 +2442,13 @@ async function handleSession(session, event = 'INITIAL_SESSION') {
   // reset tidak valid sesaat sebelum setSession selesai. Tunggu saja:
   // boot memanggil enterRecovery(session) begitu penukaran selesai.
   if (isRecoveryHash()) {
-    if (!session && S.recoveryExchangePending) return;
+    // R177: selama konfirmasi identitas berjalan, event sesi apa pun
+    // tidak boleh menukar token atau masuk aplikasi.
+    if (S.recoveryExchangePending || S.pendingRecovery) return;
     enterRecovery(session);
     return;
   }
+  if (S.authScreen === 'recoveryConfirm') return;
   // Ronde 63: sedang di layar atur ulang / berhasil, event sesi (mis.
   // TOKEN_REFRESHED pada sesi recovery) tidak boleh memindahkan pengguna
   // ke aplikasi sebelum reset selesai. Sesi null dari klien (mis. event
@@ -2423,7 +2524,7 @@ async function handleSession(session, event = 'INITIAL_SESSION') {
   // lewat pemuat latar (loadBootData, fire-and-forget). Cek R64 di sini:
   // event PASSWORD_RECOVERY yang datang saat getSession menunggu tidak
   // boleh tertimpa showApp().
-  if (S.authScreen === 'reset' || S.authScreen === 'resetDone') return;
+  if (S.authScreen === 'reset' || S.authScreen === 'resetDone' || S.authScreen === 'recoveryConfirm') return;
   showApp();
   // C-01 + R9-1: hanya pindah ke Beranda saat pertama kali masuk / sesi awal
   // untuk user ini. SIGNED_IN ulang (tab kembali aktif, refresh lintas-tab)
@@ -7247,7 +7348,7 @@ function renderOfficeTraderTab(editing = null) {
     const resetBtn = $('#reset-btn');
     if (resetBtn) {
       resetBtn.addEventListener('click', async () => {
-        const yes = await confirmDialog(t('resetConfirmTitle'), t('resetConfirmBody'), t('resetConfirmYes'));
+        const yes = await confirmDialog(t('recoveryConfirmTitle'), t('resetConfirmBody'), t('recoveryConfirmYes'));
         if (!yes) return;
         if (!setBtnBusy(resetBtn, true)) return;
         try {
@@ -10162,7 +10263,16 @@ if (isVerifyPath()) {
     // di bawah). Dengan detectSessionInUrl:false (Ronde 64) klien tidak
     // lagi memancarkan event ini dari URL, tapi handler tetap dipertahankan
     // sebagai cadangan.
-    if (event === 'PASSWORD_RECOVERY') { enterRecovery(session); return; }
+    if (event === 'PASSWORD_RECOVERY') {
+      // R177: sesi recovery akun lain tidak boleh menggantikan sesi aktif.
+      if (S.user && session?.user && session.user.id !== S.user.id) {
+        api.signOut().catch(() => {});
+        toast(t('recoveryConfirmMismatch'));
+        return;
+      }
+      enterRecovery(session);
+      return;
+    }
     handleSession(session, event);
   });
   // Ronde 64: recovery DIBACA DULU dari URL sendiri, SEBELUM getSession /
@@ -10173,45 +10283,23 @@ if (isVerifyPath()) {
   // yang menukar token menjadi sesi secara eksplisit; gagal tukar = layar
   // reset dalam keadaan tidak valid, bukan layar masuk biasa.
   const recovery = readRecoveryParams();
-  if (recovery) {
+  if (recovery && recovery.kind !== 'invalid') {
+    // R177: kunci event sesi sejak awal, lalu minta konfirmasi identitas
+    // sebelum token ditukar jadi sesi (beginRecovery).
+    S.recoveryExchangePending = true;
     try {
-      let session = null;
-      if (recovery.kind === 'hash') {
-        // Ronde 66: tandai id sesi DARI TOKEN DI URL, SEBELUM setSession
-        // menulis sesi ke localStorage. Bila ditandai sesudah setSession,
-        // tab lain bisa memproses storage event lebih dulu: harness
-        // membuktikan tab lain layarnya tetap login tetapi S.session
-        // mereka terlanjur terisi sesi recovery (balapan mark vs event).
-        // Menandai dulu menutup balapan itu: saat tab lain melihat sesi
-        // ini, id-nya sudah ada di daftar blokir.
-        markRecoverySession({ access_token: recovery.access_token });
-        // Ronde 67: kunci kilasan invalid. Event INITIAL_SESSION bisa
-        // datang sebelum penukaran ini selesai; selama flag true,
-        // handleSession menunda enterRecovery(null).
-        S.recoveryExchangePending = true;
-        const { session: s } = await withTimeout(api.setSession({ access_token: recovery.access_token, refresh_token: recovery.refresh_token }), 10000);
-        session = s;
-      } else if (recovery.kind === 'pkce') {
-        // Ronde 67: sama seperti hash (lihat di atas).
-        S.recoveryExchangePending = true;
-        const { session: s } = await withTimeout(api.exchangeCodeForSession(recovery.code), 10000);
-        session = s;
-      }
-      // kind 'invalid' -> session tetap null (link tidak valid).
-      // Ronde 66: tandai sesi recovery supaya tab lain tidak ikut masuk
-      // aplikasi lewat sesi yang dibagi localStorage ini.
-      if (session) markRecoverySession(session);
-      enterRecovery(session, recovery.kind === 'pkce' ? { dropQuery: true } : undefined);
+      await beginRecovery(recovery);
     } catch (e) {
       console.error('init recovery', e);
-      enterRecovery(null, recovery.kind === 'pkce' ? { dropQuery: true } : undefined);
+      clearRecoveryUrl(recovery.kind === 'pkce');
+      enterRecovery(null);
     } finally {
-      // Ronde 67: bersihkan flag SESUDAH enterRecovery dipanggil di
-      // try/catch di atas, supaya event yang datang terlambat tetap
-      // melihat state yang benar.
       S.recoveryExchangePending = false;
       window.__oleBooted = true;
     }
+  } else if (recovery) {
+    enterRecovery(null);
+    window.__oleBooted = true;
   } else {
     try {
       // D07: getSession() yang menggantung tidak boleh membiarkan halaman
