@@ -3,8 +3,8 @@
 // pembayaran ke alamat platform dan menyerahkannya ke
 // settle_verified_payment. Hanya membaca chain: tidak ada kunci
 // privat di fungsi ini dan tidak ada transaksi yang dikirim.
-// URL RPC dari secret BSC_RPC_URL bila diatur, boleh daftar
-// dipisah koma dicoba berurutan; bawaan PublicNode + OnFinality
+// URL RPC dari secret BSC_RPC_URL bila diatur, WAJIB minimal
+// dua URL berbeda dipisah koma untuk verifikasi silang R182; bawaan PublicNode + OnFinality
 // BSC testnet karena RPC resmi BNB Chain menolak eth_getLogs
 // (dibuktikan R129). Mode mainnet WAJIB mengatur BSC_RPC_URL ke RPC
 // mainnet yang mendukung eth_getLogs sebelum alamat diisi.

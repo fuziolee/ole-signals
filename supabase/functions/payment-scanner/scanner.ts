@@ -4,6 +4,9 @@
 // settle_verified_payment (sql/70+71), penanda blok hanya maju
 // sesudah semua transfer rentang itu selesai diserahkan.
 
+import { crossRpc, safeRpcDetail } from "../_shared/chain-rpc.ts";
+
+export { safeRpcDetail };
 export const TRANSFER_TOPIC =
   "0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef";
 export const MAX_BLOCKS_PER_RUN = 500;
@@ -114,45 +117,6 @@ export function isEvmAddress(value: string | null): boolean {
   return typeof value === "string" && /^0x[0-9a-fA-F]{40}$/.test(value);
 }
 
-// Detail error untuk diagnosis live: tanpa URL atau secret.
-export function safeRpcDetail(err: unknown): string {
-  const raw = err instanceof Error ? err.message : String(err);
-  return raw.replace(/https?:\/\/\S+/g, "[url]").slice(0, 160);
-}
-
-async function ethRpc(
-  deps: ScannerDeps,
-  method: string,
-  params: unknown[],
-): Promise<unknown> {
-  // BSC_RPC_URL boleh daftar dipisah koma: coba berurutan sampai
-  // satu berhasil, kegagalan satu RPC tidak menghentikan pindai.
-  const urls = deps.rpcUrl.split(",").map((u) => u.trim()).filter(Boolean);
-  let lastErr: unknown = new Error("rpc_url_kosong");
-  for (const url of urls) {
-    try {
-      const res = await deps.fetchFn(url, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
-      });
-      if (!res.ok) throw new Error(`rpc_http_${res.status}`);
-      const body = await res.json() as {
-        result?: unknown;
-        error?: { code?: number; message?: string };
-      };
-      if (body.error) {
-        throw new Error(
-          `rpc_error_${body.error.code ?? "?"}:${body.error.message ?? ""}`,
-        );
-      }
-      return body.result;
-    } catch (err) {
-      lastErr = err;
-    }
-  }
-  throw new Error(safeRpcDetail(lastErr));
-}
 
 export interface ScanSummary {
   ok: boolean;
@@ -192,14 +156,14 @@ export async function runScanner(deps: ScannerDeps): Promise<ScanSummary> {
   }
   let head: number;
   try {
-    const chainHex = await ethRpc(deps, "eth_chainId", []) as string;
-    if (parseInt(chainHex, 16) !== cfg.chain_id) {
+    // R182: dua RPC wajib sepakat chain; head pakai yang terendah
+    // supaya RPC yang mendahului/bohong tidak memajukan rentang.
+    const chains = await crossRpc(deps, "eth_chainId", []);
+    if (chains.some((c) => parseInt(c as string, 16) !== cfg.chain_id)) {
       return { ok: false, code: "chain_mismatch", mode: cfg.mode };
     }
-    head = parseInt(
-      await ethRpc(deps, "eth_blockNumber", []) as string,
-      16,
-    );
+    const heads = await crossRpc(deps, "eth_blockNumber", []);
+    head = Math.min(...heads.map((h) => parseInt(h as string, 16)));
   } catch (err) {
     return {
       ok: false,
@@ -220,12 +184,31 @@ export async function runScanner(deps: ScannerDeps): Promise<ScanSummary> {
     cfg.platform_address.toLowerCase().replace(/^0x/, "").padStart(64, "0");
   let logs: RpcLog[];
   try {
-    logs = await ethRpc(deps, "eth_getLogs", [{
+    const both = await crossRpc(deps, "eth_getLogs", [{
       fromBlock: "0x" + from.toString(16),
       toBlock: "0x" + to.toString(16),
       address: cfg.token_contract,
       topics: [TRANSFER_TOPIC, null, platformTopic],
-    }]) as RpcLog[];
+    }]) as [RpcLog[], RpcLog[]];
+    const key = (l: RpcLog) => [
+      String(l.transactionHash).toLowerCase(),
+      String(l.logIndex ?? "").toLowerCase(),
+      String(l.address).toLowerCase(),
+      (l.topics ?? []).join(",").toLowerCase(),
+      String(l.data).toLowerCase(),
+      String(l.blockNumber).toLowerCase(),
+    ].join("|");
+    const keysA = both[0].map(key).sort();
+    const keysB = both[1].map(key).sort();
+    if (keysA.length !== keysB.length
+      || keysA.some((k, i) => k !== keysB[i])) {
+      return {
+        ok: false, code: "receipt_mismatch", mode: cfg.mode,
+        from_block: from, to_block: to, transfers: both[0].length,
+        outcomes: {}, detail: "logs_beda_antar_rpc",
+      };
+    }
+    logs = both[0];
   } catch (err) {
     // Penanda tidak maju: rentang yang sama dicoba lagi tick berikut.
     return {
@@ -257,11 +240,11 @@ export async function runScanner(deps: ScannerDeps): Promise<ScanSummary> {
         detail: "log_invalid",
       };
     }
-    let receipt: RpcReceipt | null;
+    let receipts: [RpcReceipt | null, RpcReceipt | null];
     try {
-      receipt = await ethRpc(deps, "eth_getTransactionReceipt", [
+      receipts = await crossRpc(deps, "eth_getTransactionReceipt", [
         log.transactionHash,
-      ]) as RpcReceipt | null;
+      ]) as [RpcReceipt | null, RpcReceipt | null];
     } catch (err) {
       return {
         ok: false,
@@ -274,7 +257,7 @@ export async function runScanner(deps: ScannerDeps): Promise<ScanSummary> {
         detail: safeRpcDetail(err),
       };
     }
-    if (!receiptMatchesLog(receipt, log, cfg)) {
+    if (receipts.some((r) => !receiptMatchesLog(r, log, cfg))) {
       // Jangan settle, jangan majukan penanda: rentang dicoba lagi.
       return {
         ok: false,
