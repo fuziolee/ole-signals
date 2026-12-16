@@ -29,7 +29,7 @@
   <!-- R52/R61/R63/R64/R65: ?v=NN di-bump tiap ronde supaya CDN/browser tidak menyajikan
        bundle lama ≤5 menit setelah deploy (header live s-maxage=300).
        Bila lupa bump, kegagalan jinak: kembali ke jendela 5 menit. -->
-  <link rel="stylesheet" href="/css/style.css?v=215" />
+  <link rel="stylesheet" href="/css/style.css?v=216" />
 </head>
 <body>
   <div id="boot-splash" role="status" aria-live="polite">
@@ -233,6 +233,16 @@
           <button class="linkbtn" type="button" id="sent-back" data-i18n="backToLogin"></button>
         </div>
       </div>
+      <!-- R177: konfirmasi identitas sebelum token recovery ditukar jadi sesi. -->
+      <div id="recovery-confirm" hidden>
+        <div class="page-head"><h2 data-i18n="recoveryConfirmTitle"></h2></div>
+        <p class="sub" id="recovery-confirm-text"></p>
+        <div class="email-chip" id="recovery-confirm-email" hidden></div>
+        <button class="btn primary" type="button" id="recovery-confirm-yes" data-i18n="recoveryConfirmYes"></button>
+        <div class="row" style="justify-content:center; margin-top: 12px;">
+          <button class="linkbtn" type="button" id="recovery-confirm-no" data-i18n="cancel"></button>
+        </div>
+      </div>
       <!-- Ronde 63: layar atur ulang kata sandi (dibuka dari link email). -->
       <!-- novalidate: validasi kata sandi ditangani JS (authErrWeak /
            passwordMismatch), bukan gelembung bawaan browser. -->
@@ -271,7 +281,7 @@
         <span id="auth-toggle-q"></span>
         <button class="linkbtn" type="button" id="auth-toggle"></button>
       </div>
-      <p class="auth-risk" id="auth-risk" data-i18n-html="riskWarn"></p>
+      <p class="auth-risk" id="auth-risk" data-i18n-html="riskWarn" hidden></p>
     </div>
     </div>
   </div>
@@ -288,6 +298,6 @@
 
   <script src="/js/qrcode.js"></script>
   <script src="/js/vendor/supabase-2.120.0.js"></script>
-  <script type="module" src="/js/app.js?v=215"></script>
+  <script type="module" src="/js/app.js?v=216"></script>
 </body>
 </html>
