@@ -18,6 +18,15 @@ export function parseRpcUrls(rpcUrl: string): string[] {
   return [...new Set(urls)];
 }
 
+// R183: kedalaman konfirmasi anti-reorg, satu sumber aturan.
+// Mainnet wajib 15 blok, testnet 3 blok. Mode asing ditolak
+// tertutup, config database tidak boleh menurunkan lantai ini.
+export function requiredConfirmations(mode: string): number {
+  if (mode === "mainnet") return 15;
+  if (mode === "testnet") return 3;
+  throw new Error("mode_chain_tidak_dikenal");
+}
+
 export function safeRpcDetail(err: unknown): string {
   const raw = err instanceof Error ? err.message : String(err);
   return raw.replace(/https?:\/\/\S+/g, "[url]").slice(0, 160);
@@ -61,6 +70,17 @@ export async function crossRpc(
     rpcAt(deps, urls[1], method, params),
   ]);
   return [a, b];
+}
+
+// Head dari dua RPC, pakai terendah: RPC yang mendahului atau
+// bohong tidak boleh membuat receipt tampak lebih dalam.
+export async function crossHead(deps: ChainRpcDeps): Promise<number> {
+  const heads = await crossRpc(deps, "eth_blockNumber", []);
+  const vals = heads.map((h) => parseInt(h as string, 16));
+  if (vals.some((v) => !Number.isInteger(v) || v < 0)) {
+    throw new Error("head_rpc_tidak_valid");
+  }
+  return Math.min(...vals);
 }
 
 // Kirim raw tx yang sama ke dua RPC. Tx hash deterministik, jadi
