@@ -5,6 +5,8 @@
 // bisa diuji stub di node. Kunci privat hanya datang dari secret
 // PLATFORM_WALLET_PRIVATE_KEY lewat deps, tidak pernah dicatat.
 //
+import { broadcastRpc, crossRpc } from "../_shared/chain-rpc.ts";
+
 // Anti-dobel: tx hash + nonce attempt sebelumnya dicek receipt-nya
 // dulu sebelum kirim ulang. Receipt sukses berarti finalisasi tanpa
 // kirim lagi. Reverted berarti nonce baru. Tx belum ketemu dan nonce
@@ -462,41 +464,37 @@ export function safeDetail(err) {
   const raw = err instanceof Error ? err.message : String(err);
   return raw.replace(/https?:\/\/\S+/g, "[url]").slice(0, 200);
 }
-async function ethRpc(deps, method, params) {
-  const urls = String(deps.rpcUrl).split(",").map((u) => u.trim()).filter(Boolean);
-  let lastErr = new Error("rpc_url_kosong");
-  for (const url of urls) {
-    try {
-      const res = await deps.fetchFn(url, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ jsonrpc: "2.0", id: 1, method, params }),
-      });
-      if (!res.ok) throw new Error(`rpc_http_${res.status}`);
-      const body = await res.json();
-      if (body.error) {
-        throw new Error(
-          `rpc_error_${body.error.code ?? "?"}:${body.error.message ?? ""}`,
-        );
-      }
-      return body.result;
-    } catch (err) {
-      lastErr = err;
-    }
-  }
-  throw new Error(safeDetail(lastErr));
-}
 async function rpcCall(deps, fn, args) {
   const res = await deps.rpc(fn, args);
   if (res.error) throw new Error(`rpc_${fn}_failed`);
   return res.data;
 }
+// R182: bacaan kritis dari dua RPC. Saldo pakai terendah, gas
+// pakai tertinggi (tetap kena cap R159), nonce wajib sepakat.
+async function crossBigInt(deps, method, params, pick) {
+  const both = await crossRpc(deps, method, params);
+  const vals = both.map((v) => BigInt(v));
+  return pick === "min"
+    ? (vals[0] < vals[1] ? vals[0] : vals[1])
+    : (vals[0] > vals[1] ? vals[0] : vals[1]);
+}
+async function crossNonce(deps, address, tag) {
+  const both = await crossRpc(
+    deps, "eth_getTransactionCount", [address, tag],
+  );
+  const vals = both.map((v) => parseInt(v, 16));
+  if (vals[0] !== vals[1]) throw new Error("nonce_beda_antar_rpc");
+  return vals[0];
+}
+async function chainOk(deps) {
+  const both = await crossRpc(deps, "eth_chainId", []);
+  return both.every((c) => parseInt(c, 16) === 97);
+}
 async function platformTokenBalance(deps, cfg) {
-  const result = await ethRpc(deps, "eth_call", [{
+  return await crossBigInt(deps, "eth_call", [{
     to: cfg.token_contract,
     data: encodeBalanceOf(cfg.platform_address),
-  }, "latest"]);
-  return BigInt(result);
+  }, "latest"], "min");
 }
 
 // R159: batas atas gas. Transfer ERC20 biasa jauh di bawah ini;
@@ -533,6 +531,26 @@ export function receiptMatchesWithdrawal(receipt, cfg, w, amountWei, txHash) {
     })());
 }
 
+// Keadaan receipt silang: sent hanya bila DUA RPC memberi receipt
+// sukses berlog cocok. Satu belum punya receipt = pending (tunggu),
+// dua receipt beda kesimpulan = conflict, RPC down = throw.
+async function crossReceiptState(deps, cfg, w, amountWei, txHash) {
+  const both = await crossRpc(
+    deps, "eth_getTransactionReceipt", [txHash],
+  );
+  if (both.some((r) => !r)) return "pending";
+  if (both.every((r) => r.status === "0x1"
+    && receiptMatchesWithdrawal(r, cfg, w, amountWei, txHash))) {
+    return "sent";
+  }
+  if (both.every((r) => r.status === "0x0"
+    && String(r.transactionHash ?? "").toLowerCase()
+      === String(txHash).toLowerCase())) {
+    return "reverted";
+  }
+  return "conflict";
+}
+
 async function loadConfig(deps) {
   const cfg = await rpcCall(deps, "get_withdrawal_send_config", {});
   if (!cfg || cfg.mode !== "testnet" || cfg.chain_id !== 97
@@ -549,8 +567,7 @@ async function loadConfig(deps) {
 export async function runHotWalletCheck(deps) {
   const cfg = await loadConfig(deps);
   if (!cfg) return { ok: false, code: "config_invalid" };
-  const chainHex = await ethRpc(deps, "eth_chainId", []);
-  if (parseInt(chainHex, 16) !== 97) {
+  if (!(await chainOk(deps))) {
     return { ok: false, code: "chain_mismatch" };
   }
   const balanceWei = await platformTokenBalance(deps, cfg);
@@ -588,8 +605,7 @@ export async function runWithdrawalSend(deps, withdrawalId) {
   if (senderAddress.toLowerCase() !== cfg.platform_address.toLowerCase()) {
     return { ok: false, code: "key_mismatch", withdrawal: w };
   }
-  const chainHex = await ethRpc(deps, "eth_chainId", []);
-  if (parseInt(chainHex, 16) !== 97) {
+  if (!(await chainOk(deps))) {
     return { ok: false, code: "chain_mismatch", withdrawal: w };
   }
 
@@ -597,36 +613,51 @@ export async function runWithdrawalSend(deps, withdrawalId) {
   // Attempt sebelumnya: receipt dicek dulu sebelum kirim ulang.
   let reuseNonce = null;
   if (w.tx_hash) {
-    const receipt = await ethRpc(deps, "eth_getTransactionReceipt", [w.tx_hash]);
-    if (receipt) {
-      if (receipt.status === "0x1") {
-        if (!receiptMatchesWithdrawal(receipt, cfg, w, amountWei, w.tx_hash)) {
-          const failed = await rpcCall(deps, "mark_withdrawal_failed", {
-            p_withdrawal_id: withdrawalId,
-            p_failure_kind: "unknown",
-            p_failure_detail: "receipt sukses tetapi log transfer tidak cocok",
-            p_tx_hash: w.tx_hash,
-            p_nonce: w.nonce,
-          });
-          return { ok: false, code: "unknown", withdrawal: failed.withdrawal };
-        }
-        const sent = await rpcCall(deps, "mark_withdrawal_sent", {
-          p_withdrawal_id: withdrawalId,
-          p_tx_hash: w.tx_hash,
-          p_nonce: w.nonce,
-        });
-        return { ok: true, code: "already_sent", withdrawal: sent.withdrawal };
+    // R182: kesimpulan attempt lama wajib dari dua RPC. Satu RPC
+    // down/beda berarti unknown, tidak tandai terkirim, tidak
+    // kirim ulang.
+    let state;
+    try {
+      state = await crossReceiptState(deps, cfg, w, amountWei, w.tx_hash);
+    } catch {
+      state = "conflict";
+    }
+    if (state === "sent") {
+      const sent = await rpcCall(deps, "mark_withdrawal_sent", {
+        p_withdrawal_id: withdrawalId,
+        p_tx_hash: w.tx_hash,
+        p_nonce: w.nonce,
+      });
+      return { ok: true, code: "already_sent", withdrawal: sent.withdrawal };
+    }
+    if (state === "conflict") {
+      const failed = await rpcCall(deps, "mark_withdrawal_failed", {
+        p_withdrawal_id: withdrawalId,
+        p_failure_kind: "unknown",
+        p_failure_detail: "receipt dua RPC tidak sepakat",
+        p_tx_hash: w.tx_hash,
+        p_nonce: w.nonce,
+      });
+      return { ok: false, code: "unknown", withdrawal: failed.withdrawal };
+    }
+    if (state === "pending") {
+      let existing;
+      try {
+        existing = await crossRpc(
+          deps, "eth_getTransactionByHash", [w.tx_hash],
+        );
+      } catch {
+        existing = [null, null];
       }
-      // Reverted: nonce terkonsumsi, lanjut nonce baru di bawah.
-    } else {
-      const existing = await ethRpc(deps, "eth_getTransactionByHash", [w.tx_hash]);
-      if (existing) {
+      if (existing.some(Boolean)) {
         return { ok: false, code: "tx_pending", withdrawal: w };
       }
-      const accountNonce = parseInt(
-        await ethRpc(deps, "eth_getTransactionCount", [cfg.platform_address, "latest"]),
-        16,
-      );
+      let accountNonce = null;
+      try {
+        accountNonce = await crossNonce(deps, cfg.platform_address, "latest");
+      } catch {
+        accountNonce = null;
+      }
       if (w.nonce === null || accountNonce !== w.nonce) {
         const failed = await rpcCall(deps, "mark_withdrawal_failed", {
           p_withdrawal_id: withdrawalId,
@@ -639,6 +670,7 @@ export async function runWithdrawalSend(deps, withdrawalId) {
       }
       reuseNonce = w.nonce;
     }
+    // Reverted di dua RPC: nonce terkonsumsi, lanjut nonce baru.
   }
 
   const tokenBalance = await platformTokenBalance(deps, cfg);
@@ -678,23 +710,21 @@ export async function runWithdrawalSend(deps, withdrawalId) {
   let gasLimit;
   let nonce;
   try {
-    gasPriceWei = BigInt(await ethRpc(deps, "eth_gasPrice", []));
-    const estimate = BigInt(await ethRpc(deps, "eth_estimateGas", [{
+    gasPriceWei = await crossBigInt(deps, "eth_gasPrice", [], "max");
+    const estimate = await crossBigInt(deps, "eth_estimateGas", [{
       from: cfg.platform_address,
       to: cfg.token_contract,
       data,
-    }]));
+    }], "max");
     gasLimit = Number((estimate * 120n + 99n) / 100n);
     if (gasPriceWei <= 0n || gasPriceWei > MAX_GAS_PRICE_WEI
       || gasLimit <= 0 || gasLimit > MAX_GAS_LIMIT) {
       throw new Error("gas_melebihi_batas");
     }
-    nonce = reuseNonce ?? parseInt(
-      await ethRpc(deps, "eth_getTransactionCount", [cfg.platform_address, "pending"]),
-      16,
-    );
-    const bnbBalance = BigInt(
-      await ethRpc(deps, "eth_getBalance", [cfg.platform_address, "latest"]),
+    nonce = reuseNonce
+      ?? await crossNonce(deps, cfg.platform_address, "pending");
+    const bnbBalance = await crossBigInt(
+      deps, "eth_getBalance", [cfg.platform_address, "latest"], "min",
     );
     if (bnbBalance < gasPriceWei * BigInt(gasLimit)) {
       const failed = await rpcCall(deps, "mark_withdrawal_failed", {
@@ -736,7 +766,7 @@ export async function runWithdrawalSend(deps, withdrawalId) {
   }
 
   try {
-    await ethRpc(deps, "eth_sendRawTransaction", [signed.rawTx]);
+    await broadcastRpc(deps, signed.rawTx);
   } catch (err) {
     const detail = safeDetail(err);
     if (!/already known/i.test(detail)) {
@@ -759,38 +789,35 @@ export async function runWithdrawalSend(deps, withdrawalId) {
   const sleep = deps.sleepFn
     ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
   for (let i = 0; i < polls; i++) {
-    const receipt = await ethRpc(
-      deps, "eth_getTransactionReceipt", [signed.txHash],
-    ).catch(() => null);
-    if (receipt) {
-      if (receipt.status === "0x1") {
-        if (!receiptMatchesWithdrawal(
-          receipt, cfg, w, amountWei, signed.txHash,
-        )) {
-          const failed = await rpcCall(deps, "mark_withdrawal_failed", {
-            p_withdrawal_id: withdrawalId,
-            p_failure_kind: "unknown",
-            p_failure_detail: "receipt sukses tetapi log transfer tidak cocok",
-            p_tx_hash: signed.txHash,
-            p_nonce: nonce,
-          });
-          return { ok: false, code: "unknown", withdrawal: failed.withdrawal };
-        }
-        const sent = await rpcCall(deps, "mark_withdrawal_sent", {
-          p_withdrawal_id: withdrawalId,
-          p_tx_hash: signed.txHash,
-          p_nonce: nonce,
-        });
-        return { ok: true, code: "sent", withdrawal: sent.withdrawal };
-      }
-      const failed = await rpcCall(deps, "mark_withdrawal_failed", {
+    // R182: terkirim hanya bila dua RPC sepakat receipt sukses
+    // berlog cocok. Satu down/pending ditunggu, beda kesimpulan
+    // unknown, tidak pernah tandai terkirim dari satu RPC.
+    const state = await crossReceiptState(
+      deps, cfg, w, amountWei, signed.txHash,
+    ).catch(() => "pending");
+    if (state === "sent") {
+      const sent = await rpcCall(deps, "mark_withdrawal_sent", {
         p_withdrawal_id: withdrawalId,
-        p_failure_kind: "reverted",
-        p_failure_detail: "receipt status 0",
         p_tx_hash: signed.txHash,
         p_nonce: nonce,
       });
-      return { ok: false, code: "reverted", withdrawal: failed.withdrawal };
+      return { ok: true, code: "sent", withdrawal: sent.withdrawal };
+    }
+    if (state === "reverted" || state === "conflict") {
+      const failed = await rpcCall(deps, "mark_withdrawal_failed", {
+        p_withdrawal_id: withdrawalId,
+        p_failure_kind: state === "reverted" ? "reverted" : "unknown",
+        p_failure_detail: state === "reverted"
+          ? "receipt status 0 di dua RPC"
+          : "receipt dua RPC tidak sepakat",
+        p_tx_hash: signed.txHash,
+        p_nonce: nonce,
+      });
+      return {
+        ok: false,
+        code: state === "reverted" ? "reverted" : "unknown",
+        withdrawal: failed.withdrawal,
+      };
     }
     if (i + 1 < polls) await sleep(delayMs);
   }
