@@ -4,7 +4,12 @@
 // settle_verified_payment (sql/70+71), penanda blok hanya maju
 // sesudah semua transfer rentang itu selesai diserahkan.
 
-import { crossRpc, safeRpcDetail } from "../_shared/chain-rpc.ts";
+import {
+  crossHead,
+  crossRpc,
+  requiredConfirmations,
+  safeRpcDetail,
+} from "../_shared/chain-rpc.ts";
 
 export { safeRpcDetail };
 export const TRANSFER_TOPIC =
@@ -26,6 +31,7 @@ export interface RpcLog {
   topics: string[];
   data: string;
   blockNumber: string;
+  blockHash?: string;
   transactionHash: string;
   logIndex?: string;
   removed?: boolean;
@@ -35,6 +41,7 @@ interface RpcReceipt {
   status?: string;
   transactionHash?: string;
   blockNumber?: string;
+  blockHash?: string;
   logs?: RpcLog[];
 }
 
@@ -55,6 +62,11 @@ function receiptMatchesLog(
   if (
     parseInt(String(receipt.blockNumber ?? ""), 16) !==
       parseInt(log.blockNumber, 16)
+  ) return false;
+  // R183: fork beda di tinggi sama ketahuan dari blockHash.
+  if (
+    receipt.blockHash && log.blockHash
+    && receipt.blockHash.toLowerCase() !== log.blockHash.toLowerCase()
   ) return false;
   const wantData = (() => {
     try {
@@ -162,8 +174,7 @@ export async function runScanner(deps: ScannerDeps): Promise<ScanSummary> {
     if (chains.some((c) => parseInt(c as string, 16) !== cfg.chain_id)) {
       return { ok: false, code: "chain_mismatch", mode: cfg.mode };
     }
-    const heads = await crossRpc(deps, "eth_blockNumber", []);
-    head = Math.min(...heads.map((h) => parseInt(h as string, 16)));
+    head = await crossHead(deps);
   } catch (err) {
     return {
       ok: false,
@@ -172,7 +183,19 @@ export async function runScanner(deps: ScannerDeps): Promise<ScanSummary> {
       detail: safeRpcDetail(err),
     };
   }
-  const target = head - cfg.confirmations;
+  // R183: lantai konfirmasi per mode, config tidak bisa
+  // menurunkan mainnet di bawah 15 blok (testnet 3).
+  let confirmations: number;
+  try {
+    confirmations = Math.max(
+      cfg.confirmations || 0,
+      requiredConfirmations(cfg.mode),
+    );
+  } catch {
+    return { ok: false, code: "config_invalid", mode: cfg.mode,
+      detail: "mode_tidak_dikenal" };
+  }
+  const target = head - confirmations;
   const from = cfg.last_processed_block === null
     ? target
     : cfg.last_processed_block + 1;
@@ -197,6 +220,7 @@ export async function runScanner(deps: ScannerDeps): Promise<ScanSummary> {
       (l.topics ?? []).join(",").toLowerCase(),
       String(l.data).toLowerCase(),
       String(l.blockNumber).toLowerCase(),
+      String(l.blockHash ?? "").toLowerCase(),
     ].join("|");
     const keysA = both[0].map(key).sort();
     const keysB = both[1].map(key).sort();
