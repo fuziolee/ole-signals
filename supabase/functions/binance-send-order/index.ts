@@ -61,6 +61,7 @@ import {
   type BinanceError,
 } from "../_shared/binance-orders.ts";
 import { ALLOWED_ORIGIN, foreignOriginResponse, supabaseFetch } from "../_shared/http.ts";
+import { consumeRate } from "../_shared/rate-limit.ts";
 
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -156,6 +157,20 @@ Deno.serve(async (req) => {
   }
 
   const serviceClient = createClient(supabaseUrl, serviceRoleKey, { global: { fetch: supabaseFetch } });
+
+  // R181: maks 60 panggilan per menit per akun (send/cancel/
+  // replace), dihitung sesudah bentuk body sah dan sebelum
+  // salinan dibaca atau Binance dipanggil. Ditolak di sini
+  // tidak menyentuh status salinan. Gagal hitung = gagal tertutup.
+  const rate = await consumeRate(serviceClient, user.id, "binance_send_order");
+  if (!rate.ok) {
+    return json({ ok: false,
+      code: rate.status === 429 ? "rate_limited" : "network",
+      error: rate.status === 429
+        ? "Terlalu banyak percobaan. Coba lagi nanti."
+        : "Server tidak bisa memproses. Coba lagi nanti.",
+      retry_after: rate.retryAfter }, rate.status);
+  }
 
   const markFailed = async (code: string, httpStatus = 400) => {
     // R103b-fix2: jejak kegagalan di log fungsi (kode akhir + copyId;
