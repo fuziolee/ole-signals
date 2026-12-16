@@ -501,15 +501,27 @@ export async function listMyNotifications(userId, limit = 20) {
   return data || [];
 }
 
-export async function markAllNotificationsRead(userId) {
+// R175: tandai dibaca hanya notifikasi yang tampil (lolos saring
+// toggle jenis), bukan semua baris termasuk yang disembunyikan.
+export async function markNotificationsRead(ids) {
+  if (!ids.length) return [];
   const { data, error } = await supabase
     .from('notifications')
     .update({ is_read: true })
-    .eq('user_id', userId)
+    .in('id', ids)
     .eq('is_read', false)
     .select('id');
   if (error) throw error;
   return data || [];
+}
+
+// R175: langganan gratis trader gratis (sql/89).
+export async function subscribeFree(traderId) {
+  const { data, error } = await supabase.rpc('subscribe_free', {
+    p_trader_id: traderId,
+  });
+  if (error) throw error;
+  return data;
 }
 
 // B4-05: tandai SATU notifikasi sebagai dibaca saat diklik.

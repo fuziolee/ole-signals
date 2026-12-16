@@ -508,6 +508,17 @@ function subPriceOfTrader(traderId) {
   const v = tr.subscription_price_usd;
   return (v === null || v === undefined) ? 0 : Number(v);
 }
+// R175: trader gratis = tanpa harga, atau di bawah Level 5 bukan demo
+// (sinyalnya gratis walau harga lama terpasang). Cermin subscribe_free
+// sql/89 dan gerbang berbayar paid_subscription_check sql/70.
+function isFreeTrader(traderId) {
+  const price = subPriceOfTrader(traderId);
+  if (price === null) return false;
+  if (!(price > 0)) return true;
+  if (isDemo(traderId)) return false;
+  const tr = S.traders.find((x) => x.profile_id === traderId);
+  return levelOfProgress(progressOf(tr)) < PAY_GATE_LEVEL;
+}
 // R130: satu sumber langganan aktif, cermin has_active_subscription
 // server: status active DAN ends_at belum lewat (status bisa basi).
 // Label langganan diturunkan dari baris ini, bukan harga trader kini:
@@ -591,7 +602,7 @@ function subscribeBtnHtml(traderId) {
     return `<button class="btn active" type="button" data-subscribe="${esc(traderId)}" aria-pressed="true">${esc(t('subscribed'))}</button>`;
   }
   const price = subPriceOfTrader(traderId);
-  const label = price > 0
+  const label = price > 0 && !isFreeTrader(traderId)
     ? `${esc(t('subscribe'))} · ${esc(fmtUsdtPrice(price))}${esc(t('perMonth'))}`
     : `${esc(t('subscribe'))} · ${esc(t('profFree'))}`;
   return `<button class="btn" type="button" data-subscribe="${esc(traderId)}">${label}</button>`;
@@ -601,13 +612,24 @@ function subBadgeHtml(traderId) {
     return `<span class="subbadge">${esc(t('subscribed'))}</span>`;
   }
   const price = subPriceOfTrader(traderId);
-  return price > 0
+  return price > 0 && !isFreeTrader(traderId)
     ? `<span class="subbadge">${esc(t('subscribe'))} ${esc(fmtUsdtPrice(price))}${esc(t('perMonth'))}</span>`
     : `<span class="subbadge free">${esc(t('profFree'))}</span>`;
 }
 // Ronde 8b (a): perbarui SEMUA tombol Ikuti untuk trader yang sama di
 // seluruh tampilan (feed, Cari, Peringkat, profil trader, Diikuti) —
 // bukan hanya tombol yang diklik — supaya label tidak basi.
+// R175: perbarui semua tombol Langganan trader yang sama sesudah
+// langganan gratis aktif, cermin paintFollowButtons.
+function paintSubscribeButtons(traderId) {
+  const subbed = !!activeSubscription(traderId);
+  $$(`[data-subscribe="${CSS.escape(traderId)}"]`).forEach((b) => {
+    if (!subbed) return;
+    b.classList.add('active');
+    b.textContent = t('subscribed');
+    b.setAttribute('aria-pressed', 'true');
+  });
+}
 function paintFollowButtons(traderId) {
   const followed = isFollowing(traderId);
   $$(`[data-follow="${CSS.escape(traderId)}"]`).forEach((b) => {
@@ -762,21 +784,38 @@ function bindFollowSubscribe(root) {
       e.stopPropagation();
       const traderId = b.dataset.subscribe;
       // R128: langganan berbayar membuka dialog tiket/dompet.
-      // Gratis/di bawah L5 tetap jujur menyusul seperti sebelumnya,
-      // kecuali harga terpasang tapi level turun: dialog yang
-      // menjelaskan penjualan berbayar ditutup.
+      // R175: trader gratis langsung berlangganan gratis lewat
+      // subscribe_free, jalan masuk Auto Salin.
       const sub = activeSubscription(traderId);
       // R130: langganan gratis aktif tidak perlu diperpanjang. Langganan
       // berbayar aktif tetap masuk dialog perpanjang walau harga kini
       // kosong; server yang menjelaskan keadaan penjualan saat ini.
       if (sub && !(Number(sub.price_usd) > 0)) { toast(t('subscribed')); return; }
-      if (!sub && !(subPriceOfTrader(traderId) > 0)) { toast(t('subscribeSoon')); return; }
-      if (!S.user) { toast(t('subscribeSoon')); return; }
+      if (!S.user) { toast(t('errNetwork'), true); return; }
       if (!S.profile?.username) {
         if (!setBtnBusy(b, true)) return;
         const ok = await ensureFollowerUsername();
         setBtnBusy(b, false);
         if (!ok) return;
+      }
+      if (!sub && isFreeTrader(traderId)) {
+        if (!setBtnBusy(b, true)) return;
+        try {
+          const res = await api.subscribeFree(traderId);
+          if (res && res.ok) {
+            try { S.mySubs = await api.listMySubscriptions(S.user.id); } catch (err) { /* abaikan */ }
+            toast(t('toastSubscribedFree'));
+            loadNotifications();
+            paintSubscribeButtons(traderId);
+          } else {
+            toast((res && res.message) || t('errNetwork'), true);
+          }
+        } catch (err) {
+          toastNetwork();
+        } finally {
+          setBtnBusy(b, false);
+        }
+        return;
       }
       openPayDialog(traderId);
     });
@@ -902,6 +941,24 @@ function getNotifPrefs() {
 function saveNotifPrefs(prefs) {
   try { localStorage.setItem('ole-notif-prefs', JSON.stringify(prefs)); } catch (e) { /* abaikan */ }
 }
+// R175: toggle jenis benar menyaring panel + badge. Jenis keamanan
+// dan uang (wallet, email, kata sandi, penarikan, order, reset)
+// selalu tampil, tidak punya toggle.
+const NOTIF_PREF_TYPES = {
+  newSignal: ['new_signal', 'newsig'],
+  tpSl: ['tp_sl', 'tpsl'],
+  edited: ['signal_edited', 'editsig', 'signal_cancelled'],
+  dup: ['dupflag', 'dup'],
+  sub: ['subscription', 'subs', 'sub', 'auto_copy_ended'],
+};
+function visibleNotifs() {
+  const prefs = getNotifPrefs();
+  const hidden = new Set();
+  Object.entries(NOTIF_PREF_TYPES).forEach(([key, types]) => {
+    if (!prefs[key]) types.forEach((type) => hidden.add(type));
+  });
+  return S.notifs.filter((n) => !hidden.has(n.type));
+}
 async function loadNotifications() {
   if (!S.user) { S.notifs = []; return; }
   const uid = S.user.id;
@@ -920,7 +977,7 @@ function paintNotifBadge() {
   // R38: DUA lonceng (sidebar web + strip atas HP) — kedua badge memakai
   // angka unread yang sama; selector #notif-badge saja akan membuat badge
   // HP tertinggal.
-  const unread = S.notifs.filter((n) => !n.is_read).length;
+  const unread = visibleNotifs().filter((n) => !n.is_read).length;
   $$('.bellbadge').forEach((badge) => {
     badge.hidden = unread === 0;
     badge.textContent = String(unread);
@@ -1012,14 +1069,14 @@ function renderNotifPanel() {
   // menampilkan title/message dari database.
   const panel = $('#notif-panel');
   if (!panel) return;
-  const unread = S.notifs.filter((n) => !n.is_read).length;
+  const notifs = visibleNotifs();
   let html = `<div class="notif-head"><h3>${esc(t('notifTitle'))}</h3>`
     + `<button class="btn ghost" id="notif-mark-all" type="button" style="min-height:34px;padding:6px 12px;font-size:12.5px;">${esc(t('notifMarkAll'))}</button>`
     + `</div>`;
-  if (!S.notifs.length) {
+  if (!notifs.length) {
     html += `<div class="empty" style="padding:24px 12px;">${t('notifEmpty')}</div>`;
   } else {
-    html += S.notifs.map(notifItemHtml).join('');
+    html += notifs.map(notifItemHtml).join('');
   }
   panel.innerHTML = html;
   const markAll = $('#notif-mark-all');
@@ -1028,7 +1085,7 @@ function renderNotifPanel() {
       e.stopPropagation();
       if (!setBtnBusy(markAll, true)) return;
       try {
-        await api.markAllNotificationsRead(S.user.id);
+        await api.markNotificationsRead(visibleNotifs().filter((n) => !n.is_read).map((n) => n.id));
         await loadNotifications();
         renderNotifPanel();
         toast(t('toastNotifRead'));
@@ -9172,6 +9229,8 @@ function renderSettingsNotifications(body) {
       const next = getNotifPrefs();
       next[cb.dataset.notifPref] = cb.checked;
       saveNotifPrefs(next);
+      paintNotifBadge();
+      if (S.notifOpen) renderNotifPanel();
     });
   });
 }
