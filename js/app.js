@@ -1149,6 +1149,11 @@ function saveReports() {
 
 // R172: satu pemicu animasi masuk panel (ganti subtab/subhalaman).
 // Kelas dilepas sesudah animasi supaya refresh data tidak berkedip.
+// R176: spinner tombol bagikan, pola setBtnBusy yang sama.
+async function shareBusy(btn, fn) {
+  if (!setBtnBusy(btn, true)) return;
+  try { await fn(); } finally { setBtnBusy(btn, false); }
+}
 function enterAnim(el) {
   if (!el) return;
   el.classList.remove('r172-enter');
@@ -2723,7 +2728,7 @@ function bindSignalCards(root) {
       const id = btn.dataset.sig;
       const act = btn.dataset.act;
       if (act === 'detail') { openSignalDetail(id); return; }
-      if (act === 'share') { const sg = findSignal(id); if (sg) downloadShareCard(sg); return; }
+      if (act === 'share') { const sg = findSignal(id); if (sg) shareBusy(btn, () => downloadShareCard(sg)); return; }
       if (act === 'copy') {
         if (!setBtnBusy(btn, true)) return;
         const copied = await copySignalText(id);
@@ -4285,7 +4290,7 @@ async function openSignalDetail(id) {
     };
   }
   const shareBtn = $('#ov-share');
-  if (shareBtn) shareBtn.onclick = () => downloadShareCard(sig);
+  if (shareBtn) shareBtn.onclick = () => shareBusy(shareBtn, () => downloadShareCard(sig));
   const traderBtn = $('#ov-trader');
   if (traderBtn) {
     traderBtn.onclick = () => {
@@ -4892,7 +4897,7 @@ function bindJournalRows(root) {
   $$('[data-jshare]', root).forEach((b) => {
     b.addEventListener('click', () => {
       const sg = findSignal(b.dataset.jshare);
-      if (sg) downloadShareCard(sg);
+      if (sg) shareBusy(b, () => downloadShareCard(sg));
     });
   });
   // Ronde 103a-fix1: tombol Ubah risiko di baris Salinan aktif.
@@ -5076,8 +5081,25 @@ function skelBoardCardsHtml(n) {
   return h;
 }
 // Ronde 94: kerangka badan Office (judul + 3 chip + 2 kartu sinyal).
-function skelOfficeBodyHtml() {
-  return '<div class="skel-wrap"><div class="skel skel-title"></div><div class="skel-chips"><span class="skel skel-chip"></span><span class="skel skel-chip"></span><span class="skel skel-chip"></span></div>' + skelSignalCardsHtml(2) + '</div>';
+// R176: skeleton awal ruang kerja ikut halaman persis: subtab asli
+// tampil, batang hanya isi tab awal (Posting form / Sinyal daftar).
+function skelSubtabsHtml(labels, active) {
+  return '<div class="subtabs" role="tablist">' + labels.map((l, i) =>
+    `<button class="subtab" role="tab" aria-selected="${i === active}" disabled>${esc(l)}</button>`).join('') + '</div>';
+}
+function skelOfficeTraderHtml() {
+  const field = (lbl) => `<div class="field"><label>${esc(lbl)}</label><div class="skel skel-field2"></div></div>`;
+  return skelSubtabsHtml([t('profTabPosting'), t('profTabSignals'), t('profTabProfile'), t('profTabStats')], 0)
+    + `<div class="card sf-card" aria-hidden="true"><div class="sf-head"><h2>${esc(t('formTitleNew'))}</h2></div>`
+    + '<div class="sf-pills"><span class="skel skel-chip"></span><span class="skel skel-chip"></span><span class="skel skel-chip"></span></div>'
+    + field(t('formPairLbl')) + field(t('direction')) + field(t('entry')) + field(t('tp')) + field(t('sl'))
+    + '<div class="skel skel-btn2 primary"></div></div>';
+}
+function skelOfficeFollowerHtml() {
+  return skelSubtabsHtml([t('profTabSignals'), t('profTabCopies'), t('acTab'), t('officeBinanceTab')], 0)
+    + `<h2 style="font-size:16px; margin: 6px 0 10px;">${esc(t('officeFollowSignals'))}</h2>`
+    + '<div class="pfilters"><span class="skel skel-chip"></span><span class="skel skel-chip"></span><span class="skel skel-chip"></span></div>'
+    + `<div class="feed-grid">${skelSignalCardsHtml(2)}</div>`;
 }
 // Ronde 94: kerangka tab Profil di profil trader (judul + 3 sel + grafik).
 function skelProfileTabHtml() {
@@ -5795,7 +5817,7 @@ async function renderTraderProfile() {
   const tpShare = $('#tp-share');
   if (tpShare) {
     // R9-5 (B-05): bagikan kartu PNG portofolio (dulu hanya teks).
-    tpShare.addEventListener('click', async () => { await downloadPortfolioCard(tr); });
+    tpShare.addEventListener('click', () => shareBusy(tpShare, () => downloadPortfolioCard(tr)));
   }
   $$('#trader-profile [data-ptab]').forEach((b) => {
     b.addEventListener('click', () => {
@@ -7144,7 +7166,7 @@ async function refreshTraders() {
 async function renderOfficeTrader(box) {
   // Ronde 94: tampilkan skeleton bila badan masih kosong (buka pertama;
   // konten lama tetap tampil bila sudah ada, tanpa kedip).
-  if (!box.innerHTML.trim()) box.innerHTML = skelOfficeBodyHtml();
+  if (!box.innerHTML.trim()) box.innerHTML = skelOfficeTraderHtml();
   try {
     const [mySigs] = await Promise.all([
       api.listMySignals(S.user.id),
@@ -7268,7 +7290,7 @@ function renderOfficeTraderTab(editing = null) {
     const trShare = $('#trader-share-btn');
     if (trShare) {
       // R9-5 (B-05): bagikan kartu PNG portofolio (dulu hanya teks).
-      trShare.addEventListener('click', async () => { await downloadPortfolioCard(tr); });
+      trShare.addEventListener('click', () => shareBusy(trShare, () => downloadPortfolioCard(tr)));
     }
     const trDel = $('#trader-photo-del');
     if (trDel) {
@@ -7411,7 +7433,7 @@ function paintOfficeList() {
 async function renderOfficeFollower(box) {
   // Ronde 94: tampilkan skeleton bila badan masih kosong (buka pertama;
   // konten lama tetap tampil bila sudah ada, tanpa kedip).
-  if (!box.innerHTML.trim()) box.innerHTML = skelOfficeBodyHtml();
+  if (!box.innerHTML.trim()) box.innerHTML = skelOfficeFollowerHtml();
   try {
     const [follows, copies, subs] = await Promise.all([
       api.listMyFollows(S.user.id),
