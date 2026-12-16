@@ -5,7 +5,12 @@
 // bisa diuji stub di node. Kunci privat hanya datang dari secret
 // PLATFORM_WALLET_PRIVATE_KEY lewat deps, tidak pernah dicatat.
 //
-import { broadcastRpc, crossRpc } from "../_shared/chain-rpc.ts";
+import {
+  broadcastRpc,
+  crossHead,
+  crossRpc,
+  requiredConfirmations,
+} from "../_shared/chain-rpc.ts";
 
 // Anti-dobel: tx hash + nonce attempt sebelumnya dicek receipt-nya
 // dulu sebelum kirim ulang. Receipt sukses berarti finalisasi tanpa
@@ -532,25 +537,38 @@ export function receiptMatchesWithdrawal(receipt, cfg, w, amountWei, txHash) {
 }
 
 // Keadaan receipt silang: sent hanya bila DUA RPC memberi receipt
-// sukses berlog cocok. Satu belum punya receipt = pending (tunggu),
-// dua receipt beda kesimpulan = conflict, RPC down = throw.
+// sukses berlog cocok DAN kedalamannya cukup (R183: mainnet 15
+// blok, testnet 3, head terendah dua RPC). Receipt dangkal =
+// pending, termasuk reverted dangkal yang masih bisa ter-reorg
+// jadi sukses. Satu belum punya receipt = pending, dua receipt
+// beda kesimpulan/blok = conflict, RPC down = throw.
 async function crossReceiptState(deps, cfg, w, amountWei, txHash) {
   const both = await crossRpc(
     deps, "eth_getTransactionReceipt", [txHash],
   );
   if (both.some((r) => !r)) return "pending";
-  if (both.every((r) => r.status === "0x1"
-    && receiptMatchesWithdrawal(r, cfg, w, amountWei, txHash))) {
-    return "sent";
-  }
-  if (both.every((r) => r.status === "0x0"
+  const sent = both.every((r) => r.status === "0x1"
+    && receiptMatchesWithdrawal(r, cfg, w, amountWei, txHash));
+  const reverted = both.every((r) => r.status === "0x0"
     && String(r.transactionHash ?? "").toLowerCase()
-      === String(txHash).toLowerCase())) {
-    return "reverted";
+      === String(txHash).toLowerCase());
+  if (!sent && !reverted) return "conflict";
+  const blocks = both.map((r) => parseInt(r.blockNumber ?? "", 16));
+  if (blocks.some((b) => !Number.isInteger(b) || b < 0)
+    || blocks[0] !== blocks[1]) return "conflict";
+  if (both[0].blockHash && both[1].blockHash
+    && both[0].blockHash.toLowerCase()
+      !== both[1].blockHash.toLowerCase()) return "conflict";
+  const head = await crossHead(deps);
+  if (head - blocks[0] < requiredConfirmations(cfg.mode)) {
+    return "pending";
   }
-  return "conflict";
+  return sent ? "sent" : "reverted";
 }
 
+// Gerbang mode tetap testnet saja sampai ronde mainnet tersendiri;
+// kedalaman receipt di atas sudah membaca mode, jadi mainnet nanti
+// otomatis 15 blok saat gerbang ini dibuka.
 async function loadConfig(deps) {
   const cfg = await rpcCall(deps, "get_withdrawal_send_config", {});
   if (!cfg || cfg.mode !== "testnet" || cfg.chain_id !== 97
