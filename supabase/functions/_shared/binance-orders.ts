@@ -129,9 +129,9 @@ const BINANCE_CODE_MAP: Record<number, string> = {
   [-1106]: "reduce_only_not_allowed",
 };
 
-export function mapBinanceCode(code: number, msg?: string): string {
+export function mapBinanceCode(code: number | undefined, msg?: string): string {
   if (code === -2010 && msg && /insufficient balance/i.test(msg)) return "insufficient_balance";
-  return BINANCE_CODE_MAP[code] ?? "unknown";
+  return (code === undefined ? undefined : BINANCE_CODE_MAP[code]) ?? "unknown";
 }
 
 // --- Klasifikasi kode gagal replace (r103b-fix31) --------------------------
@@ -2286,7 +2286,7 @@ export async function attemptReplaceRecovery(
 // lanjut. Tipe klien minimal (hanya butuh .rpc) supaya _shared tetap
 // tanpa import supabase-js.
 export interface NotifyOrderClient {
-  rpc: (fn: string, args: Record<string, unknown>) => Promise<{ data: unknown; error: unknown }>;
+  rpc: (fn: string, args: Record<string, unknown>) => PromiseLike<{ data: unknown; error: unknown }>;
 }
 
 export async function notifyOrderEvent(
