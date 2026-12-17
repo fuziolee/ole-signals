@@ -175,7 +175,6 @@ const S = {
   dompet: null, // R128: keadaan dompet dari get_my_dompet
   dompetLoading: false,
   dompetError: false,
-  walletPage: 'saldo', // R150: subtab Dompet 'saldo' | 'admin' (admin saja)
   wdState: null, // R150: keadaan penarikan dari get_my_withdrawal_state
   wdAdmin: null, // R150: antrean + riwayat dari get_admin_withdrawals
   wdAdminLoading: false,
@@ -237,6 +236,15 @@ const S = {
   reportsLoading: false,
   adminReports: null,
   adminReportsLoading: false,
+  adminRoles: null,
+  adminRolesLoading: false,
+  adminRoleForm: null, // R191 revisi5: null | { username, role, edit }
+  adminRole: null, // R191: 'head' | 'finance' | 'moderation' | null
+  adminRoleLoaded: false,
+  adminTab: 'withdraw', // R191: 'withdraw' | 'reports' | 'roles' | 'audit'
+  adminAudit: null,
+  adminAuditLoading: false,
+  adminAuditError: false,
 };
 
 // ---------------------------------------------------------------- util ---
@@ -1409,6 +1417,7 @@ function applyI18n() {
   if (S.authScreen === 'sent') refreshResendLock();
   if (S.authScreen === 'login') refreshLoginLock();
   if (S.authScreen === 'recoveryConfirm') showAuthScreen('recoveryConfirm');
+  paintHpProfile();
 }
 
 // Aturan kata sandi saat daftar: minimal 8 karakter, ada angka + huruf kapital.
@@ -1435,7 +1444,7 @@ $('#auth-password-confirm').addEventListener('input', refreshMatchHint);
 $('#auth-email').addEventListener('input', () => { if (S.authScreen === 'login') refreshLoginLock(); });
 
 // ------------------------------------------------------------------ nav ---
-const VIEWS = ['home', 'search', 'trader', 'office-trader', 'office-follower', 'wallet', 'profile', 'helpguide', 'settings'];
+const VIEWS = ['home', 'search', 'trader', 'office-trader', 'office-follower', 'wallet', 'profile', 'admin', 'helpguide', 'settings'];
 function showView(name) {
   S.view = name;
   VIEWS.forEach((v) => $('#view-' + v).classList.toggle('active', v === name));
@@ -1454,6 +1463,8 @@ function showView(name) {
   if (name === 'office-trader') renderTraderWork();
   if (name === 'office-follower') renderFollowerWork();
   if (name === 'wallet') renderWallet();
+  if (name === 'admin') renderAdmin();
+  paintHpProfile();
   if (name === 'profile') { S.profileSub = null; renderProfile(); }
   if (name === 'helpguide') renderHelpGuide();
   if (name === 'settings') renderSettings();
@@ -1465,6 +1476,35 @@ $$('.bottom-nav [data-nav]').forEach((b) => {
 $$('.side-nav [data-nav]').forEach((b) => {
   b.addEventListener('click', () => showView(b.dataset.nav));
 });
+// R191: Profil di HP lewat avatar sudut kanan atas sebelah lonceng.
+$('#hp-profile-btn').addEventListener('click', () => showView('profile'));
+function paintHpProfile() {
+  const btn = $('#hp-profile-btn');
+  if (!btn) return;
+  const p = S.profile || {};
+  const name = p.display_name || p.username || S.user?.email || '?';
+  btn.innerHTML = avatarImg(name, S.user?.id, p.avatar_url, 'avatar-sm');
+  btn.setAttribute('aria-label', t('navProfile'));
+  btn.setAttribute('title', t('navProfile'));
+  if (S.view === 'profile') btn.setAttribute('aria-current', 'page');
+  else btn.removeAttribute('aria-current');
+}
+// R191: menu Admin hanya untuk peran admin (sidebar web + menu bawah HP).
+function paintAdminNav() {
+  $$('[data-nav="admin"]').forEach((b) => { b.hidden = !S.adminRole; });
+}
+async function loadAdminRole() {
+  try {
+    S.adminRole = await api.getMyAdminRole();
+  } catch (e) {
+    // Gagal ambil peran: menu Admin tetap sembunyi, jangan tebak.
+    S.adminRole = null;
+  }
+  S.adminRoleLoaded = true;
+  paintAdminNav();
+  paintTraderProfileSanction();
+  if (S.view === 'admin') renderAdmin();
+}
 $$('#search-tabs [data-stab]').forEach((b) => {
   b.addEventListener('click', () => {
     S.searchTab = b.dataset.stab;
@@ -1598,6 +1638,7 @@ async function refreshIdentity() {
     if (!S.user || S.user.id !== uid) return;
     S.profile = profile;
     S.trader = trader;
+    paintHpProfile();
   } catch (e) {
     console.error('refreshIdentity', e);
     toastNetwork();
@@ -2360,7 +2401,9 @@ async function bootLoadGroup1(seq, uid) {
   const notifs = (async () => {
     try { await loadNotifications(); } catch (e) { /* loadNotifications tidak pernah throw */ }
   })();
-  await Promise.all([identity, prices, registry, notifs]);
+  // R191: peran admin untuk tampil/sembunyi menu Admin.
+  const role = (async () => { await loadAdminRole(); })();
+  await Promise.all([identity, prices, registry, notifs, role]);
 }
 
 // R83 kelompok 2: trader + langganan, lalu hitungan pengikut.
@@ -2497,6 +2540,11 @@ async function handleSession(session, event = 'INITIAL_SESSION') {
     // boleh terbawa ke pengguna berikutnya di tab yang sama.
     S.reports = []; S.reportsLoaded = false; S.reportsLoading = false;
     S.adminReports = null; S.adminReportsLoading = false;
+    S.adminRoles = null; S.adminRolesLoading = false; S.adminRoleForm = null;
+    S.adminRole = null; S.adminRoleLoaded = false; S.adminTab = 'withdraw';
+    S.adminAudit = null; S.adminAuditLoading = false; S.adminAuditError = false;
+    S.wdAdmin = null; S.wdAdminLoading = false; S.wdAdminError = false;
+    paintAdminNav(); paintHpProfile();
     // R83: lonceng ikut direset supaya hitungan belum dibaca pengguna lama
     // tidak tertinggal (dan tidak sempat tampil ke pengguna berikutnya
     // sebelum notifikasi barunya dimuat).
@@ -5294,6 +5342,17 @@ function skelAdminHtml() {
     + `<h3 class="section">${esc(t(titleKey))}</h3>`
     + skelMenuRowsHtml(3, 'amount') + '</div>';
   return '<div class="wd-admin-grid">' + col('wdQueue') + col('wdHistory') + '</div>';
+}
+// R191: skeleton ruang Admin mengikuti bentuknya: subtab asli sesuai
+// peran, lalu kartu antrean/riwayat (Penarikan) atau kartu baris
+// (Laporan/Peran/Catatan).
+function skelAdminCardHtml(titleKey) {
+  return `<div class="card" aria-hidden="true"><h3 class="section">${esc(t(titleKey))}</h3>`
+    + skelMenuRowsHtml(3, 'amount') + '</div>';
+}
+function skelAdminRoomHtml(tabLabels, active, titleKey) {
+  return skelSubtabsHtml(tabLabels, active)
+    + (titleKey ? skelAdminCardHtml(titleKey) : skelAdminHtml());
 }
 function skelDompetHtml() {
   const infoRow = (labelKey, w) => '<div class="wal-info-row">'
@@ -9372,9 +9431,9 @@ function renderSettingsLanguage(body) {
 }
 // ------------------------------------------------------------- Dompet ---
 // R128: saldo dompet USDT asli dari get_my_dompet, riwayat mutasi +
-// tiket, riwayat langganan. R150: subtab Saldo persis tampilan lama
-// plus tombol Tarik aktif, subtab Admin khusus admin untuk antrean
-// penarikan. Keadaan penarikan dari get_my_withdrawal_state.
+// tiket, riwayat langganan, tombol Tarik. R191: antrean penarikan
+// admin pindah ke ruang Admin. Keadaan penarikan dari
+// get_my_withdrawal_state.
 async function loadDompetState() {
   S.dompetLoading = true;
   S.dompetError = false;
@@ -9409,7 +9468,7 @@ async function loadAdminWithdrawals() {
     S.wdAdminError = true;
   }
   S.wdAdminLoading = false;
-  if (S.view === 'wallet' && S.walletPage === 'admin') renderWallet();
+  if (S.view === 'admin' && S.adminTab === 'withdraw') renderAdmin();
 }
 function wdStatusLabel(status) {
   const keys = {
@@ -9631,13 +9690,15 @@ function openWithdrawalDetail(w, admin) {
       ? txDetailRow(t('wdFailure'),
         w.failure_kind + (w.failure_detail ? ' · ' + w.failure_detail : '')) : '')
     + txDetailRow(t('txHash'), w.tx_hash, true);
-  const canApprove = admin && w.status === 'pending';
-  const canResend = admin && (w.status === 'approved' || w.status === 'failed'
+  const wdOpen = admin && ['pending','approved','failed'].includes(w.status);
+  const canAct = admin && adminCanAct(w);
+  const canApprove = canAct && w.status === 'pending';
+  const canResend = canAct && (w.status === 'approved' || w.status === 'failed'
     || w.status === 'sending');
-  const canReject = admin && (w.status === 'pending' || w.status === 'approved'
+  const canReject = canAct && (w.status === 'pending' || w.status === 'approved'
     || (w.status === 'failed' && w.failure_kind !== 'unknown'));
-  openOverlay(`<div class="overlay-head"><h2>${esc(t('wdDetailTitle'))}</h2><span class="spacer"></span>${iconBtnHtml('id="ov-close"', ICONS.x, t('close'))}</div>`
-    + rows
+  openOverlay(`<div class="overlay-head"><h2>${esc(t('wdDetailTitle'))}</h2><span class="spacer"></span>${admin ? adminTaskBtnHtml('withdrawal', w, wdOpen) : ''}${iconBtnHtml('id="ov-close"', ICONS.x, t('close'))}</div>`
+    + rows + (admin ? adminClaimHtml('withdrawal', w, wdOpen) : '')
     + `<div class="detail-actions">`
     + (explorer ? `<a class="btn" href="${esc(explorer)}" target="_blank" rel="noopener">${esc(t('txExplorer'))}</a>` : '')
     + (canReject ? `<button type="button" class="btn" id="wd-reject">${esc(t('wdReject'))}</button>` : '')
@@ -9645,6 +9706,7 @@ function openWithdrawalDetail(w, admin) {
     + (canResend ? `<button type="button" class="btn primary" id="wd-approve">${esc(t('wdResend'))}</button>` : '')
     + `</div>`);
   $('#ov-close').addEventListener('click', closeOverlay);
+  bindAdminClaimButtons($('#overlay-sheet'), w, () => openWithdrawalDetail(w, true));
   const approveBtn = $('#wd-approve');
   if (approveBtn) approveBtn.addEventListener('click', async () => {
     if (!setBtnBusy(approveBtn, true)) return;
@@ -9782,6 +9844,61 @@ function openWithdrawForm() {
     }
   });
 }
+
+// R191 klaim tugas: satu admin menangani, admin lain terkunci.
+// Kepala admin tetap bisa bertindak dan melepas klaim siapa pun.
+function adminClaimMine(row) {
+  return !!(row && (row.claimed_by_me || (row.claimed_by && row.claimed_by === S.user?.id)));
+}
+function adminCanAct(row) {
+  return S.adminRole === 'head' || adminClaimMine(row);
+}
+function adminClaimLabel(row) {
+  if (!row || !row.claimed_by) return '';
+  return adminClaimMine(row) ? t('adminClaimMine')
+    : t('adminClaimBy', { user: row.claimed_by_username || '' });
+}
+function adminClaimHtml(type, row, open) {
+  if (!open || !row.claimed_by) return '';
+  const locked = !adminClaimMine(row) && S.adminRole !== 'head';
+  return `<div class="tx-detail-row"><span class="tx-detail-label">${esc(adminClaimLabel(row))}</span>`
+    + (locked ? `<span class="tx-detail-value">${esc(t('adminClaimLocked', { user: row.claimed_by_username || '' }))}</span>` : '')
+    + `</div>`;
+}
+// R191 revisi3: Ambil tugas dan Lepas tugas sama-sama di atas,
+// sebelah kiri tombol Tutup pada kepala detail laporan/penarikan.
+function adminTaskBtnHtml(type, row, open) {
+  if (!open) return '';
+  if (!row.claimed_by) {
+    return `<button type="button" class="btn primary compact" data-claim-task="${type}" data-claim-id="${esc(row.id)}">${esc(t('adminClaim'))}</button>`;
+  }
+  if (!(adminClaimMine(row) || S.adminRole === 'head')) return '';
+  return `<button type="button" class="btn compact" data-release-task="${type}" data-claim-id="${esc(row.id)}">${esc(t('adminRelease'))}</button>`;
+}
+function bindAdminClaimButtons(root, row, reopen) {
+  if (!root) return;
+  $$('[data-claim-task],[data-release-task]', root).forEach((btn) => {
+    btn.addEventListener('click', async () => {
+      if (!setBtnBusy(btn, true)) return;
+      const release = !!btn.dataset.releaseTask;
+      const type = btn.dataset.claimTask || btn.dataset.releaseTask;
+      try {
+        const res = release ? await api.releaseAdminTask(type, row.id)
+          : await api.claimAdminTask(type, row.id);
+        if (!res || !res.ok) {
+          if (res && res.claim) Object.assign(row, res.claim);
+          toast(t('adminClaimFailed')); reopen(); return;
+        }
+        if (release) { row.claimed_by = null; row.claimed_by_username = null; row.claimed_by_me = false; }
+        else if (res.claim) Object.assign(row, res.claim);
+        toast(t(release ? 'adminReleaseToast' : 'adminClaimToast'));
+        reopen();
+      } catch { toast(t('adminClaimFailed')); }
+      finally { setBtnBusy(btn, false); }
+    });
+  });
+}
+
 // R150: panel Admin, antrean + riwayat baris klik detail.
 function wdAdminRowsHtml(rows, emptyKey) {
   if (!rows.length) {
@@ -9793,12 +9910,13 @@ function wdAdminRowsHtml(rows, emptyKey) {
       : w.follower_username ? '@' + w.follower_username : w.user_id;
     return `<button class="menurow" type="button" data-wdadmin="${i}"><span class="grow">`
       + `<span class="t">${esc(name)}</span>`
-      + `<span class="d">${esc(wdStatusLabel(w.status))} · ${esc(fmtDate(w.created_at))}</span></span>`
+      + `<span class="d">${esc(wdStatusLabel(w.status))} · ${esc(fmtDate(w.created_at))}${adminClaimLabel(w) ? ' · ' + esc(adminClaimLabel(w)) : ''}</span></span>`
       + `<span class="mono">${esc(fmtUsdtAmount(w.amount_usdt))}</span>`
       + `<span class="marrow">${ICONS.chevR}</span></button>`;
   }).join('');
 }
-function renderWalletAdmin(body) {
+// R191: panel penarikan admin pindah dari Dompet ke ruang Admin.
+function adminWithdrawalsHtml() {
   const adm = S.wdAdmin;
   let inner;
   if (S.wdAdminLoading && !adm) {
@@ -9816,13 +9934,15 @@ function renderWalletAdmin(body) {
       + `<div class="card"><h3 class="section">${esc(t('wdHistory'))}</h3>`
       + wdAdminRowsHtml(adm.history || [], 'wdHistoryEmpty') + `</div></div>`;
   } else inner = skelAdminHtml();
-  body.innerHTML = walletPageTabsHtml()
-    + (adm || !S.wdAdminError ? inner : `<div class="card">${inner}</div>`);
-  bindWalletPageTabs(body);
-  const retry = $('#wd-admin-retry');
+  if (!adm && !S.wdAdminLoading) loadAdminWithdrawals();
+  return adm || !S.wdAdminError ? inner : `<div class="card">${inner}</div>`;
+}
+function bindAdminWithdrawals(body) {
+  const retry = $('#wd-admin-retry', body);
   if (retry) retry.addEventListener('click', () => {
+    if (!setBtnBusy(retry, true)) return;
     loadAdminWithdrawals();
-    renderWallet();
+    renderAdmin();
   });
   $$('[data-wdadmin]', body).forEach((b) => {
     b.addEventListener('click', () => {
@@ -9830,37 +9950,15 @@ function renderWalletAdmin(body) {
       if (w) openWithdrawalDetail(w, true);
     });
   });
-  if (!adm && !S.wdAdminLoading) loadAdminWithdrawals();
-}
-function walletPageTabsHtml() {
-  if (!S.wdState || !S.wdState.is_admin) return '';
-  const page = S.walletPage === 'admin' ? 'admin' : 'saldo';
-  return `<div class="subtabs" role="tablist" aria-label="${esc(t('walletTitle'))}">`
-    + `<button type="button" class="subtab" role="tab" data-walpage="saldo" aria-selected="${page === 'saldo'}">${esc(t('walletTabSaldo'))}</button>`
-    + `<button type="button" class="subtab" role="tab" data-walpage="admin" aria-selected="${page === 'admin'}">${esc(t('walletTabAdmin'))}</button></div>`;
-}
-function bindWalletPageTabs(body) {
-  $$('[data-walpage]', body).forEach((b) => {
-    b.addEventListener('click', () => {
-      S.walletPage = b.dataset.walpage;
-      renderWallet();
-      enterAnim($('#wallet-body'));
-    });
-  });
 }
 function renderWallet() {
   const body = $('#wallet-body');
   if (!body) return;
-  if (S.walletPage === 'admin' && S.wdState && S.wdState.is_admin) {
-    renderWalletAdmin(body);
-    return;
-  }
   const tab = S.walletTab === 'subs' ? 'subs' : 'tx';
   const range = S.walletRange;
   const st = S.dompet;
   if (S.dompetLoading && !st) {
-    body.innerHTML = walletPageTabsHtml() + skelDompetHtml();
-    bindWalletPageTabs(body);
+    body.innerHTML = skelDompetHtml();
     return;
   }
   let listHtml;
@@ -9871,8 +9969,7 @@ function renderWallet() {
   const mainWallet = st && st.main_wallet_address_display;
   // R131: saldo dompet kolom kiri, riwayat kanan; urutan DOM ini juga
   // membuat saldo tampil duluan di atas saat kolom menumpuk di HP.
-  body.innerHTML = walletPageTabsHtml()
-    + `<div class="cols cols-wallet"><div>`
+  body.innerHTML = `<div class="cols cols-wallet"><div>`
     + `<div class="wal-hero"><span class="demo-badge">${esc(t('walletHeroBadge'))}</span>`
     + `<div class="wal-bal-label">${esc(t('walletBalLabel'))}</div><div class="wal-bal-value mono">${esc(fmtUsdtAmount(st ? st.balance_usdt : 0))}</div>`
     + `<div class="wal-actions"><button type="button" class="btn" id="wallet-withdraw-btn" ${S.wdState ? '' : 'disabled'}>${esc(t('walletWithdraw'))}</button></div>`
@@ -9899,7 +9996,6 @@ function renderWallet() {
     + `<div class="row df-row" style="margin-bottom:12px;"><button type="button" class="chip" data-waltx="all" aria-pressed="${range === 'ALL'}">${esc(t('rangeAll'))}</button>${dateFilterBarHtml('wallet')}</div>`
     + listHtml
     + `</div></div>`;
-  bindWalletPageTabs(body);
   const withdrawBtn = $('#wallet-withdraw-btn');
   if (withdrawBtn) withdrawBtn.addEventListener('click', openWithdrawForm);
   const addAcc = $('#wallet-add-acc');
@@ -9984,10 +10080,8 @@ function reportStatusLabel(status) {
 }
 function reportRowHtml(r, admin) {
   const who = admin && r.reporter_username ? ` · @${esc(r.reporter_username)}` : '';
-  const doneBtn = admin && r.status !== 'closed' && r.status !== 'rejected'
-    ? `<div class="detail-actions" style="margin:0 0 10px;"><button type="button" class="btn primary compact" data-report-done="${esc(r.id)}">${esc(t('helpReportMarkDone'))}</button></div>`
-    : '';
-  return `<button type="button" class="hist-row report-row" data-report-detail="${esc(r.id)}" aria-label="${esc(t('helpReportDetailTitle'))} @${esc(r.trader_username || '')}"><span class="p mono">@${esc(r.trader_username || '')}${who}</span><span class="pill">${esc(reportReasonLabel(r.reason))}</span><span style="color:var(--muted)">${esc(fmtDate(r.created_at))}</span><span class="pill ok">${esc(reportStatusLabel(r.status))}</span></button>`
+  const doneBtn = '';
+  return `<button type="button" class="hist-row report-row" data-report-detail="${esc(r.id)}" aria-label="${esc(t('helpReportDetailTitle'))} @${esc(r.trader_username || '')}"><span class="p mono">@${esc(r.trader_username || '')}${who}</span><span class="pill">${esc(reportReasonLabel(r.reason))}</span><span style="color:var(--muted)">${esc(fmtDate(r.created_at))}</span><span class="pill ok">${esc(reportStatusLabel(r.status))}</span>${admin && adminClaimLabel(r) ? `<span class="pill">${esc(adminClaimLabel(r))}</span>` : ''}</button>`
     + doneBtn;
 }
 // R188 revisi4: klik baris laporan membuka detail pesan lengkap,
@@ -9996,10 +10090,11 @@ function reportRowHtml(r, admin) {
 // pengguna melihat laporannya sendiri tanpa pelapor.
 function openReportDetail(r, admin, replyMode = '') {
   const open = admin && r.status !== 'closed' && r.status !== 'rejected';
+  const canAct = open && adminCanAct(r);
   // R188 revisi10: dropdown Sanksi admin sebaris di kanan baris
   // Trader pada detail laporan. Beku 1/7/30 hari atau banned
   // permanen; memilih durasi tetap membuka konfirmasi.
-  const traderRow = open
+  const traderRow = canAct
     ? `<div class="tx-detail-row report-trader-row"><span class="report-trader-main">`
       + `<span class="tx-detail-label">${esc(t('helpReportTrader'))}</span>`
       + `<span class="tx-detail-value">${esc(r.trader_username ? '@' + r.trader_username : '')}</span></span>`
@@ -10023,14 +10118,14 @@ function openReportDetail(r, admin, replyMode = '') {
   const editing = admin && replyMode === 'edit' && !!lastReply;
   const composing = admin && replyMode === 'compose' && !lastReply;
   const replyFormOpen = editing || composing;
-  const doneBtn = open && !replyFormOpen
-    ? `<div class="detail-actions"><button type="button" class="btn danger compact" data-report-reject="${esc(r.id)}" data-report-trader="${esc(r.trader_username || '')}">${esc(t('helpReportReject'))}</button><button type="button" class="btn primary compact" data-report-done="${esc(r.id)}">${esc(t('helpReportMarkDone'))}</button></div>`
+  const doneBtn = canAct && !replyFormOpen
+    ? `<div class="detail-actions report-actions"><button type="button" class="btn danger compact" data-report-reject="${esc(r.id)}" data-report-trader="${esc(r.trader_username || '')}">${esc(t('helpReportReject'))}</button><button type="button" class="btn primary compact" data-report-done="${esc(r.id)}">${esc(t('helpReportMarkDone'))}</button></div>`
     : '';
   const visibleReplies = editing ? replies.slice(0, -1) : replies;
   const repliesHtml = visibleReplies.map((x) =>
     `<div class="tx-detail-row report-reply"><span class="tx-detail-label">${esc(t('helpReportReply'))} · ${esc(fmtDate(x.updated_at || x.created_at))}</span>`
     + `<span class="tx-detail-value" style="white-space:pre-wrap;">${esc(x.message || '')}</span></div>`).join('');
-  const replyArea = !admin ? ''
+  const replyArea = !canAct ? ''
     : replyFormOpen
       ? `<form id="report-reply-form" novalidate><div class="field"><label for="report-reply-text">${esc(t(editing ? 'helpReportReplyEdit' : 'helpReportReply'))}</label>`
         + `<textarea id="report-reply-text" maxlength="500" rows="3" placeholder="${esc(t('helpReportReplyWrite'))}">${esc(editing ? lastReply.message || '' : '')}</textarea></div>`
@@ -10039,11 +10134,12 @@ function openReportDetail(r, admin, replyMode = '') {
       : !lastReply
         ? `<div class="detail-actions"><button type="button" class="btn primary compact" id="report-reply-open">${esc(t('helpReportReplySend'))}</button></div>`
         : `<div class="detail-actions"><button type="button" class="btn compact" id="report-reply-edit">${esc(t('helpReportReplyEdit'))}</button></div>`;
-  openOverlay(`<div class="overlay-head"><h2>${esc(t('helpReportDetailTitle'))}</h2><span class="spacer"></span>${iconBtnHtml('id="ov-close"', ICONS.x, t('close'))}</div>`
-    + rows + repliesHtml + replyArea + doneBtn);
+  openOverlay(`<div class="overlay-head"><h2>${esc(t('helpReportDetailTitle'))}</h2><span class="spacer"></span>${adminTaskBtnHtml('report', r, open)}${iconBtnHtml('id="ov-close"', ICONS.x, t('close'))}</div>`
+    + rows + (admin ? adminClaimHtml('report', r, open) : '') + repliesHtml + replyArea + doneBtn);
   const close = $('#ov-close');
   if (close) close.addEventListener('click', closeOverlay);
   bindAdminReportButtons($('#overlay-sheet'), true);
+  bindAdminClaimButtons($('#overlay-sheet'), r, () => openReportDetail(r, true));
   const openReplyForm = (mode) => {
     openReportDetail(r, true, mode);
     const textEl = $('#report-reply-text');
@@ -10082,10 +10178,10 @@ function openReportDetail(r, admin, replyMode = '') {
       toast(t(editing ? 'helpReportReplyEditFailed' : 'helpReportReplyFailed'));
     } finally { setBtnBusy(btn, false); }
   });
-  if (open) bindSanctionDropdown('report-sanction', r.trader_username || '',
+  if (canAct) bindSanctionDropdown('report-sanction', r.trader_username || '',
     (kind, days) => api.adminSanctionTrader(r.id, kind, days),
     () => openReportDetail(r, true, replyMode),
-    () => { r.status = 'closed'; closeOverlay(); renderHelp(); });
+    () => { r.status = 'closed'; closeOverlay(); if (S.view === 'admin') renderAdmin(); });
 }
 // R188 revisi7+9: satu dropdown sanksi pola filter Peringkat
 // dipakai detail laporan dan profil trader kunjungan. Pilih
@@ -10140,10 +10236,10 @@ async function confirmSanction(btn, username, kind, days, apply, onCancelOrFail,
 function paintTraderProfileSanction() {
   const box = $('#tp-admin-sanction');
   if (!box) return;
-  if (!S.adminReports) { loadAdminReports(); box.innerHTML = ''; return; }
   const traderId = S.traderProfileId;
   const tr = S.traders.find((x) => x.profile_id === traderId);
-  if (!S.adminReports.is_admin || !tr || traderId === S.user?.id) {
+  // R191: sanksi khusus kepala + Admin Moderasi (server penegak).
+  if (!['head', 'moderation'].includes(S.adminRole) || !tr || traderId === S.user?.id) {
     box.innerHTML = '';
     return;
   }
@@ -10166,15 +10262,94 @@ function bindReportRows(body, admin) {
     });
   });
 }
-// R188 revisi3: Bantuan admin khusus laporan masuk saja, tanpa
-// form dan tanpa daftar laporan sendiri. Admin menandai selesai
-// di sana; status di daftar pengguna berubah jadi Selesai.
+// R191: laporan masuk di ruang Admin. Admin menandai selesai di
+// sana; status di daftar pengguna berubah jadi Selesai.
 function adminReportsHtml() {
   const rows = (S.adminReports && S.adminReports.reports) || [];
   const inner = rows.length
     ? rows.map((r) => reportRowHtml(r, true)).join('')
     : `<div class="empty"><strong>${esc(t('helpReportEmpty'))}</strong></div>`;
   return `<div class="card"><h3 class="section">${esc(t('helpAdminReports'))}</h3>` + inner + `</div>`;
+}
+
+function adminRoleLabel(role) {
+  if (!role) return t('adminRoleNone');
+  return t(role === 'head' ? 'adminRoleHead' : role === 'finance' ? 'adminRoleFinance' : 'adminRoleModeration');
+}
+// R191 revisi5: tambah admin mengikuti skema tambah wallet:
+// daftar admin + tombol tambah, form fokus (daftar sembunyi)
+// berisi username saja + pilihan peran, Batal/Simpan. Kepala saja
+// (server tetap penegak di set_admin_role). Baris admin bisa
+// diedit untuk ubah peran atau melepas admin.
+function adminRolesHtml() {
+  if (!S.adminRoles || !S.adminRoles.is_head) return '';
+  const f = S.adminRoleForm;
+  const head = `<div class="wal-head"><span class="wal-head-title">${esc(t('adminRolesTitle'))}</span>`
+    + (f ? '' : iconBtnHtml('id="ar-add-open"', ICONS.plus, t('adminRoleAdd'), 'primary')) + `</div>`;
+  if (f) {
+    const opts = [['finance', t('adminRoleFinance')], ['moderation', t('adminRoleModeration')],
+      ['head', t('adminRoleHead')], ...(f.edit ? [['', t('adminRoleNone')]] : [])];
+    return `<div class="card">` + head
+      + `<form id="admin-role-form" novalidate><div class="wal-grid">`
+      + `<div class="field"><label for="ar-username">${esc(t('adminRoleUsername'))}</label>`
+      + `<input id="ar-username" name="username" autocomplete="off" spellcheck="false" placeholder="@username" value="${esc(f.username)}" ${f.edit ? 'readonly' : ''} required></div>`
+      + `<div class="field"><label>${esc(t('adminRoleLabel'))}</label>${dropdownHtml('ar-role', opts, f.role)}</div></div>`
+      + `<div class="detail-actions"><button type="submit" class="btn primary compact">${esc(t(f.edit ? 'adminRoleSave' : 'adminRoleAdd'))}</button>`
+      + `<button type="button" class="btn compact" id="ar-cancel">${esc(t('cancel'))}</button></div></form></div>`;
+  }
+  const rows = (S.adminRoles.admins || []).map((a) =>
+    `<div class="hist-row"><span class="p mono">@${esc(a.username || '')}</span><span class="pill ok">${esc(adminRoleLabel(a.admin_role))}</span>`
+    + iconBtnHtml(`data-ar-edit="${esc(a.username || '')}" data-ar-role="${esc(a.admin_role || '')}"`, ICONS.edit, t('adminRoleEdit'))
+    + `</div>`).join('');
+  return `<div class="card">` + head + rows + `</div>`;
+}
+function loadAdminRoles() {
+  if (S.adminRolesLoading || S.adminRoles) return;
+  S.adminRolesLoading = true;
+  api.listAdminRoles().then((r) => { S.adminRoles = r; })
+    .catch(() => { S.adminRoles = { is_head: false, admins: [] }; })
+    .finally(() => { S.adminRolesLoading = false; if (S.view === 'admin') renderAdmin(); });
+}
+function bindAdminRoleForm(body) {
+  const open = $('#ar-add-open', body);
+  if (open) open.addEventListener('click', () => {
+    S.adminRoleForm = { username: '', role: 'finance', edit: false };
+    renderAdmin();
+    const input = $('#ar-username'); if (input) input.focus();
+  });
+  $$('[data-ar-edit]', body).forEach((btn) => {
+    btn.addEventListener('click', () => {
+      S.adminRoleForm = { username: btn.dataset.arEdit, role: btn.dataset.arRole, edit: true };
+      renderAdmin();
+    });
+  });
+  const cancel = $('#ar-cancel', body);
+  if (cancel) cancel.addEventListener('click', () => {
+    S.adminRoleForm = null;
+    renderAdmin();
+  });
+  const form = $('#admin-role-form', body);
+  if (!form) return;
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const username = form.username.value.trim().replace(/^@+/, '');
+    if (!username) { toast(t('adminRoleFailed')); return; }
+    const btn = form.querySelector('button[type=submit]');
+    if (!setBtnBusy(btn, true)) return;
+    try {
+      const res = await api.setAdminRole(username, $('#ar-role').value);
+      if (!res || !res.ok) {
+        toast(t(res && res.code === 'not_found' ? 'adminRoleNotFound' : 'adminRoleFailed'));
+        return;
+      }
+      toast(t(S.adminRoleForm && S.adminRoleForm.edit ? 'adminRoleSaved' : 'adminRoleAdded'));
+      S.adminRoleForm = null;
+      S.adminRoles = null; S.adminAudit = null;
+      loadAdminRoles(); loadAdminRole();
+      renderAdmin();
+    } catch { toast(t('adminRoleFailed')); }
+    finally { setBtnBusy(btn, false); }
+  });
 }
 function loadAdminReports() {
   if (S.adminReportsLoading || S.adminReports) return;
@@ -10184,8 +10359,7 @@ function loadAdminReports() {
     .catch(() => { S.adminReports = { is_admin: false, reports: [] }; })
     .finally(() => {
       S.adminReportsLoading = false;
-      if (S.view === 'helpguide') renderHelp();
-      paintTraderProfileSanction();
+      if (S.view === 'admin') renderAdmin();
     });
 }
 function bindAdminReportButtons(body, fromDetail) {
@@ -10209,7 +10383,7 @@ function bindAdminReportButtons(body, fromDetail) {
           if (row) row.status = status;
           toast(t(toastKey));
           if (fromDetail) closeOverlay();
-          renderHelp();
+          if (S.view === 'admin') renderAdmin();
         } catch (err) {
           toast(t(failKey));
         } finally { setBtnBusy(btn, false); }
@@ -10220,25 +10394,138 @@ function bindAdminReportButtons(body, fromDetail) {
   bind('[data-report-reject]', 'rejected', 'helpReportRejectToast', 'helpReportRejectFailed', true);
 }
 
-// R188 revisi3: Bantuan pengguna hanya form laporan + daftar
-// laporan sendiri di bawahnya. Bantuan admin khusus laporan masuk
-// saja, tanpa form/daftar sendiri. Server menentukan is_admin
-// lewat get_admin_reports; sebelum jawabannya datang hanya
-// tampil memuat, supaya admin tidak sempat melihat form pengguna.
+
+// R191: ruang Admin. Subtab mengikuti peran: kepala semua,
+// Admin Keuangan hanya Penarikan, Admin Moderasi hanya Laporan.
+// Server tetap penegak di tiap RPC.
+const ADMIN_TABS = [
+  ['withdraw', 'adminTabWithdraw', ['head', 'finance']],
+  ['reports', 'adminTabReports', ['head', 'moderation']],
+  ['roles', 'adminRolesTitle', ['head']],
+  ['audit', 'adminAuditTitle', ['head']],
+];
+function adminTabsForRole() {
+  return ADMIN_TABS.filter(([, , roles]) => roles.includes(S.adminRole));
+}
+function adminAuditActionLabel(action) {
+  const keys = {
+    withdrawal_approved: 'adminActionWithdrawalApproved',
+    withdrawal_rejected: 'adminActionWithdrawalRejected',
+    report_closed: 'adminActionReportClosed',
+    report_rejected: 'adminActionReportRejected',
+    report_replied: 'adminActionReportReplied',
+    report_reply_edited: 'adminActionReportReplyEdited',
+    sanction_freeze: 'adminActionSanctionFreeze',
+    sanction_ban: 'adminActionSanctionBan',
+    role_changed: 'adminActionRoleChanged',
+  };
+  return t(keys[action] || 'adminAuditTitle');
+}
+function adminAuditDetailText(e) {
+  const d = e.detail || {};
+  const parts = [];
+  if (d.target_username) parts.push('@' + d.target_username);
+  if (d.amount_usdt !== undefined && d.amount_usdt !== null) {
+    parts.push(fmtUsdtAmount(d.amount_usdt));
+  }
+  if (e.action === 'role_changed') {
+    parts.push(adminRoleLabel(d.from_role) + ' > ' + adminRoleLabel(d.to_role));
+  }
+  if (d.until) parts.push(fmtDate(d.until));
+  return parts.join(' · ');
+}
+function adminAuditHtml() {
+  if (S.adminAuditLoading && !S.adminAudit) return skelAdminCardHtml('adminAuditTitle');
+  if (S.adminAuditError && !S.adminAudit) {
+    return `<div class="card"><h3 class="section">${esc(t('adminAuditTitle'))}</h3>`
+      + `<div class="empty">${esc(t('adminAuditError'))}</div>`
+      + `<div class="detail-actions"><button type="button" class="btn" id="admin-audit-retry">${esc(t('walRetry'))}</button></div></div>`;
+  }
+  const rows = (S.adminAudit && S.adminAudit.entries) || [];
+  const inner = rows.length ? rows.map((e) => {
+    const detail = adminAuditDetailText(e);
+    return `<div class="hist-row"><span class="p mono">@${esc(e.actor_username || '')}</span>`
+      + `<span>${esc(adminAuditActionLabel(e.action))}${detail ? ' ' + esc(detail) : ''}</span>`
+      + `<span style="color:var(--muted)">${esc(fmtDate(e.created_at))}</span></div>`;
+  }).join('') : `<div class="empty"><strong>${esc(t('adminAuditEmpty'))}</strong></div>`;
+  return `<div class="card"><h3 class="section">${esc(t('adminAuditTitle'))}</h3>` + inner + `</div>`;
+}
+function loadAdminAudit() {
+  if (S.adminAuditLoading || S.adminAudit) return;
+  S.adminAuditLoading = true;
+  S.adminAuditError = false;
+  api.listAdminAudit()
+    .then((r) => { S.adminAudit = r; })
+    .catch(() => { S.adminAuditError = true; })
+    .finally(() => {
+      S.adminAuditLoading = false;
+      if (S.view === 'admin' && S.adminTab === 'audit') renderAdmin();
+    });
+}
+function renderAdmin() {
+  const body = $('#admin-body');
+  if (!body) return;
+  const tabs = adminTabsForRole();
+  if (!S.adminRoleLoaded) {
+    body.innerHTML = skelAdminRoomHtml(
+      [t('adminTabWithdraw'), t('adminTabReports'),
+       t('adminRolesTitle'), t('adminAuditTitle')], 0, null);
+    return;
+  }
+  if (!tabs.length) {
+    body.innerHTML = `<div class="empty"><strong>${esc(t('adminNoAccess'))}</strong></div>`;
+    return;
+  }
+  if (!tabs.some(([id]) => id === S.adminTab)) S.adminTab = tabs[0][0];
+  const tabBar = `<div class="subtabs" role="tablist" aria-label="${esc(t('navAdmin'))}">`
+    + tabs.map(([id, labelKey]) =>
+      `<button type="button" class="subtab" role="tab" data-admtab="${id}" aria-selected="${S.adminTab === id}">${esc(t(labelKey))}</button>`).join('')
+    + `</div>`;
+  let inner = '';
+  if (S.adminTab === 'withdraw') {
+    inner = adminWithdrawalsHtml();
+  } else if (S.adminTab === 'reports') {
+    if (!S.adminReports) { loadAdminReports(); inner = skelAdminCardHtml('helpAdminReports'); }
+    else inner = adminReportsHtml();
+  } else if (S.adminTab === 'roles') {
+    if (!S.adminRoles) { loadAdminRoles(); inner = skelAdminCardHtml('adminRolesTitle'); }
+    else inner = adminRolesHtml();
+  } else if (S.adminTab === 'audit') {
+    if (!S.adminAudit && !S.adminAuditError) loadAdminAudit();
+    inner = adminAuditHtml();
+  }
+  body.innerHTML = tabBar + inner;
+  $$('[data-admtab]', body).forEach((b) => {
+    b.addEventListener('click', () => {
+      S.adminTab = b.dataset.admtab;
+      renderAdmin();
+      enterAnim(body);
+    });
+  });
+  if (S.adminTab === 'withdraw') bindAdminWithdrawals(body);
+  if (S.adminTab === 'reports' && S.adminReports) {
+    bindReportRows(body, true);
+    bindAdminReportButtons(body);
+  }
+  if (S.adminTab === 'roles' && S.adminRoles) {
+    bindAdminRoleForm(body);
+    bindDropdown('ar-role');
+  }
+  const auditRetry = $('#admin-audit-retry', body);
+  if (auditRetry) auditRetry.addEventListener('click', () => {
+    if (!setBtnBusy(auditRetry, true)) return;
+    S.adminAudit = null;
+    loadAdminAudit();
+    renderAdmin();
+  });
+}
+
+// R191: Bantuan untuk semua pengguna termasuk admin: form laporan
+// + daftar laporan sendiri. Laporan masuk dan Peran admin pindah
+// ke ruang Admin.
 function renderHelp() {
   const body = $('#help-body');
   if (!body) return;
-  loadAdminReports();
-  if (!S.adminReports) {
-    body.innerHTML = `<p class="note">${esc(t('loading'))}</p>`;
-    return;
-  }
-  if (S.adminReports.is_admin) {
-    body.innerHTML = adminReportsHtml();
-    bindReportRows(body, true);
-    bindAdminReportButtons(body);
-    return;
-  }
   if (!(S.traders || []).length) {
     api.listTraders().then((rows) => {
       S.traders = rows || [];

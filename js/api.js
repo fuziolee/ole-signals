@@ -1042,3 +1042,41 @@ export async function adminSanctionTraderDirect(traderId, kind, days) {
   if (error) throw error;
   return data;
 }
+
+export async function claimAdminTask(taskType, taskId) {
+  const { data, error } = await supabase.rpc('claim_admin_task', {
+    p_task_type: taskType, p_task_id: taskId,
+  });
+  if (error) throw error;
+  return data;
+}
+export async function releaseAdminTask(taskType, taskId) {
+  const { data, error } = await supabase.rpc('release_admin_task', {
+    p_task_type: taskType, p_task_id: taskId,
+  });
+  if (error) throw error;
+  return data;
+}
+export async function listAdminRoles() {
+  const { data, error } = await supabase.rpc('get_admin_roles');
+  if (error) throw error;
+  return data || { is_head: false, admins: [] };
+}
+export async function setAdminRole(username, role) {
+  const { data, error } = await supabase.rpc('set_admin_role', {
+    p_username: username, p_role: role || null,
+  });
+  if (error) throw error;
+  return data;
+}
+
+export async function getMyAdminRole() {
+  const { data, error } = await supabase.rpc('get_my_admin_role');
+  if (error) throw error;
+  return (data && data.admin_role) || null;
+}
+export async function listAdminAudit() {
+  const { data, error } = await supabase.rpc('get_admin_audit', { p_limit: 100 });
+  if (error) throw error;
+  return data || { is_head: false, entries: [] };
+}
