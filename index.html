@@ -29,7 +29,7 @@
   <!-- R52/R61/R63/R64/R65: ?v=NN di-bump tiap ronde supaya CDN/browser tidak menyajikan
        bundle lama ≤5 menit setelah deploy (header live s-maxage=300).
        Bila lupa bump, kegagalan jinak: kembali ke jendela 5 menit. -->
-  <link rel="stylesheet" href="/css/style.css?v=218" />
+  <link rel="stylesheet" href="/css/style.css?v=219" />
 </head>
 <body>
   <div id="boot-splash" role="status" aria-live="polite">
@@ -217,7 +217,7 @@
         </div>
         <button class="btn primary" type="submit" id="forgot-submit" data-i18n="forgotSubmit"></button>
         <div class="row" style="justify-content:center; margin-top: 12px;">
-          <button class="linkbtn" type="button" id="forgot-back" data-i18n="backToLogin"></button>
+          <button class="btn compact" type="button" id="forgot-back" data-i18n="backToLogin"></button>
         </div>
       </form>
       <!-- Ronde 63 (amandemen): layar "Cek email kamu" setelah link dikirim. -->
@@ -230,7 +230,7 @@
           <button class="linkbtn" type="button" id="sent-resend" data-i18n="resend"></button>
         </div>
         <div class="row" style="justify-content:flex-start; margin-top: 12px;">
-          <button class="linkbtn" type="button" id="sent-back" data-i18n="backToLogin"></button>
+          <button class="btn compact" type="button" id="sent-back" data-i18n="backToLogin"></button>
         </div>
       </div>
       <!-- R177: konfirmasi identitas sebelum token recovery ditukar jadi sesi. -->
@@ -240,7 +240,7 @@
         <div class="email-chip" id="recovery-confirm-email" hidden></div>
         <button class="btn primary" type="button" id="recovery-confirm-yes" data-i18n="recoveryConfirmYes"></button>
         <div class="row" style="justify-content:center; margin-top: 12px;">
-          <button class="linkbtn" type="button" id="recovery-confirm-no" data-i18n="cancel"></button>
+          <button class="btn compact" type="button" id="recovery-confirm-no" data-i18n="cancel"></button>
         </div>
       </div>
       <!-- Ronde 63: layar atur ulang kata sandi (dibuka dari link email). -->
@@ -269,7 +269,7 @@
         </div>
         <button class="btn primary" type="submit" id="reset-submit" data-i18n="resetSubmit"></button>
         <div class="row" style="justify-content:center; margin-top: 12px;">
-          <button class="linkbtn" type="button" id="reset-back" data-i18n="backToLogin"></button>
+          <button class="btn compact" type="button" id="reset-back" data-i18n="backToLogin"></button>
         </div>
       </form>
       <!-- Ronde 63: kata sandi berhasil diubah. -->
@@ -298,6 +298,6 @@
 
   <script src="/js/qrcode.js"></script>
   <script src="/js/vendor/supabase-2.120.0.js"></script>
-  <script type="module" src="/js/app.js?v=218"></script>
+  <script type="module" src="/js/app.js?v=219"></script>
 </body>
 </html>
