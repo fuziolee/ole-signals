@@ -12,6 +12,39 @@ import {
   requiredConfirmations,
 } from "../_shared/chain-rpc.ts";
 
+// R186: tipe eksplisit (sebelumnya gaya JS, 98 error deno check).
+type Bytes = Uint8Array<ArrayBuffer>;
+type Point = { x: bigint; y: bigint };
+type RlpItem = Bytes | RlpItem[];
+interface LegacyTx {
+  nonce: number; gasPriceWei: bigint; gasLimit: number; to: string;
+  valueWei?: bigint; data?: string; chainId: number;
+}
+interface SendConfig {
+  mode: string; chain_id: number; token_decimals: number;
+  token_contract: string; platform_address: string;
+}
+// Baris penarikan dari RPC (JSONB): field yang dipakai sender saja.
+// eslint-disable-next-line @typescript-eslint/no-explicit-any
+type WithdrawalRow = Record<string, any>;
+interface ReceiptLog {
+  removed?: boolean; address?: string; topics?: string[]; data?: string;
+}
+interface ChainReceipt {
+  status?: string; transactionHash?: string; to?: string; from?: string;
+  blockNumber?: string; blockHash?: string; logs?: ReceiptLog[];
+}
+export interface SenderDeps {
+  privateKey?: string | null;
+  rpcUrl: string;
+  fetchFn: (url: string, init: RequestInit) => Promise<Response>;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  rpc: (fn: string, args: Record<string, unknown>) => Promise<{ data: any; error: unknown }>;
+  receiptPolls?: number;
+  receiptDelayMs?: number;
+  sleepFn?: (ms: number) => Promise<void>;
+}
+
 // Anti-dobel: tx hash + nonce attempt sebelumnya dicek receipt-nya
 // dulu sebelum kirim ulang. Receipt sukses berarti finalisasi tanpa
 // kirim lagi. Reverted berarti nonce baru. Tx belum ketemu dan nonce
@@ -23,7 +56,7 @@ import {
 // ------------------------------------------------------------------
 // Byte dan hex.
 // ------------------------------------------------------------------
-export function hexToBytes(hex) {
+export function hexToBytes(hex: string): Bytes {
   const clean = String(hex).replace(/^0x/i, "");
   const out = new Uint8Array(clean.length / 2);
   for (let i = 0; i < out.length; i++) {
@@ -31,10 +64,10 @@ export function hexToBytes(hex) {
   }
   return out;
 }
-export function bytesToHex(bytes) {
+export function bytesToHex(bytes: Bytes): string {
   return [...bytes].map((b) => b.toString(16).padStart(2, "0")).join("");
 }
-function concatBytes(parts) {
+function concatBytes(parts: Bytes[]): Bytes {
   const total = parts.reduce((n, p) => n + p.length, 0);
   const out = new Uint8Array(total);
   let off = 0;
@@ -44,16 +77,16 @@ function concatBytes(parts) {
   }
   return out;
 }
-function utf8(text) {
+function utf8(text: string): Bytes {
   return new TextEncoder().encode(text);
 }
-export function isEvmAddress(value) {
+export function isEvmAddress(value: unknown): value is string {
   return typeof value === "string" && /^0x[0-9a-fA-F]{40}$/.test(value);
 }
 
 // String desimal persis ke wei BigInt, tanpa float. Menolak eksponen,
 // tanda, dan desimal melebihi decimals.
-export function decimalToWei(amount, decimals) {
+export function decimalToWei(amount: string | number, decimals: number): bigint {
   const text = String(amount).trim();
   const m = text.match(/^(\d+)(?:\.(\d+))?$/);
   if (!m) throw new Error("amount_invalid");
@@ -62,7 +95,7 @@ export function decimalToWei(amount, decimals) {
   return BigInt(m[1]) * 10n ** BigInt(decimals)
     + BigInt(frac.padEnd(decimals, "0") || "0");
 }
-export function weiToDecimal(wei, decimals) {
+export function weiToDecimal(wei: bigint, decimals: number): string {
   const base = 10n ** BigInt(decimals);
   const whole = wei / base;
   const frac = (wei % base).toString().padStart(decimals, "0")
@@ -91,15 +124,15 @@ const KECCAK_ROT = [
   [27, 20, 39, 8, 14],
 ];
 const MASK64 = (1n << 64n) - 1n;
-function rotl64(x, n) {
+function rotl64(x: bigint, n: number): bigint {
   if (n === 0) return x & MASK64;
   const b = BigInt(n);
   return ((x << b) | (x >> (64n - b))) & MASK64;
 }
-function keccakF(state) {
+function keccakF(state: bigint[]): void {
   for (let round = 0; round < 24; round++) {
-    const c = [];
-    const d = [];
+    const c: bigint[] = [];
+    const d: bigint[] = [];
     for (let x = 0; x < 5; x++) {
       c[x] = state[x] ^ state[x + 5] ^ state[x + 10] ^ state[x + 15]
         ^ state[x + 20];
@@ -110,7 +143,7 @@ function keccakF(state) {
     for (let x = 0; x < 5; x++) {
       for (let y = 0; y < 5; y++) state[x + 5 * y] ^= d[x];
     }
-    const b = new Array(25).fill(0n);
+    const b: bigint[] = new Array(25).fill(0n);
     for (let x = 0; x < 5; x++) {
       for (let y = 0; y < 5; y++) {
         b[y + 5 * ((2 * x + 3 * y) % 5)] =
@@ -127,7 +160,7 @@ function keccakF(state) {
     state[0] ^= KECCAK_RC[round];
   }
 }
-export function keccak256(bytes) {
+export function keccak256(bytes: Bytes): Bytes {
   const rate = 136;
   const state = new Array(25).fill(0n);
   const padded = new Uint8Array(
@@ -166,10 +199,10 @@ const SHA256_K = [
   0x5b9cca4f, 0x682e6ff3, 0x748f82ee, 0x78a5636f, 0x84c87814, 0x8cc70208,
   0x90befffa, 0xa4506ceb, 0xbef9a3f7, 0xc67178f2,
 ];
-function rotr32(x, n) {
+function rotr32(x: number, n: number): number {
   return ((x >>> n) | (x << (32 - n))) >>> 0;
 }
-export function sha256(bytes) {
+export function sha256(bytes: Bytes): Bytes {
   const h = [
     0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a,
     0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19,
@@ -214,7 +247,7 @@ export function sha256(bytes) {
   h.forEach((v, i) => ov.setUint32(i * 4, v));
   return out;
 }
-function hmacSha256(key, data) {
+function hmacSha256(key: Bytes, data: Bytes): Bytes {
   const block = new Uint8Array(64);
   block.set(key.length > 64 ? sha256(key) : key);
   const inner = concatBytes([
@@ -236,11 +269,11 @@ const G_POINT = {
   x: 0x79be667ef9dcbbac55a06295ce870b07029bfcdb2dce28d959f2815b16f81798n,
   y: 0x483ada7726a3c4655da4fbfc0e1108a8fd17b448a68554199c47d08ffb10d4b8n,
 };
-function mod(a, m) {
+function mod(a: bigint, m: bigint): bigint {
   const r = a % m;
   return r >= 0n ? r : r + m;
 }
-function modPow(base, exp, m) {
+function modPow(base: bigint, exp: bigint, m: bigint): bigint {
   let result = 1n;
   let b = mod(base, m);
   let e = exp;
@@ -251,10 +284,10 @@ function modPow(base, exp, m) {
   }
   return result;
 }
-function modInv(a, m) {
+function modInv(a: bigint, m: bigint): bigint {
   return modPow(a, m - 2n, m);
 }
-function pointAdd(p1, p2) {
+function pointAdd(p1: Point | null, p2: Point | null): Point | null {
   if (!p1) return p2;
   if (!p2) return p1;
   if (p1.x === p2.x && mod(p1.y + p2.y, P_FIELD) === 0n) return null;
@@ -265,21 +298,21 @@ function pointAdd(p1, p2) {
   const y = mod(slope * (p1.x - x) - p1.y, P_FIELD);
   return { x, y };
 }
-function pointMul(scalar, point) {
-  let result = null;
-  let addend = point;
+function pointMul(scalar: bigint, point: Point): Point {
+  let result: Point | null = null;
+  let addend: Point | null = point;
   let k = mod(scalar, N_ORDER);
   while (k > 0n) {
     if (k & 1n) result = pointAdd(result, addend);
     addend = pointAdd(addend, addend);
     k >>= 1n;
   }
-  return result;
+  return result as Point;
 }
-function bigIntTo32Bytes(value) {
+function bigIntTo32Bytes(value: bigint): Bytes {
   return hexToBytes(value.toString(16).padStart(64, "0"));
 }
-function parsePrivateKey(privateKey) {
+function parsePrivateKey(privateKey: string | null | undefined): bigint | null {
   const text = String(privateKey ?? "").trim();
   if (!/^(0x)?[0-9a-fA-F]{64}$/.test(text)) return null;
   const value = BigInt(text.startsWith("0x") || text.startsWith("0X")
@@ -287,7 +320,7 @@ function parsePrivateKey(privateKey) {
   if (value <= 0n || value >= N_ORDER) return null;
   return value;
 }
-export function privateKeyToAddress(privateKey) {
+export function privateKeyToAddress(privateKey: string | null | undefined): string | null {
   const priv = parsePrivateKey(privateKey);
   if (priv === null) return null;
   const pub = pointMul(priv, G_POINT);
@@ -296,7 +329,7 @@ export function privateKeyToAddress(privateKey) {
   ]));
   return "0x" + bytesToHex(hash.slice(12));
 }
-function rfc6979Nonce(priv, hashBytes) {
+function rfc6979Nonce(priv: bigint, hashBytes: Bytes): bigint {
   const bx = concatBytes([
     bigIntTo32Bytes(priv),
     bigIntTo32Bytes(mod(BigInt("0x" + bytesToHex(hashBytes)), N_ORDER)),
@@ -315,7 +348,7 @@ function rfc6979Nonce(priv, hashBytes) {
     v = hmacSha256(k, v);
   }
 }
-export function signHash(privateKey, hashBytes) {
+export function signHash(privateKey: string, hashBytes: Bytes): { r: bigint; s: bigint; recovery: number } {
   const priv = parsePrivateKey(privateKey);
   if (priv === null) throw new Error("private_key_invalid");
   const z = BigInt("0x" + bytesToHex(hashBytes));
@@ -330,7 +363,7 @@ export function signHash(privateKey, hashBytes) {
   }
   return { r, s, recovery };
 }
-export function recoverAddress(hashBytes, r, s, recovery) {
+export function recoverAddress(hashBytes: Bytes, r: bigint, s: bigint, recovery: number): string | null {
   const x = r + BigInt(recovery >> 1) * N_ORDER;
   if (x >= P_FIELD) return null;
   const alpha = mod(x * x * x + 7n, P_FIELD);
@@ -352,18 +385,18 @@ export function recoverAddress(hashBytes, r, s, recovery) {
 // ------------------------------------------------------------------
 // RLP + transaksi legacy EIP-155.
 // ------------------------------------------------------------------
-function bigintToMinimalBytes(value) {
+function bigintToMinimalBytes(value: bigint): Bytes {
   if (value === 0n) return new Uint8Array(0);
   let hex = value.toString(16);
   if (hex.length % 2) hex = "0" + hex;
   return hexToBytes(hex);
 }
-function rlpLength(length, offset) {
+function rlpLength(length: number, offset: number): Bytes {
   if (length < 56) return new Uint8Array([offset + length]);
   const lenBytes = bigintToMinimalBytes(BigInt(length));
   return concatBytes([new Uint8Array([offset + 55 + lenBytes.length]), lenBytes]);
 }
-export function rlpEncode(item) {
+export function rlpEncode(item: RlpItem): Bytes {
   if (Array.isArray(item)) {
     const payload = concatBytes(item.map(rlpEncode));
     return concatBytes([rlpLength(payload.length, 0xc0), payload]);
@@ -372,9 +405,9 @@ export function rlpEncode(item) {
   if (bytes.length === 1 && bytes[0] < 0x80) return bytes;
   return concatBytes([rlpLength(bytes.length, 0x80), bytes]);
 }
-export function rlpDecode(bytes) {
+export function rlpDecode(bytes: Bytes): RlpItem {
   let pos = 0;
-  function decode() {
+  function decode(): RlpItem {
     const first = bytes[pos];
     if (first < 0x80) {
       pos += 1;
@@ -404,7 +437,7 @@ export function rlpDecode(bytes) {
       pos += 1 + lenLen;
     }
     const end = pos + length;
-    const items = [];
+    const items: RlpItem[] = [];
     while (pos < end) items.push(decode());
     return items;
   }
@@ -412,7 +445,7 @@ export function rlpDecode(bytes) {
 }
 
 // Data ERC20 transfer(address,uint256), jumlah persis wei.
-export function encodeErc20Transfer(toAddress, amountWei) {
+export function encodeErc20Transfer(toAddress: string, amountWei: bigint): string {
   const selector = keccak256(utf8("transfer(address,uint256)")).slice(0, 4);
   const to = hexToBytes(toAddress);
   const toPadded = concatBytes([new Uint8Array(12), to]);
@@ -420,14 +453,14 @@ export function encodeErc20Transfer(toAddress, amountWei) {
     selector, toPadded, bigIntTo32Bytes(amountWei),
   ]));
 }
-export function encodeBalanceOf(address) {
+export function encodeBalanceOf(address: string): string {
   const selector = keccak256(utf8("balanceOf(address)")).slice(0, 4);
   return "0x" + bytesToHex(concatBytes([
     selector, new Uint8Array(12), hexToBytes(address),
   ]));
 }
 
-export function signLegacyTx(privateKey, tx) {
+export function signLegacyTx(privateKey: string, tx: LegacyTx) {
   const fields = [
     bigintToMinimalBytes(BigInt(tx.nonce)),
     bigintToMinimalBytes(tx.gasPriceWei),
@@ -465,37 +498,37 @@ export function signLegacyTx(privateKey, tx) {
 // JSON-RPC chain, daftar URL dipisah koma dicoba berurutan pola
 // payment-scanner.
 // ------------------------------------------------------------------
-export function safeDetail(err) {
+export function safeDetail(err: unknown): string {
   const raw = err instanceof Error ? err.message : String(err);
   return raw.replace(/https?:\/\/\S+/g, "[url]").slice(0, 200);
 }
-async function rpcCall(deps, fn, args) {
+async function rpcCall(deps: SenderDeps, fn: string, args: Record<string, unknown>) {
   const res = await deps.rpc(fn, args);
   if (res.error) throw new Error(`rpc_${fn}_failed`);
   return res.data;
 }
 // R182: bacaan kritis dari dua RPC. Saldo pakai terendah, gas
 // pakai tertinggi (tetap kena cap R159), nonce wajib sepakat.
-async function crossBigInt(deps, method, params, pick) {
+async function crossBigInt(deps: SenderDeps, method: string, params: unknown[], pick: "min" | "max"): Promise<bigint> {
   const both = await crossRpc(deps, method, params);
-  const vals = both.map((v) => BigInt(v));
+  const vals = both.map((v) => BigInt(v as string));
   return pick === "min"
     ? (vals[0] < vals[1] ? vals[0] : vals[1])
     : (vals[0] > vals[1] ? vals[0] : vals[1]);
 }
-async function crossNonce(deps, address, tag) {
+async function crossNonce(deps: SenderDeps, address: string, tag: string): Promise<number> {
   const both = await crossRpc(
     deps, "eth_getTransactionCount", [address, tag],
   );
-  const vals = both.map((v) => parseInt(v, 16));
+  const vals = both.map((v) => parseInt(v as string, 16));
   if (vals[0] !== vals[1]) throw new Error("nonce_beda_antar_rpc");
   return vals[0];
 }
-async function chainOk(deps) {
+async function chainOk(deps: SenderDeps): Promise<boolean> {
   const both = await crossRpc(deps, "eth_chainId", []);
-  return both.every((c) => parseInt(c, 16) === 97);
+  return both.every((c) => parseInt(c as string, 16) === 97);
 }
-async function platformTokenBalance(deps, cfg) {
+async function platformTokenBalance(deps: SenderDeps, cfg: SendConfig): Promise<bigint> {
   return await crossBigInt(deps, "eth_call", [{
     to: cfg.token_contract,
     data: encodeBalanceOf(cfg.platform_address),
@@ -514,7 +547,7 @@ const TRANSFER_TOPIC =
 // kontrak token sama, dan log Transfer platform -> penerima dengan
 // jumlah persis. Receipt karangan tanpa log cocok tidak menandai
 // terkirim.
-export function receiptMatchesWithdrawal(receipt, cfg, w, amountWei, txHash) {
+export function receiptMatchesWithdrawal(receipt: ChainReceipt | null, cfg: SendConfig, w: WithdrawalRow, amountWei: bigint, txHash: string): boolean {
   if (!receipt || receipt.status !== "0x1") return false;
   if (String(receipt.transactionHash ?? "").toLowerCase()
     !== String(txHash).toLowerCase()) return false;
@@ -522,17 +555,17 @@ export function receiptMatchesWithdrawal(receipt, cfg, w, amountWei, txHash) {
     !== cfg.token_contract.toLowerCase()) return false;
   if (String(receipt.from ?? "").toLowerCase()
     !== cfg.platform_address.toLowerCase()) return false;
-  const topic = (addr) => "0x" + addr.slice(2).toLowerCase().padStart(64, "0");
+  const topic = (addr: string) => "0x" + addr.slice(2).toLowerCase().padStart(64, "0");
   return (receipt.logs ?? []).some((log) =>
     !log.removed
     && String(log.address ?? "").toLowerCase()
       === cfg.token_contract.toLowerCase()
     && Array.isArray(log.topics) && log.topics.length >= 3
-    && log.topics[0].toLowerCase() === TRANSFER_TOPIC
-    && log.topics[1].toLowerCase() === topic(cfg.platform_address)
-    && log.topics[2].toLowerCase() === topic(w.destination_address)
+    && log.topics[0]?.toLowerCase() === TRANSFER_TOPIC
+    && log.topics[1]?.toLowerCase() === topic(cfg.platform_address)
+    && log.topics[2]?.toLowerCase() === topic(w.destination_address)
     && (() => {
-      try { return BigInt(log.data) === amountWei; } catch { return false; }
+      try { return BigInt(log.data ?? "") === amountWei; } catch { return false; }
     })());
 }
 
@@ -542,23 +575,24 @@ export function receiptMatchesWithdrawal(receipt, cfg, w, amountWei, txHash) {
 // pending, termasuk reverted dangkal yang masih bisa ter-reorg
 // jadi sukses. Satu belum punya receipt = pending, dua receipt
 // beda kesimpulan/blok = conflict, RPC down = throw.
-async function crossReceiptState(deps, cfg, w, amountWei, txHash) {
+async function crossReceiptState(deps: SenderDeps, cfg: SendConfig, w: WithdrawalRow, amountWei: bigint, txHash: string): Promise<string> {
   const both = await crossRpc(
     deps, "eth_getTransactionReceipt", [txHash],
   );
   if (both.some((r) => !r)) return "pending";
-  const sent = both.every((r) => r.status === "0x1"
+  const receipts = both as ChainReceipt[];
+  const sent = receipts.every((r) => r.status === "0x1"
     && receiptMatchesWithdrawal(r, cfg, w, amountWei, txHash));
-  const reverted = both.every((r) => r.status === "0x0"
+  const reverted = receipts.every((r) => r.status === "0x0"
     && String(r.transactionHash ?? "").toLowerCase()
       === String(txHash).toLowerCase());
   if (!sent && !reverted) return "conflict";
-  const blocks = both.map((r) => parseInt(r.blockNumber ?? "", 16));
+  const blocks = receipts.map((r) => parseInt(r.blockNumber ?? "", 16));
   if (blocks.some((b) => !Number.isInteger(b) || b < 0)
     || blocks[0] !== blocks[1]) return "conflict";
-  if (both[0].blockHash && both[1].blockHash
-    && both[0].blockHash.toLowerCase()
-      !== both[1].blockHash.toLowerCase()) return "conflict";
+  if (receipts[0]?.blockHash && receipts[1]?.blockHash
+    && receipts[0].blockHash.toLowerCase()
+      !== receipts[1].blockHash.toLowerCase()) return "conflict";
   const head = await crossHead(deps);
   if (head - blocks[0] < requiredConfirmations(cfg.mode)) {
     return "pending";
@@ -569,7 +603,7 @@ async function crossReceiptState(deps, cfg, w, amountWei, txHash) {
 // Gerbang mode tetap testnet saja sampai ronde mainnet tersendiri;
 // kedalaman receipt di atas sudah membaca mode, jadi mainnet nanti
 // otomatis 15 blok saat gerbang ini dibuka.
-async function loadConfig(deps) {
+async function loadConfig(deps: SenderDeps): Promise<SendConfig | null> {
   const cfg = await rpcCall(deps, "get_withdrawal_send_config", {});
   if (!cfg || cfg.mode !== "testnet" || cfg.chain_id !== 97
     || cfg.token_decimals !== 18
@@ -582,7 +616,7 @@ async function loadConfig(deps) {
 
 // Saldo hot wallet + notifikasi sweep admin bila di atas $1.000.
 // Tidak memblokir apa pun; gagal cek dilaporkan jujur.
-export async function runHotWalletCheck(deps) {
+export async function runHotWalletCheck(deps: SenderDeps) {
   const cfg = await loadConfig(deps);
   if (!cfg) return { ok: false, code: "config_invalid" };
   if (!(await chainOk(deps))) {
@@ -599,7 +633,7 @@ export async function runHotWalletCheck(deps) {
   };
 }
 
-export async function runWithdrawalSend(deps, withdrawalId) {
+export async function runWithdrawalSend(deps: SenderDeps, withdrawalId: string) {
   const cfg = await loadConfig(deps);
   if (!cfg) return { ok: false, code: "config_invalid" };
   const loaded = await rpcCall(deps, "get_withdrawal_for_send", {
@@ -629,12 +663,12 @@ export async function runWithdrawalSend(deps, withdrawalId) {
 
   const amountWei = decimalToWei(loaded.amount_usdt_text, 18);
   // Attempt sebelumnya: receipt dicek dulu sebelum kirim ulang.
-  let reuseNonce = null;
+  let reuseNonce: number | null = null;
   if (w.tx_hash) {
     // R182: kesimpulan attempt lama wajib dari dua RPC. Satu RPC
     // down/beda berarti unknown, tidak tandai terkirim, tidak
     // kirim ulang.
-    let state;
+    let state: string;
     try {
       state = await crossReceiptState(deps, cfg, w, amountWei, w.tx_hash);
     } catch {
@@ -659,7 +693,7 @@ export async function runWithdrawalSend(deps, withdrawalId) {
       return { ok: false, code: "unknown", withdrawal: failed.withdrawal };
     }
     if (state === "pending") {
-      let existing;
+      let existing: unknown[];
       try {
         existing = await crossRpc(
           deps, "eth_getTransactionByHash", [w.tx_hash],
@@ -670,7 +704,7 @@ export async function runWithdrawalSend(deps, withdrawalId) {
       if (existing.some(Boolean)) {
         return { ok: false, code: "tx_pending", withdrawal: w };
       }
-      let accountNonce = null;
+      let accountNonce: number | null = null;
       try {
         accountNonce = await crossNonce(deps, cfg.platform_address, "latest");
       } catch {
@@ -724,9 +758,9 @@ export async function runWithdrawalSend(deps, withdrawalId) {
   }
 
   const data = encodeErc20Transfer(w.destination_address, amountWei);
-  let gasPriceWei;
-  let gasLimit;
-  let nonce;
+  let gasPriceWei: bigint;
+  let gasLimit: number;
+  let nonce: number;
   try {
     gasPriceWei = await crossBigInt(deps, "eth_gasPrice", [], "max");
     const estimate = await crossBigInt(deps, "eth_estimateGas", [{
@@ -805,7 +839,7 @@ export async function runWithdrawalSend(deps, withdrawalId) {
   const polls = deps.receiptPolls ?? 30;
   const delayMs = deps.receiptDelayMs ?? 2000;
   const sleep = deps.sleepFn
-    ?? ((ms) => new Promise((resolve) => setTimeout(resolve, ms)));
+    ?? ((ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
   for (let i = 0; i < polls; i++) {
     // R182: terkirim hanya bila dua RPC sepakat receipt sukses
     // berlog cocok. Satu down/pending ditunggu, beda kesimpulan
