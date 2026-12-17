@@ -240,6 +240,7 @@ const S = {
   adminRolesLoading: false,
   adminRoleForm: null, // R191 revisi5: null | { username, role, edit }
   adminRole: null, // R191: 'head' | 'finance' | 'moderation' | null
+  adminUsername: null, // R193: username admin tersendiri bernomor
   adminRoleLoaded: false,
   adminTab: 'withdraw', // R191: 'withdraw' | 'reports' | 'roles' | 'audit'
   adminAudit: null,
@@ -599,6 +600,7 @@ function isFollowing(traderId) {
   return S.myFollows.some((x) => x.trader_id === traderId);
 }
 function followBtnHtml(traderId) {
+  if (S.adminRole) return ''; // R193: akun admin bukan follower
   if (S.user && traderId === S.user.id) return '';
   // R83 Q1(c): tombol Ikuti disembunyikan sampai data ikutan selesai dimuat.
   if (!S.followsLoaded) return '';
@@ -606,6 +608,7 @@ function followBtnHtml(traderId) {
   return `<button class="btn${followed ? ' active' : ''}" type="button" data-follow="${esc(traderId)}" aria-pressed="${followed}">${esc(followed ? t('followed') : t('follow'))}</button>`;
 }
 function subscribeBtnHtml(traderId) {
+  if (S.adminRole) return ''; // R193: akun admin tidak berlangganan
   if (S.user && traderId === S.user.id) return '';
   // R130: sudah berlangganan aktif (berbayar maupun gratis) labelnya
   // Berlangganan, bukan Langganan Gratis/harga kini. Klik tetap jalur
@@ -1446,6 +1449,8 @@ $('#auth-email').addEventListener('input', () => { if (S.authScreen === 'login')
 // ------------------------------------------------------------------ nav ---
 const VIEWS = ['home', 'search', 'trader', 'office-trader', 'office-follower', 'wallet', 'profile', 'admin', 'helpguide', 'settings'];
 function showView(name) {
+  // R193 revisi: menu Trader/Follower/Dompet tetap tampil untuk admin
+  // melihat detail; yang dibatasi hanya aksi pengguna di dalamnya.
   S.view = name;
   VIEWS.forEach((v) => $('#view-' + v).classList.toggle('active', v === name));
   $$('.bottom-nav [data-nav]').forEach((b) => {
@@ -1495,15 +1500,23 @@ function paintAdminNav() {
 }
 async function loadAdminRole() {
   try {
-    S.adminRole = await api.getMyAdminRole();
+    const r = await api.getMyAdminRole();
+    S.adminRole = (r && r.admin_role) || null;
+    S.adminUsername = (r && r.admin_username) || null;
   } catch (e) {
     // Gagal ambil peran: menu Admin tetap sembunyi, jangan tebak.
-    S.adminRole = null;
+    S.adminRole = null; S.adminUsername = null;
   }
   S.adminRoleLoaded = true;
   paintAdminNav();
   paintTraderProfileSanction();
   if (S.view === 'admin') renderAdmin();
+  else if (S.view === 'home') renderHome();
+  else if (S.view === 'search') renderSearch();
+  else if (S.view === 'trader') renderTraderProfile();
+  else if (S.view === 'office-trader') renderTraderWork();
+  else if (S.view === 'office-follower') renderFollowerWork();
+  else if (S.view === 'wallet') renderWallet();
 }
 $$('#search-tabs [data-stab]').forEach((b) => {
   b.addEventListener('click', () => {
@@ -2541,7 +2554,7 @@ async function handleSession(session, event = 'INITIAL_SESSION') {
     S.reports = []; S.reportsLoaded = false; S.reportsLoading = false;
     S.adminReports = null; S.adminReportsLoading = false;
     S.adminRoles = null; S.adminRolesLoading = false; S.adminRoleForm = null;
-    S.adminRole = null; S.adminRoleLoaded = false; S.adminTab = 'withdraw';
+    S.adminRole = null; S.adminUsername = null; S.adminRoleLoaded = false; S.adminTab = 'withdraw';
     S.adminAudit = null; S.adminAuditLoading = false; S.adminAuditError = false;
     S.wdAdmin = null; S.wdAdminLoading = false; S.wdAdminError = false;
     paintAdminNav(); paintHpProfile();
@@ -2797,7 +2810,7 @@ function signalCardHtml(sig) {
   // tombol Ubah disembunyikan (server juga menolak, update_signal 'shared').
   // Batalkan tetap ada: membatalkan menarik sinyal, bukan mengubah isinya.
   const actions = [];
-  if (mine && sig.status === 'PENDING') {
+  if (!S.adminRole && mine && sig.status === 'PENDING') {
     if (!sig.shared_at) {
       actions.push(`<button class="btn" type="button" data-act="edit" data-sig="${esc(sig.id)}">${esc(t('editSignal'))}</button>`);
     }
@@ -2820,7 +2833,7 @@ function signalCardHtml(sig) {
   // R83 Q1(c): tombol Salin disembunyikan sampai data salinan selesai dimuat.
   // Ronde 96: sinyal tertandai duplikat tidak bisa disalin (tombol hilang).
   const copied = S.copiedIds.has(sig.id);
-  if (sig.status === 'PENDING' && S.copiesLoaded && !sig.duplicate_flagged) {
+  if (!S.adminRole && sig.status === 'PENDING' && S.copiesLoaded && !sig.duplicate_flagged) {
     actions.push(`<button class="btn" type="button" data-act="copy" data-sig="${esc(sig.id)}">${copied ? ICONS.check + ' ' : ICONS.copy + ' '}${esc(copied ? t('copied') : t('copySignal'))}</button>`);
   }
   if (!mine) actions.push(followBtnHtml(sig.trader_id));
@@ -4405,7 +4418,7 @@ async function openSignalDetail(id) {
   // R112 (temuan 1): label dari S.copiedIds yang sama dengan kartu,
   // supaya salinan manual maupun auto tampil "Sudah disalin" di sini
   // juga (kliknya membuka ringkasan lewat copySignalText).
-  if (sig.status === 'PENDING' && !sig.duplicate_flagged) {
+  if (!S.adminRole && sig.status === 'PENDING' && !sig.duplicate_flagged) {
     const copied = S.copiedIds.has(sig.id);
     actions.push(`<button class="btn primary" id="ov-copy" type="button">${copied ? ICONS.check : ICONS.copy} ${esc(copied ? t('copied') : t('copySignal'))}</button>`);
   }
@@ -6390,6 +6403,7 @@ function renderSubscriptionPriceSlot(slot, row, editing) {
 function bindSubscriptionPriceForm(slot, row, editing) {
   if (!editing) {
     const editBtn = slot.querySelector('#subs-price-edit');
+    if (editBtn && S.adminRole) editBtn.disabled = true;
     if (editBtn) editBtn.addEventListener('click', () => {
       renderSubscriptionPriceSlot(slot, row, true);
       slot.querySelector('#subs-price-input')?.focus();
@@ -7366,6 +7380,7 @@ function renderOfficeTraderTab(editing = null) {
     const ed = editing !== null ? editing : (S.editingId ? S.mySignals.find((s) => s.id === S.editingId) || null : null);
     box.innerHTML = signalFormHtml(ed);
     bindSignalForm(ed);
+    if (S.adminRole) $$('input, select, textarea, button', box).forEach((el) => { el.disabled = true; });
     return;
   }
   if (S.officeTraderTab === 'statistik') {
@@ -7380,7 +7395,7 @@ function renderOfficeTraderTab(editing = null) {
     const rInCd = !!(rCdUntil && rCdUntil.getTime() > Date.now());
     const rNext = rLast ? addMonth(rLast) : null;
     const rIsDemo = !!S.trader?.is_demo;
-    const rCanReset = !rInCd && (rIsDemo || !rLast || (rNext && Date.now() >= rNext.getTime()));
+    const rCanReset = !S.adminRole && !rInCd && (rIsDemo || !rLast || (rNext && Date.now() >= rNext.getTime()));
     const rNextTxt = rCanReset ? t('resetNow') : (rNext ? fmtDate(rNext.toISOString()) : t('resetNow'));
     // R105: Statistik satu kolom, urutan: grafik, Statistik Saya,
     // per bulan, per pair, Reset (pindah dari subtab Profil).
@@ -7771,7 +7786,7 @@ function acSkipRowHtml(s) {
   const pairTxt = pair
     ? `${esc(pair)} <span class="dir ${direction === 'BUY' ? 'buy' : 'sell'}" style="display:inline-block;font-size:11px;padding:3px 9px">${esc(direction)}</span>`
     : '';
-  const canCopy = sig && sig.status === 'PENDING';
+  const canCopy = !S.adminRole && sig && sig.status === 'PENDING';
   return `<div class="bin-perm-row" data-ac-skip="${esc(s.id)}">
         <div><b>${pairTxt}</b><span>${esc(acSkipReasonLabel(s.reason_code))} · ${esc(fmtDate(s.created_at))}</span></div>
         ${canCopy ? `<button class="btn" type="button" data-ac-copy="${esc(s.signal_id)}" style="min-height:34px;padding:6px 12px;font-size:12.5px;">${esc(t('acManualCopy'))}</button>` : ''}
@@ -7824,8 +7839,8 @@ async function renderAutoCopyTab(box) {
     return `<div class="bin-perm-row" data-ac-row="${esc(traderId)}">
       <div><b>@${esc(username)}</b><span>${esc(badge)} · ${esc(acPctText(r.pct))} · ${esc(fmtUsd(r.usd))}</span></div>
       <div style="display:flex;align-items:center;gap:10px;">
-        ${iconBtnHtml(`data-ac-edit="${esc(traderId)}" data-ac-name="${esc(username)}"`, ICONS.edit, t('acEditRisk'), 'edit')}
-        <label class="switch"><input type="checkbox" data-ac-toggle="${esc(traderId)}"${st?.enabled ? ' checked' : ''} aria-label="${esc(t('acTab'))} @${esc(username)}"><span class="track"></span></label>
+        ${S.adminRole ? '' : iconBtnHtml(`data-ac-edit="${esc(traderId)}" data-ac-name="${esc(username)}"`, ICONS.edit, t('acEditRisk'), 'edit')}
+        <label class="switch"><input type="checkbox" data-ac-toggle="${esc(traderId)}"${st?.enabled ? ' checked' : ''}${S.adminRole ? ' disabled' : ''} aria-label="${esc(t('acTab'))} @${esc(username)}"><span class="track"></span></label>
       </div>
     </div>`;
   };
@@ -7986,7 +8001,7 @@ async function renderBinanceTab(box) {
       <h3>${esc(t('binConnected'))}</h3>
       <p>${esc(t('binConnectedSub', { date: fmtDate(status.connected_at) }))}</p>
       ${permRowsHtml({ trading: 'on', withdraw: 'off', ip: 'ip-ok' })}
-      <button class="btn" type="button" id="bin-disconnect">${esc(t('binDisconnect'))}</button>
+      <button class="btn" type="button" id="bin-disconnect"${S.adminRole ? ' disabled' : ''}>${esc(t('binDisconnect'))}</button>
       ${safetyHtml}
     </div>`;
     enterAnim(box);
@@ -8010,15 +8025,15 @@ async function renderBinanceTab(box) {
     </div>
     <div class="field">
       <label for="bin-api-key">${esc(t('binApiKeyLbl'))}</label>
-      <input id="bin-api-key" type="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="${esc(t('binApiKeyPh'))}">
+      <input id="bin-api-key"${S.adminRole ? ' disabled' : ''} type="text" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="${esc(t('binApiKeyPh'))}">
     </div>
     <div class="field">
       <label for="bin-api-secret">${esc(t('binApiSecretLbl'))}</label>
-      ${secretInputHtml(`<input id="bin-api-secret" type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="${esc(t('binApiSecretPh'))}">`, 'binShow', 'binHide')}
+      ${secretInputHtml(`<input id="bin-api-secret"${S.adminRole ? ' disabled' : ''} type="password" autocomplete="off" autocapitalize="off" spellcheck="false" placeholder="${esc(t('binApiSecretPh'))}">`, 'binShow', 'binHide')}
       <span class="hint">${esc(t('binKeyHint'))}</span>
     </div>
     ${permRowsHtml({ trading: 'unknown', withdraw: 'unknown', ip: 'unknown' })}
-    <button class="btn primary" type="button" id="bin-test">${esc(t('binTestBtn'))}</button>
+    <button class="btn primary" type="button" id="bin-test"${S.adminRole ? ' disabled' : ''}>${esc(t('binTestBtn'))}</button>
     <div class="bin-result" id="bin-result" aria-live="polite"></div>
     ${safetyHtml}
   </div>`;
@@ -8129,7 +8144,8 @@ function openKycFlow() {
 async function renderProfile() {
   const body = $('#profile-body');
   const p = S.profile || {};
-  const username = p.username ? '@' + esc(p.username) : esc(t('usernameNotSet'));
+  const username = S.adminUsername ? '@' + esc(S.adminUsername)
+    : p.username ? '@' + esc(p.username) : esc(t('usernameNotSet'));
   const displayName = p.display_name || p.username || S.user?.email || '—';
   const kycStatus = p.kyc_status || 'none';
   const kycVerified = kycStatus === 'verified';
@@ -9981,7 +9997,7 @@ function renderWallet() {
   body.innerHTML = `<div class="cols cols-wallet"><div>`
     + `<div class="wal-hero"><span class="demo-badge">${esc(t('walletHeroBadge'))}</span>`
     + `<div class="wal-bal-label">${esc(t('walletBalLabel'))}</div><div class="wal-bal-value mono">${esc(fmtUsdtAmount(st ? st.balance_usdt : 0))}</div>`
-    + `<div class="wal-actions"><button type="button" class="btn" id="wallet-withdraw-btn" ${S.wdState ? '' : 'disabled'}>${esc(t('walletWithdraw'))}</button></div>`
+    + `<div class="wal-actions"><button type="button" class="btn" id="wallet-withdraw-btn" ${S.wdState && !S.adminRole ? '' : 'disabled'}>${esc(t('walletWithdraw'))}</button></div>`
     // R133: wallet utama + aturan/status penarikan di dalam kartu saldo
     // yang sama, tiap baris bertumpuk rata kiri label di atas nilai.
     + `<div class="wal-info">`
@@ -9991,7 +10007,7 @@ function renderWallet() {
         + iconBtnHtml('id="wallet-copy-main"', ICONS.copy, t('payCopyAddress'), 'wal-copy-btn')
         + `</span></div>`
       : `<div class="wal-info-row"><span class="wal-info-label">${esc(t('walletMain'))}</span>`
-        + `<span class="wal-info-value"><b>${esc(t('walletNoAcc'))}</b> <button type="button" class="linkbtn" id="wallet-add-acc">${esc(t('walletAddAcc'))}</button> ${esc(t('walletNoAccSuffix'))}</span></div>`)
+        + `<span class="wal-info-value"><b>${esc(t('walletNoAcc'))}</b>${S.adminRole ? '' : ` <button type="button" class="linkbtn" id="wallet-add-acc">${esc(t('walletAddAcc'))}</button> ${esc(t('walletNoAccSuffix'))}`}</span></div>`)
     + `<div class="wal-info-row"><span class="wal-info-label">${esc(t('walletWithdrawLabel'))}</span>`
     + `<span class="wal-info-value">${esc(t('walletLead'))}</span></div>`
     + `<div class="wal-info-row"><span class="wal-info-label">${esc(t('walletStatus'))}</span>`
