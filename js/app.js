@@ -10300,7 +10300,7 @@ function renderHelp() {
 }
 
 // -------------------------------------------------------------- Panduan ---
-// R30: Panduan drill-in (pola R25 S.profileSub) — daftar 9 baris seksi;
+// R30: Panduan drill-in (pola R25 S.profileSub), daftar 10 baris seksi;
 // klik baris masuk ke halaman detail seksi itu, tombol kembali ke daftar.
 // Kartu "Aturan inti" dihapus (U1) — aturan lengkap sudah ada di dalam
 // seksi-seksi Panduan.
@@ -10315,6 +10315,7 @@ const GUIDE_SECS = [
   { id: 'board', titleKey: 'guideSecBoard' },
   { id: 'risk', titleKey: 'guideSecRisk' },
   { id: 'subs', titleKey: 'guideSecSubs' },
+  { id: 'copy', titleKey: 'guideSecCopy' },
   { id: 'share', titleKey: 'guideSecShare' },
   { id: 'reset', titleKey: 'guideSecReset' },
   { id: 'acct', titleKey: 'guideSecAcct' },
@@ -10353,6 +10354,7 @@ function guideSectionBody(id) {
     return t('boardD6') + t('boardD5') + t('guideVerified') + t('guideShareSplit')
       + `<p>${t('guidePriceChange')}</p>` + t('guidePayMethod') + t('guideWithdraw') + `<p>${t('guideKycWithdraw')}</p>`;
   }
+  if (id === 'copy') return t('guideCopy');
   if (id === 'share') return t('guideShareBody');
   if (id === 'reset') return t('guideResetBody') + `<p>${t('guideInactivity')}</p>`;
   if (id === 'acct') return t('guideAcctRules') + t('guideKycRules');
@@ -10397,7 +10399,7 @@ function renderGuide() {
     }
     S.guideSub = null;
   }
-  // Daftar 9 baris seksi (gaya .prow seperti menu Profil).
+  // Daftar 10 baris seksi (gaya .prow seperti menu Profil).
   secs.innerHTML = GUIDE_SECS.map((s) => `<button type="button" class="prow" data-guide-sec="${s.id}"><span class="lbl">${esc(t(s.titleKey))}</span><span class="ch">${ICONS.chevR}</span></button>`).join('');
   $$('#guide-sections [data-guide-sec]').forEach((b) => {
     b.addEventListener('click', () => { S.guideSub = b.dataset.guideSec; renderGuide(); enterAnim($('#guide-sections')); });
