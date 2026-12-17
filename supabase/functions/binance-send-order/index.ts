@@ -156,7 +156,7 @@ Deno.serve(async (req) => {
     return json({ ok: false, code: "invalid", error: "action tidak dikenal." }, 400);
   }
 
-  const serviceClient = createClient(supabaseUrl, serviceRoleKey, { global: { fetch: supabaseFetch } });
+  const serviceClient = createClient<any>(supabaseUrl, serviceRoleKey, { global: { fetch: supabaseFetch } });
 
   // R181: maks 60 panggilan per menit per akun (send/cancel/
   // replace), dihitung sesudah bentuk body sah dan sebelum
