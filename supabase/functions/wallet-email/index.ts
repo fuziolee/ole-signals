@@ -103,7 +103,7 @@ async function verifyCurrentPassword(
 // null bila boleh lanjut. Gagal hitung = gagal tertutup (502),
 // bukan lolos tanpa rem.
 async function consumeRate(
-  serviceClient: ReturnType<typeof createClient>,
+  serviceClient: ReturnType<typeof createClient<any>>,
   rpc: string,
   userId: string,
   action: string,
@@ -158,7 +158,7 @@ Deno.serve(async (req) => {
   if (authError || !user || !user.email) {
     return json({ ok: false, code: "notloggedin", message: "Anda harus masuk terlebih dahulu." }, 401);
   }
-  const serviceClient = createClient(supabaseUrl, serviceRoleKey, { global: { fetch: supabaseFetch } });
+  const serviceClient = createClient<any>(supabaseUrl, serviceRoleKey, { global: { fetch: supabaseFetch } });
 
   let body: Record<string, unknown>;
   try {
