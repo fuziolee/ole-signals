@@ -10323,7 +10323,7 @@ function adminRolesHtml() {
       + `<button type="button" class="btn compact" id="ar-cancel">${esc(t('cancel'))}</button></div></form></div>`;
   }
   const rows = (S.adminRoles.admins || []).map((a) =>
-    `<div class="hist-row"><span class="p mono">@${esc(a.username || '')}</span><span class="pill ok">${esc(adminRoleLabel(a.admin_role))}</span>`
+    `<div class="hist-row admin-role-row"><span class="admin-role-main"><span class="p mono">@${esc(a.username || '')}</span><span class="pill ok">${esc(adminRoleLabel(a.admin_role))}</span></span>`
     + iconBtnHtml(`data-ar-edit="${esc(a.username || '')}" data-ar-role="${esc(a.admin_role || '')}"`, ICONS.edit, t('adminRoleEdit'))
     + `</div>`).join('');
   return `<div class="card">` + head + rows + `</div>`;
