@@ -881,6 +881,10 @@ table.board td.num, table.board th.num { text-align: right; }
   padding: 10px 12px; margin-bottom: 8px; font-size: 13px;
 }
 .hist-row .p { font-weight: 800; }
+/* R188 revisi4: baris laporan Bantuan bisa diklik membuka detail. */
+.report-row { width: 100%; font: inherit; color: inherit; text-align: left; cursor: pointer; }
+/* R188 revisi11: form balasan admin di detail laporan. */
+#report-reply-form { margin-top: 12px; }
 .hist-row .res { margin-left: auto; font-weight: 700; }
 .hist-head { display: flex; gap: 8px; align-items: center; flex-basis: 100%; min-width: 0; }
 .hist-status { margin-left: auto; flex: none; }
@@ -1233,6 +1237,16 @@ html[data-theme="dark"] .score-hrow b { color: #38BDF8; }
 /* R151: margin atas 3px memusatkan tombol 36px pada baris username 42px. */
 .trader-profile-head .followbox { margin: 3px 0 0 auto; display: flex; align-items: center; justify-content: flex-end; gap: 8px; flex-wrap: wrap; }
 .profile-head .followbox:empty { display: none; }
+/* R188 revisi7: dropdown sanksi admin pola filter Peringkat di
+   sebelah Langganan; label di atas, bawahnya sejajar tombol. */
+.trader-profile-head .followbox:has(.tp-sanction) { align-items: flex-end; gap: 6px; }
+.tp-sanction, .report-sanction { margin: 0; width: 104px; flex: none; }
+.tp-sanction .dd-btn, .report-sanction .dd-btn { min-height: 36px; padding: 8px 10px; }
+.tp-sanction .dd-pop, .report-sanction .dd-pop { left: auto; right: 0; width: 176px; }
+/* R188 revisi10: dropdown Sanksi sebaris di kanan baris Trader
+   pada detail laporan; nama trader kiri, dropdown kanan. */
+.report-trader-row { display: flex; align-items: flex-end; justify-content: space-between; gap: 12px; }
+.report-trader-main { min-width: 0; }
 .profile-head .followers { white-space: nowrap; }
 .profile-subtabs { margin-top: 22px; }
 .profile-head .profile-id { flex: 1; min-width: 0; }
@@ -1580,6 +1594,8 @@ button[aria-busy="true"] .r91-spinner { display: inline-block; vertical-align: -
      selebar avatar 64px + jarak 14px), ruang ke subtab 28px. */
   .trader-profile-head { row-gap: 10px; }
   .trader-profile-head .followbox { flex-basis: 100%; order: 2; justify-content: flex-start; padding-left: 78px; margin-top: 0; }
+  /* R188 revisi7: admin perlu ruang dropdown sanksi sebaris Langganan. */
+  .trader-profile-head .followbox:has(.tp-sanction) { padding-left: 24px; flex-wrap: nowrap; }
   .profile-subtabs { margin-top: 28px; }
   .profile-head h2 { overflow-wrap: anywhere; }
   .hp-topbar { order: -1; display: flex; justify-content: space-between; align-items: center; padding: 10px 17px; border-bottom: 1px solid var(--line); }
