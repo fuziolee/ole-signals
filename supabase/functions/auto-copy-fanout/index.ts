@@ -200,7 +200,7 @@ function binanceCodeOf(e: unknown): string {
   return "network";
 }
 
-type SupabaseServiceClient = ReturnType<typeof createClient>;
+type SupabaseServiceClient = ReturnType<typeof createClient<any>>;
 
 Deno.serve(async (req) => {
   const foreign = foreignOriginResponse(req);
@@ -229,7 +229,7 @@ Deno.serve(async (req) => {
   }
   const binanceBaseUrl = Deno.env.get("BINANCE_BASE_URL") ?? "https://testnet.binancefuture.com";
 
-  const serviceClient = createClient(supabaseUrl, serviceRoleKey, { global: { fetch: supabaseFetch } });
+  const serviceClient = createClient<any>(supabaseUrl, serviceRoleKey, { global: { fetch: supabaseFetch } });
   const counts = { processed: 0, sent: 0, skipped: 0, dead: 0, retried: 0, deferred: 0, swept: { recovered: 0, inserted: 0 } };
 
   const markDone = async (queueId: string) => {
