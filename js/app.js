@@ -240,7 +240,8 @@ const S = {
   adminRolesLoading: false,
   adminRoleForm: null, // R191 revisi5: null | { username, role, edit }
   adminRole: null, // R191: 'head' | 'finance' | 'moderation' | null
-  adminUsername: null, // R193: username admin tersendiri bernomor
+  adminUsername: null, // R193: username admin tersendiri
+  adminUsernameCustom: false, // R195: sudah dibuat sendiri, terkunci
   adminRoleLoaded: false,
   adminTab: 'withdraw', // R191: 'withdraw' | 'reports' | 'roles' | 'audit'
   adminAudit: null,
@@ -1503,9 +1504,10 @@ async function loadAdminRole() {
     const r = await api.getMyAdminRole();
     S.adminRole = (r && r.admin_role) || null;
     S.adminUsername = (r && r.admin_username) || null;
+    S.adminUsernameCustom = !!(r && r.admin_username_custom);
   } catch (e) {
     // Gagal ambil peran: menu Admin tetap sembunyi, jangan tebak.
-    S.adminRole = null; S.adminUsername = null;
+    S.adminRole = null; S.adminUsername = null; S.adminUsernameCustom = false;
   }
   S.adminRoleLoaded = true;
   paintAdminNav();
@@ -2554,7 +2556,7 @@ async function handleSession(session, event = 'INITIAL_SESSION') {
     S.reports = []; S.reportsLoaded = false; S.reportsLoading = false;
     S.adminReports = null; S.adminReportsLoading = false;
     S.adminRoles = null; S.adminRolesLoading = false; S.adminRoleForm = null;
-    S.adminRole = null; S.adminUsername = null; S.adminRoleLoaded = false; S.adminTab = 'withdraw';
+    S.adminRole = null; S.adminUsername = null; S.adminUsernameCustom = false; S.adminRoleLoaded = false; S.adminTab = 'withdraw';
     S.adminAudit = null; S.adminAuditLoading = false; S.adminAuditError = false;
     S.wdAdmin = null; S.wdAdminLoading = false; S.wdAdminError = false;
     paintAdminNav(); paintHpProfile();
@@ -10306,6 +10308,47 @@ function adminRoleLabel(role) {
 // berisi username saja + pilihan peran, Batal/Simpan. Kepala saja
 // (server tetap penegak di set_admin_role). Baris admin bisa
 // diedit untuk ubah peran atau melepas admin.
+// R195: tiap admin membuat username khususnya sendiri satu kali.
+// Kolomnya di subtab Peran admin, di atas kartu peran admin. Nama
+// sementara bernomor diganti sekali, sesudah itu terkunci.
+function adminOwnUsernameHtml() {
+  if (!S.adminRole) return '';
+  const locked = S.adminUsernameCustom;
+  const value = locked && S.adminUsername ? '@' + S.adminUsername : '';
+  return `<div class="card"><div class="wal-head"><span class="wal-head-title">${esc(t('adminUsernameTitle'))}</span></div>`
+    + `<form id="admin-username-form" novalidate><div class="field">`
+    + `<input id="au-username" name="username" aria-label="${esc(t('adminUsernameTitle'))}" autocomplete="off" spellcheck="false" placeholder="@username" value="${esc(value)}" ${locked ? 'readonly' : 'required'}>`
+    + `<span class="hint">${esc(t(locked ? 'adminUsernameLocked' : 'adminUsernameHint'))}</span></div>`
+    + (locked ? '' : `<div class="detail-actions"><button type="submit" class="btn primary compact">${esc(t('adminUsernameSave'))}</button></div>`)
+    + `</form></div>`;
+}
+function bindAdminOwnUsernameForm(body) {
+  const form = $('#admin-username-form', body);
+  if (!form || S.adminUsernameCustom) return;
+  form.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const username = form.username.value.trim().replace(/^@+/, '');
+    if (!username) { toast(t('adminUsernameInvalid')); return; }
+    const btn = form.querySelector('button[type=submit]');
+    if (!setBtnBusy(btn, true)) return;
+    try {
+      const res = await api.setMyAdminUsername(username);
+      if (!res || !res.ok) {
+        const keys = { taken: 'adminUsernameTaken', format: 'adminUsernameInvalid',
+          reserved: 'adminUsernameReserved', already_set: 'adminUsernameLocked' };
+        toast(t(keys[res && res.code] || 'adminUsernameFailed'));
+        if (res && res.code === 'already_set') loadAdminRole();
+        return;
+      }
+      S.adminUsername = res.admin_username || username;
+      S.adminUsernameCustom = true;
+      S.adminRoles = null;
+      toast(t('adminUsernameSaved'));
+      renderAdmin();
+    } catch { toast(t('adminUsernameFailed')); }
+    finally { setBtnBusy(btn, false); }
+  });
+}
 function adminRolesHtml() {
   if (!S.adminRoles || !S.adminRoles.is_head) return '';
   const f = S.adminRoleForm;
@@ -10421,12 +10464,13 @@ function bindAdminReportButtons(body, fromDetail) {
 
 
 // R191: ruang Admin. Subtab mengikuti peran: kepala semua,
-// Admin Keuangan hanya Penarikan, Admin Moderasi hanya Laporan.
+// Admin Keuangan Penarikan + Peran admin, Admin Moderasi Laporan
+// + Peran admin; daftar/tambah/edit peran tetap kepala saja.
 // Server tetap penegak di tiap RPC.
 const ADMIN_TABS = [
   ['withdraw', 'adminTabWithdraw', ['head', 'finance']],
   ['reports', 'adminTabReports', ['head', 'moderation']],
-  ['roles', 'adminRolesTitle', ['head']],
+  ['roles', 'adminRolesTitle', ['head', 'finance', 'moderation']],
   ['audit', 'adminAuditTitle', ['head']],
 ];
 function adminTabsForRole() {
@@ -10513,8 +10557,11 @@ function renderAdmin() {
     if (!S.adminReports) { loadAdminReports(); inner = skelAdminCardHtml('helpAdminReports'); }
     else inner = adminReportsHtml();
   } else if (S.adminTab === 'roles') {
-    if (!S.adminRoles) { loadAdminRoles(); inner = skelAdminCardHtml('adminRolesTitle'); }
-    else inner = adminRolesHtml();
+    inner = adminOwnUsernameHtml();
+    if (S.adminRole === 'head') {
+      if (!S.adminRoles) { loadAdminRoles(); inner += skelAdminCardHtml('adminRolesTitle'); }
+      else inner += adminRolesHtml();
+    }
   } else if (S.adminTab === 'audit') {
     if (!S.adminAudit && !S.adminAuditError) loadAdminAudit();
     inner = adminAuditHtml();
@@ -10532,9 +10579,12 @@ function renderAdmin() {
     bindReportRows(body, true);
     bindAdminReportButtons(body);
   }
-  if (S.adminTab === 'roles' && S.adminRoles) {
-    bindAdminRoleForm(body);
-    bindDropdown('ar-role');
+  if (S.adminTab === 'roles') {
+    bindAdminOwnUsernameForm(body);
+    if (S.adminRoles) {
+      bindAdminRoleForm(body);
+      bindDropdown('ar-role');
+    }
   }
   const auditRetry = $('#admin-audit-retry', body);
   if (auditRetry) auditRetry.addEventListener('click', () => {

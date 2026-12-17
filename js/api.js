@@ -1070,10 +1070,17 @@ export async function setAdminRole(username, role) {
   return data;
 }
 
+export async function setMyAdminUsername(username) {
+  const { data, error } = await supabase.rpc('set_my_admin_username', {
+    p_username: username,
+  });
+  if (error) throw error;
+  return data;
+}
 export async function getMyAdminRole() {
   const { data, error } = await supabase.rpc('get_my_admin_role');
   if (error) throw error;
-  return data || { admin_role: null, admin_username: null };
+  return data || { admin_role: null, admin_username: null, admin_username_custom: false };
 }
 export async function listAdminAudit() {
   const { data, error } = await supabase.rpc('get_admin_audit', { p_limit: 100 });
