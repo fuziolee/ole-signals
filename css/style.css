@@ -506,7 +506,8 @@ h2, h3 { font-family: "Archivo", "Source Sans 3", system-ui, sans-serif; }
   border-radius: 20px; box-shadow: 0 12px 32px -12px rgba(0, 0, 0, .5);
   display: flex; justify-content: center;
 }
-.bottom-nav nav { display: grid; grid-template-columns: repeat(6, 1fr); width: 100%; }
+.bottom-nav nav { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; width: 100%; }
+.bottom-nav button[hidden], .side-nav button[hidden] { display: none; }
 .bottom-nav button {
   appearance: none; background: none; border: 0; color: #9CA3AF;
   font-size: 11px; font-weight: 600; padding: 8px 2px 9px; cursor: pointer;
@@ -556,6 +557,9 @@ h2, h3 { font-family: "Archivo", "Source Sans 3", system-ui, sans-serif; }
   .side-nav button[aria-selected="true"]::before { content: ""; position: absolute; left: 0; top: 8px; bottom: 8px; width: 3px; border-radius: 2px; background: var(--teal); }
   .side-nav button:focus-visible { outline: 2px solid var(--teal); outline-offset: -2px; }
   .side-nav #side-logout { margin-top: auto; }
+  /* R191: Admin kelompok bawah sidebar, tepat sebelum Keluar. */
+  .side-nav [data-nav="admin"] { margin-top: auto; }
+  .side-nav:has([data-nav="admin"]:not([hidden])) #side-logout { margin-top: 0; }
   .bottom-nav { display: none; }
 } /* R101: tutup blok @media 900px sidebar (kurung ini sempat hilang saat
      aturan #app margin-left dihapus - menelan .ticker dkk sampai 982). */
@@ -1202,6 +1206,9 @@ html[data-theme="dark"] .score-hrow b { color: #38BDF8; }
 .detail-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 16px; align-items: center; }
 .detail-actions .btn { flex: 0 1 auto; min-width: 96px; padding: 8px 20px; justify-content: center; white-space: nowrap; }
 .detail-actions .btn.primary, .detail-actions .btn.danger { order: 2; width: auto; margin-left: 0; }
+/* R191 revisi4: Tolak laporan dan Tandai selesai membagi penuh
+   satu baris detail laporan, tanpa celah kosong di kanan. */
+.detail-actions.report-actions .btn { flex: 1 1 0; min-width: 0; width: auto; }
 @media (max-width: 899px) {
   .detail-actions .btn.primary:only-child { flex: 1 1 100%; width: 100%; }
 }
@@ -1599,6 +1606,10 @@ button[aria-busy="true"] .r91-spinner { display: inline-block; vertical-align: -
   .profile-subtabs { margin-top: 28px; }
   .profile-head h2 { overflow-wrap: anywhere; }
   .hp-topbar { order: -1; display: flex; justify-content: space-between; align-items: center; padding: 10px 17px; border-bottom: 1px solid var(--line); }
+  /* R191: Profil naik ke sudut kanan atas HP, sebelah lonceng. */
+  .hp-topbar-right { display: flex; align-items: center; gap: 10px; }
+  .hp-profile-btn .avatar { width: 32px; height: 32px; font-size: 14px; }
+  .hp-profile-btn[aria-current="page"] .avatar { outline: 2px solid var(--teal); outline-offset: 2px; }
   .side-nav { display: none; }
 }
 
