@@ -292,7 +292,8 @@ h2, h3 { font-family: "Archivo", "Source Sans 3", system-ui, sans-serif; }
 /* Tombol dalam keadaan aktif (mis. "Diikuti") — isi sky blue muda. */
 .btn.active { background: color-mix(in srgb, var(--teal) 16%, var(--panel)); border-color: var(--teal); color: var(--teal); }
 .btn:disabled, .btn.primary:disabled { background: var(--panel-2); color: var(--muted); border-color: var(--line); opacity: 1; cursor: not-allowed; }
-/* R120: Batal/Tutup/Kembali ghost tanpa kotak (pratinjau tombol-penuh). */
+/* R185: ghost tersisa untuk aksi teks panel (tandai semua dibaca).
+   Batal/Tutup/Kembali dialog/form berkotak .btn compact. */
 .btn.ghost { background: transparent; border-color: transparent; color: var(--muted); }
 .btn.ghost:hover { color: var(--ink); }
 /* R25: varian tombol ringkas — Posting/Simpan/Batal ubah/Reset (dulu
@@ -1192,8 +1193,8 @@ html[data-theme="dark"] .score-hrow b { color: #38BDF8; }
 .wal-head-title { font-size: 15.5px; font-weight: 800; }
 .wal-head .iconbtn { width: 36px; height: 36px; min-height: 36px; }
 .wal-head .iconbtn svg { width: 16px; height: 16px; }
-/* R120/R125: pasangan aksi dialog/form seukuran isi rata kiri, Batal
-   ghost di kiri, aksi utama ringkas di sampingnya. */
+/* R120/R125/R185: pasangan aksi dialog/form seukuran isi rata kiri,
+   Batal berkotak di kiri, aksi utama ringkas di sampingnya. */
 .detail-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 16px; align-items: center; }
 .detail-actions .btn { flex: 0 1 auto; min-width: 96px; padding: 8px 20px; justify-content: center; white-space: nowrap; }
 .detail-actions .btn.primary, .detail-actions .btn.danger { order: 2; width: auto; margin-left: 0; }
@@ -1253,7 +1254,7 @@ html[data-theme="dark"] .score-hrow b { color: #38BDF8; }
 .df-presets { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 10px; }
 .df-preset { appearance: none; border: 1px solid var(--line); background: var(--panel); color: var(--ink); border-radius: 8px; padding: 6px 12px; font-weight: 600; font-size: 12.5px; cursor: pointer; min-height: 34px; }
 .df-preset.on { background: var(--teal); color: var(--teal-ink); border-color: var(--teal); }
-/* R120/R125: kaki filter tanggal ringkas rata kiri, Batal ghost. */
+/* R120/R125/R185: kaki filter tanggal ringkas rata kiri, Batal berkotak. */
 .df-foot { display: flex; gap: 8px; align-items: center; }
 .df-foot .btn { flex: 0 1 auto; min-width: 96px; padding: 8px 20px; justify-content: center; min-height: 36px; }
 .df-foot .btn.primary { order: 2; width: auto; margin-left: 0; }
@@ -1430,7 +1431,7 @@ button[aria-busy="true"] .r91-spinner { display: inline-block; vertical-align: -
 .skel-chev { width: 16px; height: 16px; border-radius: 4px; flex: none; }
 .skel-check { width: 20px; height: 20px; border-radius: 5px; flex: none; }
 /* Tombol asli: .btn min-height 36 radius 8, primary penuh di HP dan
-   fit-content min 160 di web, compact seukuran isi, ghost 96. */
+   fit-content min 160 di web, compact seukuran isi, Batal 96. */
 .skel-btn2 { display: block; width: 160px; height: 36px; border-radius: 8px; flex: none; }
 .skel-btn2.sm { width: 112px; height: 34px; }
 .skel-btn2.compact { width: 132px; }
