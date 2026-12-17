@@ -82,7 +82,7 @@ Deno.serve(async (req: Request) => {
     }
     const { data: profile, error: profileError } = await serviceClient
       .from("profiles")
-      .select("is_admin")
+      .select("admin_role")
       .eq("id", user.id)
       .maybeSingle();
     if (profileError) {
@@ -93,9 +93,9 @@ Deno.serve(async (req: Request) => {
         502,
       );
     }
-    if (!profile?.is_admin) {
+    if (profile?.admin_role !== "head" && profile?.admin_role !== "finance") {
       return json(
-        { ok: false, code: "forbidden", message: "Hanya admin yang bisa mengirim penarikan." },
+        { ok: false, code: "forbidden", message: "Hanya Admin Keuangan yang bisa mengirim penarikan." },
         403,
       );
     }
