@@ -406,7 +406,7 @@ function dateFilterPopupHtml(key) {
     ? monthGridHtml(draft.viewY, draft.viewM, draft.from, draft.to) : '';
   return `<div class="df-popup"><div class="df-presets">${chips}</div>${cal}`
     + `<div class="df-foot"><button class="btn primary" type="button" data-df-apply="${key}">${esc(t('dateFilterApply'))}</button>`
-    + `<button class="btn ghost" type="button" data-df-cancel="${key}">${esc(t('dateFilterCancel'))}</button></div></div>`;
+    + `<button class="btn compact" type="button" data-df-cancel="${key}">${esc(t('dateFilterCancel'))}</button></div></div>`;
 }
 function bindDateFilter(root, key, onChange) {
   $$('[data-df]', root).forEach((b) => {
@@ -1310,7 +1310,7 @@ export function confirmDialog(title, body, yesLabel) {
       <p style="color:var(--muted); font-size:14px;">${esc(body)}</p>
       <div class="detail-actions">
         <button class="btn danger" id="cf-yes" type="button">${esc(yesLabel)}</button>
-        <button class="btn ghost" id="cf-no" type="button">${esc(t('cancel'))}</button>
+        <button class="btn compact" id="cf-no" type="button">${esc(t('cancel'))}</button>
       </div>`);
     $('#cf-yes').onclick = () => { pendingConfirmResolve = null; closeOverlay(); resolve(true); };
     $('#cf-no').onclick = () => { pendingConfirmResolve = null; closeOverlay(); resolve(false); };
@@ -3353,7 +3353,7 @@ function openCopySuccess(sig, res, connected, copiedText, sendRes = null) {
     + `<div class="cp-note">${esc(connected ? t('cpNoteWaiting') : t('cpNoteManual'))}</div>`
     + (!failed && copyHasPendingLegs(copy) ? `<div class="cp-note">${esc(t('cpOrderAutoLegs'))}</div>` : '')
     + (copiedText ? `<div class="cp-note">${esc(t('cpCopiedText'))}</div>` : '')
-    + `<div class="detail-actions">${failed ? `<button class="btn primary" id="cp-retry" type="button">${esc(t('cpRetrySend'))}</button>` : ''}<button class="btn ${failed ? '' : 'primary'}" id="cp-view" type="button">${esc(t('cpViewCopies'))}</button><button class="btn ghost" id="cp-close" type="button">${esc(t('close'))}</button></div>`);
+    + `<div class="detail-actions">${failed ? `<button class="btn primary" id="cp-retry" type="button">${esc(t('cpRetrySend'))}</button>` : ''}<button class="btn ${failed ? '' : 'primary'}" id="cp-view" type="button">${esc(t('cpViewCopies'))}</button><button class="btn compact" id="cp-close" type="button">${esc(t('close'))}</button></div>`);
   $('#ov-close2').onclick = closeOverlay;
   $('#cp-close').onclick = closeOverlay;
   const retryBtn = $('#cp-retry');
@@ -4261,7 +4261,7 @@ async function openSignalDetail(id) {
     <div class="sig-top"><button class="avatar-btn" data-profile="${esc(sig.trader_id)}" aria-label="${esc(name)}">${avatarImg(name, sig.trader_id, tr.trader_avatar_url, 'avatar-sm')}</button><div class="who"><button class="name" data-profile="${esc(sig.trader_id)}">${esc(name)}${verifiedBadge(level)}${demoBadge(sig.trader_id)}</button><div class="who-lvl"><span class="pill">${esc(levelName(level, getLang()))}</span></div></div><span class="spacer"></span><span class="pill">${ICONS.lock} ${esc(t('locked'))}</span></div>
     <div class="locked-body" style="margin-top:14px;"><span aria-hidden="true">${ICONS.lock}</span><div><div class="lt">${esc(t('lockedTitle'))}</div><div class="ld">${esc(lockedDescFor(sig.trader_id))}</div></div></div>
     ${dupHtml}
-    <div class="detail-actions">${subscribeBtnHtml(sig.trader_id)}<button class="btn ghost" id="ov-close2" type="button">${esc(t('close'))}</button></div>`);
+    <div class="detail-actions">${subscribeBtnHtml(sig.trader_id)}<button class="btn compact" id="ov-close2" type="button">${esc(t('close'))}</button></div>`);
     $('#ov-close2').onclick = closeOverlay;
     bindFollowSubscribe($('#overlay-sheet'));
     $$('#overlay-sheet [data-profile]').forEach((b) => {
@@ -4366,7 +4366,7 @@ async function openSignalDetail(id) {
     actions.push(`<button class="btn primary" id="ov-copy" type="button">${copied ? ICONS.check : ICONS.copy} ${esc(copied ? t('copied') : t('copySignal'))}</button>`);
   }
   actions.push(`<button class="btn" id="ov-trader" type="button">${esc(t('sigViewTrader'))}</button>`);
-  actions.push(`<button class="btn ghost" id="ov-close2" type="button">${esc(t('close'))}</button>`);
+  actions.push(`<button class="btn compact" id="ov-close2" type="button">${esc(t('close'))}</button>`);
   openOverlay(`
     <div class="sig-top"><button class="avatar-btn" data-profile="${esc(sig.trader_id)}" aria-label="${esc(name)}">${avatarImg(name, sig.trader_id, tr.trader_avatar_url, 'avatar-sm')}</button><div class="who"><button class="name" data-profile="${esc(sig.trader_id)}">${esc(name)}${verifiedBadge(level)}${demoBadge(sig.trader_id)}</button><div class="who-lvl"><span class="pill">${esc(levelName(level, getLang()))}</span></div></div><span class="spacer"></span>${statusPill(sig.status)}${editedBadge}</div>
     ${dupHtml}
@@ -6491,7 +6491,7 @@ function signalFormHtml(editing) {
         <div class="sf-oknote" id="sf-oknote">${esc(t('sfOkNote'))}</div>
         <div class="sf-foot">
           <button class="btn primary" type="submit" id="sf-submit"${needUsername ? ' disabled' : ''}><span aria-hidden="true">${ICONS.lock}</span>${editing ? esc(t('submitEdit')) : esc(t('postSignal'))}</button>
-          ${editing ? `<button class="btn compact ghost" type="button" id="sf-cancel-edit">${esc(t('cancelEdit'))}</button>` : ''}
+          ${editing ? `<button class="btn compact" type="button" id="sf-cancel-edit">${esc(t('cancelEdit'))}</button>` : ''}
         </div>
         <div class="err" id="sf-err" style="color:var(--sell); font-size:13px; min-height:1.2em; margin-bottom:8px;"></div>
       </aside>
@@ -7032,7 +7032,7 @@ function usernameFormHtml(kind, opts = {}) {
   const note = (set || opts.hideWarn) ? '' : `<div class="risk-note"><span>${esc(warn)}</span></div>`;
   if (ui.pending) {
     return note + `<p class="lead-sm"><b>@${esc(ui.pending)}</b> — ${esc(set ? t('usernameChangeTo') : t('usernameSetTo'))}</p>`
-      + `<div class="detail-actions"><button type="button" class="btn primary" data-uconfirm="${kind}">${esc(set ? t('usernameYesChange') : t('usernameYesSet'))}</button><button type="button" class="btn ghost" data-uback="${kind}">${esc(t('back'))}</button></div>`;
+      + `<div class="detail-actions"><button type="button" class="btn primary" data-uconfirm="${kind}">${esc(set ? t('usernameYesChange') : t('usernameYesSet'))}</button><button type="button" class="btn compact" data-uback="${kind}">${esc(t('back'))}</button></div>`;
   }
   const st = usernameStatusMsg(ui.res);
   // Ronde 68 (Arah C): baris hint diganti dua centang aturan format
@@ -7224,7 +7224,7 @@ function traderIdentityCardHtml() {
     </div>
     ${draftDel || uploadDraft ? `<div class="avatar-edit">
       ${draftDel ? `<span class="note">${esc(t('photoRemoveDraft'))}</span>` : ''}
-      <button class="btn primary compact" id="trader-photo-done" type="button">${esc(t('doneBtn'))}</button><button class="btn compact ghost" id="trader-photo-cancel" type="button">${esc(t('cancel'))}</button>
+      <button class="btn primary compact" id="trader-photo-done" type="button">${esc(t('doneBtn'))}</button><button class="btn compact" id="trader-photo-cancel" type="button">${esc(t('cancel'))}</button>
     </div>` : ''}
   </div>`;
 }
@@ -7826,7 +7826,7 @@ function openAutoCopyRiskEditor(traderId, username, refDefault, pctDefault) {
     + `<div class="cp-hint" id="ac-preview"></div>`
     + `<div class="cp-hint">${esc(t('acNextOnly'))}</div>`
     + `<ul class="sf-errors" id="ac-errors"></ul>`
-    + `<div class="detail-actions"><button class="btn ghost" id="ac-cancel" type="button">${esc(t('close'))}</button><button class="btn primary" id="ac-save" type="button">${esc(t('acSave'))}</button></div>`);
+    + `<div class="detail-actions"><button class="btn compact" id="ac-cancel" type="button">${esc(t('close'))}</button><button class="btn primary" id="ac-save" type="button">${esc(t('acSave'))}</button></div>`);
   const refInput = $('#ac-ref');
   const pctInput = $('#ac-risk');
   const saveBtn = $('#ac-save');
@@ -8027,10 +8027,10 @@ function openKycFlow() {
     // (t('kycStepKtp')); nama besar kini menjadi penjelasannya. Isi lain tetap.
     body += `<div class="detail-actions"><button class="btn" id="kyc-demo-ktp" type="button">${esc(t('kycDemoKtp'))}</button></div>`
       + (f.ktpAttached ? `<p class="note ok">${esc(t('kycKtpAttached'))}</p>` : '')
-      + `<div class="detail-actions"><button class="btn ghost" id="kyc-back" type="button">${esc(t('back'))}</button><button class="btn primary" id="kyc-next" type="button" ${f.ktpAttached ? '' : 'disabled'}>${esc(t('kycNext'))}</button></div>`;
+      + `<div class="detail-actions"><button class="btn compact" id="kyc-back" type="button">${esc(t('back'))}</button><button class="btn primary" id="kyc-next" type="button" ${f.ktpAttached ? '' : 'disabled'}>${esc(t('kycNext'))}</button></div>`;
   } else if (step === 3) {
     // R57: lead-sm dihapus, identik dengan nama besar (t('kycStepSelfie')).
-    body += `<div class="detail-actions"><button class="btn ghost" id="kyc-back" type="button">${esc(t('back'))}</button><button class="btn primary" id="kyc-next" type="button">${esc(t('kycNext'))}</button></div>`;
+    body += `<div class="detail-actions"><button class="btn compact" id="kyc-back" type="button">${esc(t('back'))}</button><button class="btn primary" id="kyc-next" type="button">${esc(t('kycNext'))}</button></div>`;
   } else {
     body += `<p class="lead-sm">${esc(t('kycSoon'))}</p>`
       + `<p class="note">${esc(t('kycDocsNote'))}</p>`
@@ -8126,7 +8126,7 @@ async function renderProfile() {
       <input type="file" id="profile-photo-input" accept="image/jpeg,image/png,image/webp,image/gif" hidden />
       ${p.avatar_url && !S.photoDraft.profile && !S.photoUploadDraft.profile ? `<button class="iconbtn trashbtn" id="profile-photo-del" type="button" aria-label="${esc(t('photoRemove'))}" title="${esc(t('photoRemove'))}">${ICONS.trash}</button>` : ''}
     </div>
-    ${S.photoUploadDraft.profile || S.photoDraft.profile ? `<div class="avatar-edit" style="margin-top:10px;">${S.photoDraft.profile ? `<span class="note">${esc(t('photoRemoveDraft'))}</span>` : ''}<button class="btn primary compact" id="profile-photo-done" type="button">${esc(t('doneBtn'))}</button><button class="btn compact ghost" id="profile-photo-cancel" type="button">${esc(t('cancel'))}</button></div>` : ''}
+    ${S.photoUploadDraft.profile || S.photoDraft.profile ? `<div class="avatar-edit" style="margin-top:10px;">${S.photoDraft.profile ? `<span class="note">${esc(t('photoRemoveDraft'))}</span>` : ''}<button class="btn primary compact" id="profile-photo-done" type="button">${esc(t('doneBtn'))}</button><button class="btn compact" id="profile-photo-cancel" type="button">${esc(t('cancel'))}</button></div>` : ''}
     <button type="button" class="prow" id="prow-kyc"><span class="ic">${ICONS.lock}</span><span class="lbl">${esc(t('kycTitle'))}</span><span class="val">${esc(kycSub)}</span><span class="ch">${ICONS.chevR}</span></button>
     <button type="button" class="prow" id="prow-detail"><span class="ic">${ICONS.user}</span><span class="lbl">${esc(t('accountDetail'))}</span><span class="ch">${ICONS.chevR}</span></button>
     <button type="button" class="prow" id="prow-appearance"><span class="ic">${ICONS.sun}</span><span class="lbl">${esc(t('theme'))}</span><span class="ch">${ICONS.chevR}</span></button>
@@ -8314,7 +8314,7 @@ function renderSettingsWithdraw(body) {
       inner += `<div class="notice err"><strong>${esc(t('walFrozen'))}</strong><br>${esc(t('walFrozenDesc'))}</div>`;
       if (st.unfreeze_scheduled_at) {
         inner += `<p class="lead-sm">${esc(t('walUnfreezeScheduled', { time: fmtDate(st.unfreeze_scheduled_at) }))}</p>`
-          + `<div class="detail-actions"><button type="button" class="btn" id="wal-cancel-unfreeze">${esc(t('walCancelUnfreeze'))}</button></div>`;
+          + `<div class="detail-actions"><button type="button" class="btn compact" id="wal-cancel-unfreeze">${esc(t('walCancelUnfreeze'))}</button></div>`;
       } else if (st.password_change_required) {
         inner += `<p class="lead-sm">${esc(t('walPwRequired'))}</p>`
           + `<form id="wal-pw-form"><div class="field"><label for="wal-pw">${esc(t('walNewPassword'))}</label>`
@@ -8347,7 +8347,7 @@ function renderSettingsWithdraw(body) {
           codeDestinationHint(S.user?.email))
         + `<div class="notice err" id="wal-code-err" hidden></div>`
         + `<div class="detail-actions"><button type="submit" class="btn primary">${esc(t('walConfirm'))}</button>`
-        + `<button type="button" class="btn ghost" id="wal-code-cancel">${esc(pending ? t('walCancelRequest') : t('cancel'))}</button></div></form>`;
+        + `<button type="button" class="btn compact" id="wal-code-cancel">${esc(pending ? t('walCancelRequest') : t('cancel'))}</button></div></form>`;
     } else if (!st.wallets.length) {
       inner += `<div class="empty">${esc(t('walEmpty'))}</div>`;
     } else {
@@ -8602,7 +8602,7 @@ function paintPayDialog() {
   }
   if (pay.error && !pay.state) {
     body.innerHTML = `<div class="empty">${esc(t('payLoadError'))}</div>`
-      + `<div class="detail-actions"><button type="button" class="btn ghost" id="pay-close">${esc(t('close'))}</button>`
+      + `<div class="detail-actions"><button type="button" class="btn compact" id="pay-close">${esc(t('close'))}</button>`
       + `<button type="button" class="btn primary" id="pay-retry">${esc(t('walRetry'))}</button></div>`;
     $('#pay-close').onclick = closeOverlay;
     $('#pay-retry').onclick = (e) => { if (!setBtnBusy(e.currentTarget, true)) return; pay.loading = true; pay.error = false; paintPayDialog(); loadPayState(); };
@@ -8622,7 +8622,7 @@ function paintPayDialog() {
   if (!st.eligible) {
     const noWallet = st.eligibility_code === 'no_main_wallet';
     html += `<div class="notice err">${esc(noWallet ? t('payNoWallet') : (st.eligibility_message || t('errNetwork')))}</div>`
-      + `<div class="detail-actions"><button type="button" class="btn ghost" id="pay-close">${esc(t('close'))}</button>`
+      + `<div class="detail-actions"><button type="button" class="btn compact" id="pay-close">${esc(t('close'))}</button>`
       + (noWallet ? `<button type="button" class="btn primary" id="pay-go-withdraw">${esc(t('payGoWithdraw'))}</button>` : '')
       + `</div>`;
     body.innerHTML = html;
@@ -8648,7 +8648,7 @@ function paintPayDialog() {
       + `<div class="notice">${esc(t('payWarnExact'))}</div>`
       + `<p class="lead-sm" id="pay-countdown"></p>`
       + `<p class="lead-sm">${esc(t('payWaiting'))}</p>`
-      + `<div class="detail-actions"><button type="button" class="btn ghost" id="pay-cancel-ticket">${esc(t('payCancelTicket'))}</button>`
+      + `<div class="detail-actions"><button type="button" class="btn compact" id="pay-cancel-ticket">${esc(t('payCancelTicket'))}</button>`
       + `<button type="button" class="btn" id="pay-copy-address">${esc(t('payCopyAddress'))}</button>`
       + `<button type="button" class="btn" id="pay-copy-amount">${esc(t('payCopyAmount'))}</button></div>`;
     body.innerHTML = html;
@@ -8691,7 +8691,7 @@ function paintPayDialog() {
   const primary = covers
     ? `<button type="button" class="btn primary" id="pay-from-dompet" ${pay.busy ? 'disabled' : ''}>${esc(t('payFromDompet'))}</button>`
     : `<button type="button" class="btn primary" id="pay-create" ${pay.busy || !st.platform_configured ? 'disabled' : ''}>${esc(pay.expired ? t('payNewTicket') : t('payCreateTicket'))}</button>`;
-  html += `<div class="detail-actions"><button type="button" class="btn ghost" id="pay-close">${esc(t('close'))}</button>${primary}</div>`;
+  html += `<div class="detail-actions"><button type="button" class="btn compact" id="pay-close">${esc(t('close'))}</button>${primary}</div>`;
   body.innerHTML = html;
   $('#pay-close').onclick = closeOverlay;
   const toggle = $('#pay-use-dompet');
@@ -8878,7 +8878,7 @@ function renderSettingsAcctNameEdit(body) {
   const locked = kycVerified || inCooldown;
   body.innerHTML = settingsBackButton()
     + `<div class="page-head"><h2>${esc(t('acctChangeName'))}</h2></div>`
-    + `<div class="subcard"><form id="acct-name-form" novalidate><div class="field"><label for="acct-name-input">${esc(t('profileName'))}</label><input id="acct-name-input" type="text" maxlength="80" value="${esc(cur)}"${locked ? ' disabled' : ''} />${inCooldown ? `<div class="hint">${esc(t('nameCooldown', { date: fmtDateShort(nextChange.toISOString()) }))}</div>` : ''}</div><div class="form-err" id="acct-name-err" role="alert"></div><div class="detail-actions">${kycVerified ? '' : `<button class="btn primary" type="submit" id="acct-name-save" disabled>${esc(t('save'))}</button>`}<button class="btn ghost" type="button" id="acct-name-cancel">${esc(t('cancel'))}</button></div></form></div>`;
+    + `<div class="subcard"><form id="acct-name-form" novalidate><div class="field"><label for="acct-name-input">${esc(t('profileName'))}</label><input id="acct-name-input" type="text" maxlength="80" value="${esc(cur)}"${locked ? ' disabled' : ''} />${inCooldown ? `<div class="hint">${esc(t('nameCooldown', { date: fmtDateShort(nextChange.toISOString()) }))}</div>` : ''}</div><div class="form-err" id="acct-name-err" role="alert"></div><div class="detail-actions">${kycVerified ? '' : `<button class="btn primary" type="submit" id="acct-name-save" disabled>${esc(t('save'))}</button>`}<button class="btn compact" type="button" id="acct-name-cancel">${esc(t('cancel'))}</button></div></form></div>`;
   bindSettingsBack();
   const input = $('#acct-name-input');
   const saveBtn = $('#acct-name-save');
@@ -8923,7 +8923,7 @@ function renderSettingsAcctUsernameEdit(body, kind) {
   const inCooldown = !!nextChange && nextChange > new Date();
   body.innerHTML = settingsBackButton()
     + `<div class="page-head"><h2>${esc(t(acctTitleKey(kind)))}</h2></div>`
-    + `<div class="subcard"><form class="wal-panel" data-username-form="${kind}" novalidate><div class="field"><label for="acct-uname-input">${esc(label)}</label><input id="acct-uname-input" data-username-input="${kind}" maxlength="30" autocomplete="off" autocapitalize="none" spellcheck="false" value="${esc(cur)}"><div class="hint">${esc(t('usernameHint'))}</div>${inCooldown ? `<div class="hint">${esc(t('usernameCheckCooldown', { date: fmtDateShort(nextChange.toISOString()) }))}</div>` : ''}<div class="hint" data-username-status="${kind}"></div></div><div id="acct-uname-suggest" style="display:flex;gap:8px;flex-wrap:wrap;"></div><div class="form-err" data-username-err="${kind}" role="alert"></div><div class="detail-actions"><button type="submit" class="btn primary" data-username-submit="${kind}" disabled>${esc(t('save'))}</button><button type="button" class="btn ghost" id="acct-uname-cancel">${esc(t('cancel'))}</button></div></form></div>`;
+    + `<div class="subcard"><form class="wal-panel" data-username-form="${kind}" novalidate><div class="field"><label for="acct-uname-input">${esc(label)}</label><input id="acct-uname-input" data-username-input="${kind}" maxlength="30" autocomplete="off" autocapitalize="none" spellcheck="false" value="${esc(cur)}"><div class="hint">${esc(t('usernameHint'))}</div>${inCooldown ? `<div class="hint">${esc(t('usernameCheckCooldown', { date: fmtDateShort(nextChange.toISOString()) }))}</div>` : ''}<div class="hint" data-username-status="${kind}"></div></div><div id="acct-uname-suggest" style="display:flex;gap:8px;flex-wrap:wrap;"></div><div class="form-err" data-username-err="${kind}" role="alert"></div><div class="detail-actions"><button type="submit" class="btn primary" data-username-submit="${kind}" disabled>${esc(t('save'))}</button><button type="button" class="btn compact" id="acct-uname-cancel">${esc(t('cancel'))}</button></div></form></div>`;
   bindSettingsBack();
   bindAcctUsernameEdit(body, kind, inCooldown);
 }
@@ -9707,7 +9707,7 @@ function openWithdrawForm() {
     + codeInputHtml('wd-code', 'wd-get-code', t('walCode'), 'withdrawal',
       codeDestinationHint(S.user?.email))
     + `<div class="notice err" id="wd-err" hidden></div>`
-    + `<div class="detail-actions"><button type="button" class="btn ghost" id="wd-cancel">${esc(t('cancel'))}</button>`
+    + `<div class="detail-actions"><button type="button" class="btn compact" id="wd-cancel">${esc(t('cancel'))}</button>`
     + `<button type="submit" class="btn primary" id="wd-submit">${esc(t('wdSubmit'))}</button></div></form>`);
   $('#ov-close').addEventListener('click', closeOverlay);
   $('#wd-cancel').addEventListener('click', closeOverlay);
