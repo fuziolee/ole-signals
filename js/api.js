@@ -988,3 +988,57 @@ export async function sendWithdrawal(withdrawalId) {
 export async function checkHotWallet() {
   return invokeFunction('withdrawal-send', { action: 'check' });
 }
+
+// R188: laporan Bantuan sungguhan ke server (sql/95).
+export async function submitReport(traderId, reason, description) {
+  const { data, error } = await supabase.rpc('submit_report', {
+    p_trader_id: traderId, p_reason: reason, p_description: description,
+  });
+  if (error) throw error;
+  return data;
+}
+export async function listMyReports() {
+  const { data, error } = await supabase.rpc('get_my_reports');
+  if (error) throw error;
+  return data || [];
+}
+export async function listAdminReports() {
+  const { data, error } = await supabase.rpc('get_admin_reports');
+  if (error) throw error;
+  return data || { is_admin: false, reports: [] };
+}
+export async function adminUpdateReportStatus(reportId, status) {
+  const { data, error } = await supabase.rpc('admin_update_report_status', {
+    p_report_id: reportId, p_status: status,
+  });
+  if (error) throw error;
+  return data;
+}
+export async function adminReplyReport(reportId, message) {
+  const { data, error } = await supabase.rpc('admin_reply_report', {
+    p_report_id: reportId, p_message: message,
+  });
+  if (error) throw error;
+  return data;
+}
+export async function adminEditLastReportReply(reportId, message) {
+  const { data, error } = await supabase.rpc('admin_edit_last_report_reply', {
+    p_report_id: reportId, p_message: message,
+  });
+  if (error) throw error;
+  return data;
+}
+export async function adminSanctionTrader(reportId, kind, days) {
+  const { data, error } = await supabase.rpc('admin_sanction_trader', {
+    p_report_id: reportId, p_kind: kind, p_days: days ?? null,
+  });
+  if (error) throw error;
+  return data;
+}
+export async function adminSanctionTraderDirect(traderId, kind, days) {
+  const { data, error } = await supabase.rpc('admin_sanction_trader_direct', {
+    p_trader_id: traderId, p_kind: kind, p_days: days ?? null,
+  });
+  if (error) throw error;
+  return data;
+}

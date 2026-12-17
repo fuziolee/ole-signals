@@ -233,7 +233,10 @@ const S = {
   photoUploadDraft: { profile: null, trader: null }, // File foto yang di-stage (belum diunggah)
   photoUploadPreview: { profile: '', trader: '' }, // object URL pratinjau foto staged
   kycFlow: { step: 1, name: '', ktpAttached: false },
-  reports: loadReports(),
+  reports: [],
+  reportsLoading: false,
+  adminReports: null,
+  adminReportsLoading: false,
 };
 
 // ---------------------------------------------------------------- util ---
@@ -1129,18 +1132,6 @@ function positionNotifPanel() {
   panel.style.left = left + 'px';
   panel.style.top = (r.bottom + 8) + 'px';
   panel.style.right = 'auto';
-}
-
-// Laporan trader lokal (D22): backend moderasi belum ada (Fase 5), jadi
-// laporan disimpan di perangkat ini saja dan ditampilkan di "Laporan kamu".
-function loadReports() {
-  try {
-    const v = JSON.parse(localStorage.getItem('ole-reports') || '[]');
-    return Array.isArray(v) ? v : [];
-  } catch (e) { return []; }
-}
-function saveReports() {
-  try { localStorage.setItem('ole-reports', JSON.stringify(S.reports)); } catch (e) { /* abaikan */ }
 }
 
 // R172: satu pemicu animasi masuk panel (ganti subtab/subhalaman).
@@ -2304,9 +2295,10 @@ function paintTraderFollowbox() {
   // followbox, jadi membangun ulang tombol tidak menyentuhnya.
   // R151: bagikan kini di baris username, di luar followbox, jadi
   // membangun ulang tombol Ikuti/Langganan tidak menyentuhnya.
-  box.innerHTML = `${followBtnHtml(S.traderProfileId)}${subscribeBtnHtml(S.traderProfileId)}`;
+  box.innerHTML = `${followBtnHtml(S.traderProfileId)}${subscribeBtnHtml(S.traderProfileId)}<span id="tp-admin-sanction"></span>`;
   const root = document.querySelector('#trader-profile');
   if (root) bindFollowSubscribe(root);
+  paintTraderProfileSanction();
 }
 
 // R83: repaint sesudah pemuat latar selesai, hanya konten di dalam #app,
@@ -2501,6 +2493,10 @@ async function handleSession(session, event = 'INITIAL_SESSION') {
     S.mySignals = []; S.traderSignals = [];
     S.notifs = []; S.followerCounts = {}; S.demoIds = new Set();
     S.copiesLoaded = false; S.followsLoaded = false;
+    // R188 revisi3: laporan ikut netral, tampilan khusus admin tidak
+    // boleh terbawa ke pengguna berikutnya di tab yang sama.
+    S.reports = []; S.reportsLoaded = false; S.reportsLoading = false;
+    S.adminReports = null; S.adminReportsLoading = false;
     // R83: lonceng ikut direset supaya hitungan belum dibaca pengguna lama
     // tidak tertinggal (dan tidak sempat tampil ke pengguna berikutnya
     // sebelum notifikasi barunya dimuat).
@@ -5898,7 +5894,7 @@ async function renderTraderProfile() {
         <h2 class="profile-name-row"><span>${esc(name)}</span>${verifiedBadge(level)}${iconBtnHtml('id="tp-share"', ICONS.share, t('shareTrader'))}</h2>
         <div class="sub"><span>Level ${level} · ${esc(levelName(level, getLang()))} · <span class="followers" id="tp-followers">\u2014</span></span>${demoBadge(traderId)}</div>
       </div>
-      <div class="followbox">${followBtnHtml(traderId)}${subscribeBtnHtml(traderId)}</div>
+      <div class="followbox">${followBtnHtml(traderId)}${subscribeBtnHtml(traderId)}<span id="tp-admin-sanction"></span></div>
     </div>
     <div class="subtabs profile-subtabs" role="tablist">
       <button class="subtab" role="tab" data-ptab="sinyal" aria-selected="${S.traderProfileTab === 'sinyal'}">${esc(t('profTabSignals'))}</button>
@@ -5910,6 +5906,7 @@ async function renderTraderProfile() {
     showView(['home', 'office-trader', 'office-follower', 'search'].includes(S.traderProfileFrom) ? S.traderProfileFrom : 'search');
   });
   bindFollowSubscribe(box);
+  paintTraderProfileSanction();
   const tpShare = $('#tp-share');
   if (tpShare) {
     // R9-5 (B-05): bagikan kartu PNG portofolio (dulu hanya teks).
@@ -9978,66 +9975,328 @@ function syncHelpGuideBack() {
   hgBack.setAttribute('title', label);
 }
 
+function reportReasonLabel(code) {
+  const map = { manipulated_signal: 1, suspected_fraud: 2, unrealistic_claims: 3, other: 4 };
+  return t('helpReportReason' + (map[code] || 4));
+}
+function reportStatusLabel(status) {
+  return t(status === 'reviewed' ? 'helpReportReviewed' : status === 'closed' ? 'helpReportClosed' : status === 'rejected' ? 'helpReportRejected' : 'helpReportReceived');
+}
+function reportRowHtml(r, admin) {
+  const who = admin && r.reporter_username ? ` · @${esc(r.reporter_username)}` : '';
+  const doneBtn = admin && r.status !== 'closed' && r.status !== 'rejected'
+    ? `<div class="detail-actions" style="margin:0 0 10px;"><button type="button" class="btn primary compact" data-report-done="${esc(r.id)}">${esc(t('helpReportMarkDone'))}</button></div>`
+    : '';
+  return `<button type="button" class="hist-row report-row" data-report-detail="${esc(r.id)}" aria-label="${esc(t('helpReportDetailTitle'))} @${esc(r.trader_username || '')}"><span class="p mono">@${esc(r.trader_username || '')}${who}</span><span class="pill">${esc(reportReasonLabel(r.reason))}</span><span style="color:var(--muted)">${esc(fmtDate(r.created_at))}</span><span class="pill ok">${esc(reportStatusLabel(r.status))}</span></button>`
+    + doneBtn;
+}
+// R188 revisi4: klik baris laporan membuka detail pesan lengkap,
+// pola overlay label-nilai yang sama dengan detail transaksi.
+// Admin melihat pelapor dan bisa menandai selesai dari detail;
+// pengguna melihat laporannya sendiri tanpa pelapor.
+function openReportDetail(r, admin, replyMode = '') {
+  const open = admin && r.status !== 'closed' && r.status !== 'rejected';
+  // R188 revisi10: dropdown Sanksi admin sebaris di kanan baris
+  // Trader pada detail laporan. Beku 1/7/30 hari atau banned
+  // permanen; memilih durasi tetap membuka konfirmasi.
+  const traderRow = open
+    ? `<div class="tx-detail-row report-trader-row"><span class="report-trader-main">`
+      + `<span class="tx-detail-label">${esc(t('helpReportTrader'))}</span>`
+      + `<span class="tx-detail-value">${esc(r.trader_username ? '@' + r.trader_username : '')}</span></span>`
+      + sanctionDropdownHtml('report-sanction', 'report-sanction') + `</div>`
+    : txDetailRow(t('helpReportTrader'), r.trader_username ? '@' + r.trader_username : '');
+  const rows = (admin ? txDetailRow(t('helpReportReporter'), r.reporter_username ? '@' + r.reporter_username : '') : '')
+    + traderRow
+    + txDetailRow(t('helpReportReason'), reportReasonLabel(r.reason))
+    + txDetailRow(t('txStatus'), reportStatusLabel(r.status))
+    + txDetailRow(t('txTime'), fmtDate(r.created_at))
+    + `<div class="tx-detail-row"><span class="tx-detail-label">${esc(t('helpReportMessage'))}</span>`
+    + `<span class="tx-detail-value" style="white-space:pre-wrap;">${esc(r.description || '')}</span></div>`;
+  // R188 revisi11-13: balasan admin nempel di detail laporan yang
+  // sama. Awalnya kolom balasan sembunyi, hanya tombol Kirim
+  // balasan yang tampil bersama Tolak/Tandai. Klik Kirim balasan
+  // atau Edit balasan membuka kolom dan menyembunyikan
+  // Tolak/Tandai; sesudah Simpan balasan kolom sembunyi lagi dan
+  // Tolak/Tandai tampil kembali.
+  const replies = Array.isArray(r.replies) ? r.replies : [];
+  const lastReply = replies.length ? replies[replies.length - 1] : null;
+  const editing = admin && replyMode === 'edit' && !!lastReply;
+  const composing = admin && replyMode === 'compose' && !lastReply;
+  const replyFormOpen = editing || composing;
+  const doneBtn = open && !replyFormOpen
+    ? `<div class="detail-actions"><button type="button" class="btn danger compact" data-report-reject="${esc(r.id)}" data-report-trader="${esc(r.trader_username || '')}">${esc(t('helpReportReject'))}</button><button type="button" class="btn primary compact" data-report-done="${esc(r.id)}">${esc(t('helpReportMarkDone'))}</button></div>`
+    : '';
+  const visibleReplies = editing ? replies.slice(0, -1) : replies;
+  const repliesHtml = visibleReplies.map((x) =>
+    `<div class="tx-detail-row report-reply"><span class="tx-detail-label">${esc(t('helpReportReply'))} · ${esc(fmtDate(x.updated_at || x.created_at))}</span>`
+    + `<span class="tx-detail-value" style="white-space:pre-wrap;">${esc(x.message || '')}</span></div>`).join('');
+  const replyArea = !admin ? ''
+    : replyFormOpen
+      ? `<form id="report-reply-form" novalidate><div class="field"><label for="report-reply-text">${esc(t(editing ? 'helpReportReplyEdit' : 'helpReportReply'))}</label>`
+        + `<textarea id="report-reply-text" maxlength="500" rows="3" placeholder="${esc(t('helpReportReplyWrite'))}">${esc(editing ? lastReply.message || '' : '')}</textarea></div>`
+        + `<div class="detail-actions"><button type="button" class="btn compact" id="report-reply-cancel">${esc(t('cancel'))}</button>`
+        + `<button type="submit" class="btn primary compact">${esc(t('helpReportReplySave'))}</button></div></form>`
+      : !lastReply
+        ? `<div class="detail-actions"><button type="button" class="btn primary compact" id="report-reply-open">${esc(t('helpReportReplySend'))}</button></div>`
+        : `<div class="detail-actions"><button type="button" class="btn compact" id="report-reply-edit">${esc(t('helpReportReplyEdit'))}</button></div>`;
+  openOverlay(`<div class="overlay-head"><h2>${esc(t('helpReportDetailTitle'))}</h2><span class="spacer"></span>${iconBtnHtml('id="ov-close"', ICONS.x, t('close'))}</div>`
+    + rows + repliesHtml + replyArea + doneBtn);
+  const close = $('#ov-close');
+  if (close) close.addEventListener('click', closeOverlay);
+  bindAdminReportButtons($('#overlay-sheet'), true);
+  const openReplyForm = (mode) => {
+    openReportDetail(r, true, mode);
+    const textEl = $('#report-reply-text');
+    if (textEl) {
+      textEl.focus();
+      textEl.setSelectionRange(textEl.value.length, textEl.value.length);
+    }
+  };
+  const openReplyBtn = $('#report-reply-open');
+  if (openReplyBtn) openReplyBtn.addEventListener('click', () => openReplyForm('compose'));
+  const editReplyBtn = $('#report-reply-edit');
+  if (editReplyBtn) editReplyBtn.addEventListener('click', () => openReplyForm('edit'));
+  const cancelReplyBtn = $('#report-reply-cancel');
+  if (cancelReplyBtn) cancelReplyBtn.addEventListener('click', () => openReportDetail(r, true));
+  const replyFormEl = $('#report-reply-form');
+  if (replyFormEl) replyFormEl.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    const text = $('#report-reply-text')?.value?.trim() || '';
+    if (!text) return;
+    const btn = replyFormEl.querySelector('button[type="submit"]');
+    if (!setBtnBusy(btn, true)) return;
+    try {
+      const res = editing
+        ? await api.adminEditLastReportReply(r.id, text)
+        : await api.adminReplyReport(r.id, text);
+      if (!res || !res.ok || !res.reply) {
+        toast(t(editing ? 'helpReportReplyEditFailed' : 'helpReportReplyFailed'));
+        return;
+      }
+      r.replies = editing
+        ? [...replies.slice(0, -1), res.reply]
+        : [...replies, res.reply];
+      toast(t(editing ? 'helpReportReplyEditedToast' : 'helpReportReplyToast'));
+      openReportDetail(r, true);
+    } catch (err) {
+      toast(t(editing ? 'helpReportReplyEditFailed' : 'helpReportReplyFailed'));
+    } finally { setBtnBusy(btn, false); }
+  });
+  if (open) bindSanctionDropdown('report-sanction', r.trader_username || '',
+    (kind, days) => api.adminSanctionTrader(r.id, kind, days),
+    () => openReportDetail(r, true, replyMode),
+    () => { r.status = 'closed'; closeOverlay(); renderHelp(); });
+}
+// R188 revisi7+9: satu dropdown sanksi pola filter Peringkat
+// dipakai detail laporan dan profil trader kunjungan. Pilih
+// durasi membuka konfirmasi; penegakan selalu di server.
+function sanctionDropdownHtml(id, cls) {
+  return `<div class="field ${cls}"><label>${esc(t('helpSanctionLbl'))}</label>`
+    + dropdownHtml(id, [
+      ['', t('helpSanctionPick')],
+      ['freeze1', t('helpFreeze1')], ['freeze7', t('helpFreeze7')],
+      ['freeze30', t('helpFreeze30')], ['ban', t('helpBan')],
+    ], '') + `</div>`;
+}
+function bindSanctionDropdown(id, username, apply, onCancelOrFail, onDone) {
+  bindDropdown(id);
+  const input = $('#' + id);
+  if (!input) return;
+  input.addEventListener('change', (e) => {
+    const v = e.target.value;
+    if (!v) return;
+    const kind = v === 'ban' ? 'ban' : 'freeze';
+    const days = v === 'ban' ? null : Number(v.replace('freeze', ''));
+    confirmSanction(null, username, kind, days, apply, onCancelOrFail, onDone);
+  });
+}
+async function confirmSanction(btn, username, kind, days, apply, onCancelOrFail, onDone) {
+  const yes = await confirmDialog(
+    t('helpSanctionTitle'),
+    kind === 'ban'
+      ? t('helpSanctionConfirmBan', { user: username })
+      : t('helpSanctionConfirmFreeze', { user: username, days }),
+    kind === 'ban' ? t('helpBan') : t('helpFreeze' + days));
+  if (!yes) { if (onCancelOrFail) onCancelOrFail(); return; }
+  if (btn && !setBtnBusy(btn, true)) return;
+  try {
+    const res = await apply(kind, days);
+    if (!res || !res.ok) {
+      toast(t('helpSanctionFailed'));
+      if (onCancelOrFail) onCancelOrFail();
+      return;
+    }
+    toast(kind === 'ban' ? t('helpSanctionToastBan') : t('helpSanctionToastFreeze', { days }));
+    if (onDone) onDone();
+  } catch (err) {
+    toast(t('helpSanctionFailed'));
+    if (onCancelOrFail) onCancelOrFail();
+  } finally { if (btn) setBtnBusy(btn, false); }
+}
+// R188 revisi6+7: sanksi juga di profil trader kunjungan, khusus
+// admin dan bukan profil sendiri. Status admin ditentukan server
+// lewat get_admin_reports yang sama dengan Bantuan; pengguna biasa
+// tidak melihat dropdown ini sama sekali.
+function paintTraderProfileSanction() {
+  const box = $('#tp-admin-sanction');
+  if (!box) return;
+  if (!S.adminReports) { loadAdminReports(); box.innerHTML = ''; return; }
+  const traderId = S.traderProfileId;
+  const tr = S.traders.find((x) => x.profile_id === traderId);
+  if (!S.adminReports.is_admin || !tr || traderId === S.user?.id) {
+    box.innerHTML = '';
+    return;
+  }
+  // R188 revisi7: dropdown pola filter Peringkat (.field label +
+  // dropdownHtml) di sebelah Langganan; pilih durasi membuka
+  // konfirmasi yang sama, batal/gagal/selesai mengembalikan
+  // dropdown ke pilihan awal.
+  box.innerHTML = sanctionDropdownHtml('tp-sanction', 'tp-sanction');
+  bindSanctionDropdown('tp-sanction',
+    tr.username || traderHandle(tr).replace(/^@/, ''),
+    (k, d) => api.adminSanctionTraderDirect(traderId, k, d),
+    paintTraderProfileSanction, paintTraderProfileSanction);
+}
+function bindReportRows(body, admin) {
+  $$('[data-report-detail]', body).forEach((btn) => {
+    btn.addEventListener('click', () => {
+      const rows = admin ? ((S.adminReports && S.adminReports.reports) || []) : (S.reports || []);
+      const r = rows.find((x) => x.id === btn.dataset.reportDetail);
+      if (r) openReportDetail(r, admin);
+    });
+  });
+}
+// R188 revisi3: Bantuan admin khusus laporan masuk saja, tanpa
+// form dan tanpa daftar laporan sendiri. Admin menandai selesai
+// di sana; status di daftar pengguna berubah jadi Selesai.
+function adminReportsHtml() {
+  const rows = (S.adminReports && S.adminReports.reports) || [];
+  const inner = rows.length
+    ? rows.map((r) => reportRowHtml(r, true)).join('')
+    : `<div class="empty"><strong>${esc(t('helpReportEmpty'))}</strong></div>`;
+  return `<div class="card"><h3 class="section">${esc(t('helpAdminReports'))}</h3>` + inner + `</div>`;
+}
+function loadAdminReports() {
+  if (S.adminReportsLoading || S.adminReports) return;
+  S.adminReportsLoading = true;
+  api.listAdminReports()
+    .then((admin) => { S.adminReports = admin; })
+    .catch(() => { S.adminReports = { is_admin: false, reports: [] }; })
+    .finally(() => {
+      S.adminReportsLoading = false;
+      if (S.view === 'helpguide') renderHelp();
+      paintTraderProfileSanction();
+    });
+}
+function bindAdminReportButtons(body, fromDetail) {
+  if (!body) return;
+  const bind = (selector, status, toastKey, failKey, confirm) => {
+    $$(selector, body).forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        if (confirm) {
+          const yes = await confirmDialog(t('helpReportReject'),
+            t('helpReportRejectConfirm', { user: btn.dataset.reportTrader || '' }),
+            t('helpReportReject'));
+          if (!yes) return;
+        }
+        if (!setBtnBusy(btn, true)) return;
+        try {
+          const id = btn.dataset.reportDone || btn.dataset.reportReject;
+          const res = await api.adminUpdateReportStatus(id, status);
+          if (!res || !res.ok) { toast(t(failKey)); return; }
+          const row = ((S.adminReports && S.adminReports.reports) || [])
+            .find((r) => r.id === id);
+          if (row) row.status = status;
+          toast(t(toastKey));
+          if (fromDetail) closeOverlay();
+          renderHelp();
+        } catch (err) {
+          toast(t(failKey));
+        } finally { setBtnBusy(btn, false); }
+      });
+    });
+  };
+  bind('[data-report-done]', 'closed', 'helpReportDoneToast', 'helpReportDoneFailed', false);
+  bind('[data-report-reject]', 'rejected', 'helpReportRejectToast', 'helpReportRejectFailed', true);
+}
+
+// R188 revisi3: Bantuan pengguna hanya form laporan + daftar
+// laporan sendiri di bawahnya. Bantuan admin khusus laporan masuk
+// saja, tanpa form/daftar sendiri. Server menentukan is_admin
+// lewat get_admin_reports; sebelum jawabannya datang hanya
+// tampil memuat, supaya admin tidak sempat melihat form pengguna.
 function renderHelp() {
   const body = $('#help-body');
   if (!body) return;
-  // Daftar trader untuk select laporan: muat bila belum ada (pola yang
-  // sama seperti Office Follower) lalu render ulang saat sudah dimuat.
+  loadAdminReports();
+  if (!S.adminReports) {
+    body.innerHTML = `<p class="note">${esc(t('loading'))}</p>`;
+    return;
+  }
+  if (S.adminReports.is_admin) {
+    body.innerHTML = adminReportsHtml();
+    bindReportRows(body, true);
+    bindAdminReportButtons(body);
+    return;
+  }
   if (!(S.traders || []).length) {
     api.listTraders().then((rows) => {
       S.traders = rows || [];
       if (S.view === 'helpguide') renderHelp();
     }).catch(() => {});
   }
-  const faqs = [1, 2, 3, 4, 5].map((n) => `<details class="more"><summary>${esc(t('helpFaq' + n + 'Q'))}<span aria-hidden="true">${ICONS.chevD}</span></summary><div class="more-body"><p>${esc(t('helpFaq' + n + 'A'))}</p></div></details>`).join('');
-  // D22: diri sendiri dikeluarkan dari select laporan.
-  const traderOpts = (S.traders || []).filter((tr) => tr.profile_id !== S.user?.id).map((tr) => {
-    // Publik: opsi laporan hanya @username, tanpa nama profil (ronde 5).
-    return [tr.profile_id, traderHandle(tr)];
-  });
-  const reasonOpts = [1, 2, 3, 4].map((n) => { const l = t('helpReportReason' + n); return [l, l]; });
-  body.innerHTML = `<div class="risk-note"><span><b>${esc(t('helpScamTitle'))}</b> ${esc(t('helpScamBody'))}</span></div>`
-    + `<h3 class="section">${esc(t('helpFaqTitle'))}</h3>${faqs}`
-    + `<h3 class="section">${esc(t('helpReportTitle'))}</h3>`
-    + `<p class="note" style="margin-bottom:10px;">${esc(t('helpReportLocalNote'))}</p>`
+  if (!S.reportsLoading && !S.reportsLoaded) {
+    S.reportsLoading = true;
+    api.listMyReports()
+      .then((mine) => { S.reports = mine || []; })
+      .catch(() => { S.reports = []; })
+      .finally(() => {
+        S.reportsLoading = false; S.reportsLoaded = true;
+        if (S.view === 'helpguide') renderHelp();
+      });
+  }
+  const traderOpts = (S.traders || []).filter((tr) => tr.profile_id !== S.user?.id).map((tr) => [tr.profile_id, traderHandle(tr)]);
+  const reasonCodes = ['manipulated_signal', 'suspected_fraud', 'unrealistic_claims', 'other'];
+  const reasonOpts = reasonCodes.map((c) => [c, reportReasonLabel(c)]);
+  const list = S.reportsLoading && !S.reportsLoaded
+    ? `<p class="note" style="margin-top:10px;">${esc(t('loading'))}</p>`
+    : (S.reports.length
+      ? `<div class="subcard">` + S.reports.map((r) => reportRowHtml(r, false)).join('') + `</div>`
+      : `<p class="note" style="margin-top:10px;">${esc(t('helpReportEmpty'))}</p>`);
+  body.innerHTML = `<h3 class="section">${esc(t('helpReportTitle'))}</h3>`
     + `<form class="subcard" id="help-report-form" novalidate><div class="wal-grid">
         <div class="field"><label for="rp-trader">${esc(t('helpReportTrader'))}</label>${dropdownHtml('rp-trader', traderOpts.length ? traderOpts : [['', t('helpReportPick'), true]], traderOpts.length ? traderOpts[0][0] : '')}</div>
         <div class="field"><label for="rp-reason">${esc(t('helpReportReason'))}</label>${dropdownHtml('rp-reason', reasonOpts, reasonOpts[0][0])}</div>
       </div>
       <div class="field"><label for="rp-desc">${esc(t('helpReportDesc'))}</label><textarea id="rp-desc" maxlength="500" rows="3"></textarea></div>
       <div class="form-err" id="rp-err" role="alert"></div>
-      <div class="detail-actions"><button type="submit" class="btn primary">${esc(t('helpReportSubmit'))}</button></div>
+      <div class="detail-actions"><button type="submit" class="btn primary compact">${esc(t('helpReportSubmit'))}</button></div>
     </form>`
-    + (S.reports.length
-      ? `<h3 class="section">${esc(t('helpMyReports'))}</h3><div class="subcard">` + S.reports.map((r) => {
-        const tr = (S.traders || []).find((x) => x.profile_id === r.trader_id);
-        const label = tr ? traderHandle(tr) : r.trader_id;
-        return `<div class="hist-row"><span class="p mono">${esc(label)}</span><span class="pill">${esc(r.reason)}</span><span style="color:var(--muted)">${esc(fmtDate(r.created_at))}</span><span class="pill ok">${esc(t('helpReportReceived'))}</span></div>`;
-      }).join('') + `</div>`
-      : `<p class="note" style="margin-top:10px;">${esc(t('helpReportEmpty'))}</p>`)
-    + `<h3 class="section">${esc(t('helpRulesTitle'))}</h3>`
-    + `<details class="more"><summary>${esc(t('helpRuleTos'))}<span aria-hidden="true">${ICONS.chevD}</span></summary><div class="more-body"><p>${esc(t('helpRuleTosBody'))}</p></div></details>`
-    + `<details class="more"><summary>${esc(t('helpRulePrivacy'))}<span aria-hidden="true">${ICONS.chevD}</span></summary><div class="more-body"><p>${esc(t('helpRulePrivacyBody'))}</p></div></details>`
-    + `<details class="more"><summary>${esc(t('helpRuleRefund'))}<span aria-hidden="true">${ICONS.chevD}</span></summary><div class="more-body"><p>${esc(t('helpRuleRefundBody'))}</p></div></details>`;
+    + `<h3 class="section">${esc(t('helpMyReports'))}</h3>` + list;
   const form = $('#help-report-form');
-  if (form) form.addEventListener('submit', (e) => {
+  if (form) form.addEventListener('submit', async (e) => {
     e.preventDefault();
     const errBox = $('#rp-err');
     const traderId = $('#rp-trader')?.value;
     if (!traderId) { errBox.textContent = t('helpReportPick'); return; }
-    const reason = $('#rp-reason')?.value || '';
+    const reason = $('#rp-reason')?.value || 'other';
     const desc = $('#rp-desc')?.value?.trim() || '';
-    // B3-05: penjelasan wajib minimal 10 karakter (prototipe).
     if (desc.length < 10) { errBox.textContent = t('helpReportDescMin'); return; }
-    // Backend laporan belum ada (Fase 5) — laporan disimpan lokal di
-    // perangkat ini saja dan tampil di "Laporan kamu".
-    S.reports.unshift({ trader_id: traderId, reason, desc, created_at: new Date().toISOString() });
-    saveReports();
-    toast(t('helpReportSaved'));
-    renderHelp();
+    const btn = form.querySelector('button[type="submit"]');
+    if (!setBtnBusy(btn, true)) return;
+    try {
+      const res = await api.submitReport(traderId, reason, desc);
+      if (!res || !res.ok) { errBox.textContent = t('helpReportFailed'); return; }
+      S.reportsLoaded = false;
+      toast(t('helpReportSaved'));
+      renderHelp();
+    } catch (err) {
+      errBox.textContent = t('helpReportFailed');
+    } finally { setBtnBusy(btn, false); }
   });
-  bindDropdown('rp-trader'); // R24
+  bindDropdown('rp-trader');
   bindDropdown('rp-reason');
+  bindReportRows(body, false);
 }
 
 // -------------------------------------------------------------- Panduan ---
