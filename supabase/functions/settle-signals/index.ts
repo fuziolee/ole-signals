@@ -112,7 +112,7 @@ Deno.serve(async (req) => {
   // seleksi mana pun.
   const fetchEndedRows = async () => {
     const endedStatuses = ["WIN", "LOSS", "CANCELLED", "EXPIRED"];
-    const run = async (q: ReturnType<typeof supabase.from>) => {
+    const run = async (q: PromiseLike<{ data: unknown; error: { message: string } | null }>) => {
       const { data, error } = await q;
       if (error) throw new Error("baca salinan berakhir: " + error.message);
       return (data ?? []) as unknown[];
