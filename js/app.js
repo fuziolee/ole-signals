@@ -918,11 +918,6 @@ function fmtPf(v) {
   if (v === Infinity) return '∞';
   return Number(v).toFixed(2);
 }
-function fmtHold(v) {
-  if (v === null || v === undefined) return '—';
-  return String(v);
-}
-
 // ---------------------------------------------------------- notifikasi ---
 function getNotifPrefs() {
   try {
@@ -4793,7 +4788,7 @@ function pairTableHtml(s, subKey = 'stPairSub') {
       + `<td class="num mono">${longTxt}</td>`
       + `<td class="num mono ${e.drawdown.usd > 0 ? 'pips-neg' : ''}">${e.drawdown.usd > 0 ? '-' + esc(fmtUsd(e.drawdown.usd)) + ` (${e.drawdown.pct.toFixed(1)}%)` : '\u2014'}</td>`
       + `<td class="num mono">${fmtRf(e.recovery)}</td>`
-      + `<td class="num mono">${fmtHold(e.avgHold)}</td></tr>`;
+      + `<td class="num mono">${fmtHoldMin(e.avgHold)}</td></tr>`;
   }).join('') : `<tr><td colspan="13" style="color:var(--muted)">${esc(t('ppNoTrades'))}</td></tr>`;
   return `<div class="chart-card"><h3>${esc(t('stPairTitle'))}</h3><div class="sub">${esc(t(subKey))}<span class="estbadge">${esc(t('estBadge'))}</span> <button class="guidelink" type="button" data-guide="risk">${esc(t('sigDetail'))} ${ICONS.arrow}</button></div>`
     + `<div class="board-wrap pair-board" style="box-shadow:none"><table class="board"><thead><tr><th>${esc(t('stThPair'))}</th><th class="num">${esc(t('stThTrades'))}</th><th class="num">${esc(t('stThWR'))}</th><th class="num">${esc(t('stThProfit'))}</th><th class="num">${esc(t('stThPF'))}</th><th class="num">${esc(t('stThTotalR'))}</th><th class="num">${esc(t('stThAvgR'))}</th><th class="num">${esc(t('stThAvgSL'))}</th><th class="num">${esc(t('stThAvgTP'))}</th><th class="num">${esc(t('stThStreak'))}</th><th class="num">${esc(t('stThMaxDD'))}</th><th class="num">${esc(t('stThRecovery'))}</th><th class="num">${esc(t('stThHold'))}</th></tr></thead><tbody>${body}</tbody></table></div></div>`;
@@ -4821,7 +4816,7 @@ function statsTableHtml(s) {
     + row(t('stRecovery'), ds(fmtRf(s.recovery)), signCls(s.recovery))
     + row(t('stStreakWinLong'), String(s.streaks.longestWin))
     + row(t('stStreakLoseLong'), String(s.streaks.longestLose))
-    + row(t('stHoldAvgRow'), fmtHold(s.avgHold))
+    + row(t('stHoldAvgRow'), fmtHoldMin(s.avgHold))
     + row(t('stTotalPoints'), fmtPointsSigned(s.totalPoints), signCls(s.totalPoints));
 }
 function statsSectionHtml(s, titleKey, subKey = null) {

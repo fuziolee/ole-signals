@@ -75,6 +75,8 @@ function statsFromClosed(closed) {
   let tpSum = 0;
   let slN = 0;
   let tpN = 0;
+  let holdSum = 0;
+  let holdN = 0;
   let longestWin = 0;
   let longestLose = 0;
   let runWin = 0;
@@ -106,6 +108,11 @@ function statsFromClosed(closed) {
     const tpD = Math.abs(Number(s.take_profit) - Number(s.entry)) / pointSize(Number(s.entry));
     if (Number.isFinite(slD)) { slSum += slD; slN++; }
     if (Number.isFinite(tpD)) { tpSum += tpD; tpN++; }
+    // R184: holding_minutes ditulis settlement (activated_at ke closed_at).
+    if (s.holding_minutes !== null && s.holding_minutes !== undefined) {
+      const hold = Number(s.holding_minutes);
+      if (Number.isFinite(hold) && hold >= 0) { holdSum += hold; holdN++; }
+    }
     if (s.status === 'WIN') { runWin++; runLose = 0; longestWin = Math.max(longestWin, runWin); }
     if (s.status === 'LOSS') { runLose++; runWin = 0; longestLose = Math.max(longestLose, runLose); }
   }
@@ -134,9 +141,7 @@ function statsFromClosed(closed) {
     streaks: { longestWin, longestLose },
     drawdown: { usd: maxDdUsd, pct: maxDdPct },
     recovery,
-    // Holding period belum bisa dihitung: settlement Fase 3 belum menulis
-    // activated_at/closed_at yang andal untuk semua sinyal.
-    avgHold: null,
+    avgHold: holdN ? holdSum / holdN : null,
   };
 }
 
