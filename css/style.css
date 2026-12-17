@@ -885,6 +885,10 @@ table.board td.num, table.board th.num { text-align: right; }
   padding: 10px 12px; margin-bottom: 8px; font-size: 13px;
 }
 .hist-row .p { font-weight: 800; }
+/* R194: tombol ubah peran selalu di sudut kanan baris; username dan
+   pil peran membungkus di kolom kiri bila sempit. */
+.admin-role-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
+.admin-role-main { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; min-width: 0; }
 /* R188 revisi4: baris laporan Bantuan bisa diklik membuka detail. */
 .report-row { width: 100%; font: inherit; color: inherit; text-align: left; cursor: pointer; }
 /* R188 revisi11: form balasan admin di detail laporan. */
@@ -1601,8 +1605,12 @@ button[aria-busy="true"] .r91-spinner { display: inline-block; vertical-align: -
      selebar avatar 64px + jarak 14px), ruang ke subtab 28px. */
   .trader-profile-head { row-gap: 10px; }
   .trader-profile-head .followbox { flex-basis: 100%; order: 2; justify-content: flex-start; padding-left: 78px; margin-top: 0; }
-  /* R188 revisi7: admin perlu ruang dropdown sanksi sebaris Langganan. */
-  .trader-profile-head .followbox:has(.tp-sanction) { padding-left: 24px; flex-wrap: nowrap; }
+  /* R194 revisi: menu Sanksi di sudut kiri, tepi kirinya sejajar
+     kolom menu Sinyal di bawahnya. */
+  .trader-profile-head .followbox:has(.tp-sanction) { padding-left: 0; flex-wrap: nowrap; }
+  /* R194: popup sanksi dibuka ke kanan dari tepi kiri tombol
+     supaya tidak keluar layar. */
+  .tp-sanction .dd-pop { left: 0; right: auto; }
   .profile-subtabs { margin-top: 28px; }
   .profile-head h2 { overflow-wrap: anywhere; }
   .hp-topbar { order: -1; display: flex; justify-content: space-between; align-items: center; padding: 10px 17px; border-bottom: 1px solid var(--line); }
