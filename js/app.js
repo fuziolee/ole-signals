@@ -5341,7 +5341,12 @@ function skelAdminHtml() {
   const col = (titleKey) => `<div class="card" aria-hidden="true">`
     + `<h3 class="section">${esc(t(titleKey))}</h3>`
     + skelMenuRowsHtml(3, 'amount') + '</div>';
-  return '<div class="wd-admin-grid">' + col('wdQueue') + col('wdHistory') + '</div>';
+  // R192: skeleton mengikuti kartu saldo hot wallet di atas antrean.
+  return '<div class="wal-hero" aria-hidden="true">'
+    + '<span class="skel skel-badge"></span>'
+    + `<div class="wal-bal-label">${esc(t('wdHotWallet'))}</div>`
+    + '<div class="skel skel-bal2"></div></div>'
+    + '<div class="wd-admin-grid">' + col('wdQueue') + col('wdHistory') + '</div>';
 }
 // R191: skeleton ruang Admin mengikuti bentuknya: subtab asli sesuai
 // peran, lalu kartu antrean/riwayat (Penarikan) atau kartu baris
@@ -9926,8 +9931,12 @@ function adminWithdrawalsHtml() {
       + `<div class="detail-actions"><button type="button" class="btn" id="wd-admin-retry">${esc(t('walRetry'))}</button></div>`;
   } else if (adm) {
     S.wdAdminRows = [...(adm.queue || []), ...(adm.history || [])];
+    // R192: saldo hot wallet jadi kartu seperti saldo Dompet
+    // (badge jaringan, label, angka besar) supaya terbaca.
     inner = (S.wdHot
-      ? `<p class="lead-sm">${esc(t('wdHotWallet', { amount: fmtUsdtAmount(S.wdHot.balance_usdt) }))}</p>` : '')
+      ? `<div class="wal-hero"><span class="demo-badge">${esc(t('walletHeroBadge'))}</span>`
+        + `<div class="wal-bal-label">${esc(t('wdHotWallet'))}</div>`
+        + `<div class="wal-bal-value mono" style="margin-bottom:0;">${esc(fmtUsdtAmount(S.wdHot.balance_usdt))}</div></div>` : '')
       + `<div class="wd-admin-grid">`
       + `<div class="card"><h3 class="section">${esc(t('wdQueue'))}</h3>`
       + wdAdminRowsHtml(adm.queue || [], 'wdQueueEmpty') + `</div>`
