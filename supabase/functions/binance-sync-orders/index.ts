@@ -146,7 +146,7 @@ Deno.serve(async (req) => {
   if (!supabaseUrl || !serviceRoleKey) {
     return json({ ok: false, code: "config", error: "secret Supabase belum tersedia" }, 500);
   }
-  const serviceClient = createClient(supabaseUrl, serviceRoleKey, { global: { fetch: supabaseFetch } });
+  const serviceClient = createClient<any>(supabaseUrl, serviceRoleKey, { global: { fetch: supabaseFetch } });
 
   const result = {
     ok: true,
@@ -736,6 +736,7 @@ Deno.serve(async (req) => {
       endedRows.push({
         copyId: row.id,
         symbol: sig.pair,
+        closeSide: sig.direction === "BUY" ? "SELL" : "BUY",
         entryOrderId: row.binance_order_id ? Number(row.binance_order_id) : null,
         slOrderId: row.binance_sl_order_id ? Number(row.binance_sl_order_id) : null,
         tpOrderId: row.binance_tp_order_id ? Number(row.binance_tp_order_id) : null,
